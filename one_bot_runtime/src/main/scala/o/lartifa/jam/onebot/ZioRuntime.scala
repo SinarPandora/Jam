@@ -4,13 +4,17 @@ import zio.*
 import zio.http.Client
 
 /**
- * 同步边界：从非 ZIO 代码（Picq / Bootloader）跑 ZIO 效果。
+ * 进程内唯一共享 ZIO [[Runtime]]（#40）。
+ * `one_bot_runtime` 内可直接调用；`jam_self` 经 [[o.lartifa.jam.pool.JamContext]] 出口，勿另建 Runtime。
  *
  * Author: sinar
  * 2026/11/26
  */
 object ZioRuntime {
   private val runtime: Runtime[Any] = Runtime.default
+
+  /** 供 JamContext / 测试断言：与出口指向同一 Runtime 实例。 */
+  private[jam] def underlying: Runtime[Any] = runtime
 
   def run[A](effect: ZIO[Any, Any, A]): A =
     Unsafe.unsafe { implicit u =>
