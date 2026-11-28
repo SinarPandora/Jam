@@ -32,6 +32,8 @@ object CoolQQLoader {
    * 创建自有薄壳 JamBot（日志工厂一并就绪）。
    */
   def createJamBot(accessToken: String = ""): JamBot = {
+    // #40：认领共享 ZioRuntime，供 jam_self 热路径经 JamContext 出口
+    JamContext.installZioRuntime()
     JamContext.loggerFactory.set(createLoggerFactory())
     val httpClient = new OneBotHttpClient(postUrl, postPort, accessToken)
     val api = new HttpBotApi(httpClient)

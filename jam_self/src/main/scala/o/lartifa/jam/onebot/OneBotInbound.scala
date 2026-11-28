@@ -95,7 +95,7 @@ object OneBotInbound {
 
   def stop(): Unit = {
     fiberOpt.foreach { fiber =>
-      ZioRuntime.run(fiber.interrupt)
+      JamContext.runZIO(fiber.interrupt)
     }
     fiberOpt = None
   }
@@ -106,7 +106,7 @@ object OneBotInbound {
    */
   def blockUntilStopped(): Unit = {
     fiberOpt.foreach { fiber =>
-      ZioRuntime.run(fiber.join)
+      JamContext.runZIO(fiber.join)
     }
   }
 }
