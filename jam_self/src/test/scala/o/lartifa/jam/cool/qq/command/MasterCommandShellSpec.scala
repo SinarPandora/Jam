@@ -2,6 +2,7 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.onebot.domain.{GroupMessage, PrivateMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import o.lartifa.jam.pool.JamContext
 import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -58,13 +59,17 @@ class MasterCommandShellSpec extends AnyFlatSpec with Matchers with BeforeAndAft
     MasterCommandShell.parse("", Seq("!")) shouldBe None
   }
 
-  "MasterCommandShell.tryHandle" should "continue message path when not a command" in {
+  "MasterCommandShell.handleZIO" should "no-op when not a registered command" in {
     MasterCommandShell.register(Nil)
-    MasterCommandShell.tryHandle(groupMsg("!unknown")) shouldBe true
-    MasterCommandShell.tryHandle(groupMsg("plain text")) shouldBe true
-    MasterCommandShell.tryHandle(privateMsg("ping")) shouldBe true
+    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("!unknown")))
+    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("plain text")))
+    JamContext.runZIO(MasterCommandShell.handleZIO(privateMsg("ping")))
     lastGroup.get() shouldBe None
     lastPrivate.get() shouldBe None
+  }
+
+  "MasterCommandShell.tryHandle" should "always continue message path" in {
+    MasterCommandShell.tryHandle(groupMsg("anything")) shouldBe true
   }
 
   private def privateMsg(text: String): PrivateMessage = PrivateMessage(

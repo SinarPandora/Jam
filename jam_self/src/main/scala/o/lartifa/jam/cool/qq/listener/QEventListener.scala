@@ -5,15 +5,16 @@ import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
-import o.lartifa.jam.common.util.MasterUtil
+import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.cool.qq.listener.event.*
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.*
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import zio.{Task, ZIO}
 
-import scala.concurrent.Future
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.Random
 
 /**
@@ -25,60 +26,57 @@ import scala.util.Random
 object QEventListener {
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QEventListener.getClass)
 
-  /**
-   * 监听热路径通知事件
-   *
-   * @param event 通知事件
-   */
-  def handleNoticeEvent(event: NoticeEvent): Unit = {
-    if (!JamContext.initLock.get() && event.userId != BotConfig.qID) {
+  def handleNoticeEventZIO(event: NoticeEvent): Task[Unit] = {
+    if (JamContext.initLock.get() || event.userId == BotConfig.qID) {
+      ZIO.unit
+    } else {
       val evt = event match {
-        case evt: FriendPokeNotice           => Some(PokeEvent(evt))
-        case evt: GroupPokeNotice            => Some(PokeInGroupEvent(evt))
-        case evt: GroupMemberIncreaseNotice  => Some(MemberIncEvent(evt))
-        case evt: GroupMemberDecreaseNotice  => Some(MemberDecEvent(evt))
-        case _: UnhandledNotice              => None
+        case evt: FriendPokeNotice          => Some(PokeEvent(evt))
+        case evt: GroupPokeNotice           => Some(PokeInGroupEvent(evt))
+        case evt: GroupMemberIncreaseNotice => Some(MemberIncEvent(evt))
+        case evt: GroupMemberDecreaseNotice => Some(MemberDecEvent(evt))
+        case _: UnhandledNotice             => None
       }
-      evt.foreach(handleEvent)
+      evt match {
+        case Some(e) => handleEventZIO(e)
+        case None    => ZIO.unit
+      }
     }
   }
 
-  /**
-   * 分发事件
-   *
-   * @param event 翻译后的事件对象
-   */
-  private def handleEvent(event: CQEvent): Unit = {
+  /** 兼容旧同步入口：fork 已在 Inbound 完成时勿再调；保留给测试/其他调用。 */
+  def handleNoticeEvent(event: NoticeEvent): Unit =
+    JamContext.forkDaemonZIO(handleNoticeEventZIO(event).unit)
+
+  private def handleEventZIO(event: CQEvent): Task[Unit] = {
     implicit val context: CommandExecuteContext = CommandExecuteContext(event)
     context.tempVars._commandScopeParameters ++= event.data
-    if (!BanList.isAllowed(event.chatInfo) || event.willNotResponse) return
-    buildSearchPath(event.chatInfo).find(_.isMatched(event.name)).foreach {
-      case ContentMatcher(stepId, _, _, _) =>
-        val handleCost = new StopWatch()
-        handleCost.start()
-        logger.log(s"已捕获${event.name}事件，开始处理")
-        JamContext.stepPool.get().goto(stepId).recover {
-          case break: Break =>
-            logger.log(s"事件捕获被打断，退出码为：${break.exitCode}")
-          case exception =>
-            logger.error(exception)
-            MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-        }.flatMap(_ => {
-          handleCost.stop()
-          val cost = handleCost.getTotalTimeSeconds
-          if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
-          else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
-          Future.unit
-        })
+    if (!BanList.isAllowed(event.chatInfo) || event.willNotResponse) {
+      ZIO.unit
+    } else {
+      buildSearchPath(event.chatInfo).find(_.isMatched(event.name)) match {
+        case Some(ContentMatcher(stepId, _, _, _)) =>
+          val handleCost = new StopWatch()
+          handleCost.start()
+          logger.log(s"已捕获${event.name}事件，开始处理")
+          val fut: Future[Unit] = JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
+            case break: Break =>
+              logger.log(s"事件捕获被打断，退出码为：${break.exitCode}")
+            case exception =>
+              logger.error(exception)
+              MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
+          }.map { _ =>
+            handleCost.stop()
+            val cost = handleCost.getTotalTimeSeconds
+            if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
+            else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
+          }
+          FutureBridge(fut)
+        case None => ZIO.unit
+      }
     }
   }
 
-  /**
-   * 构建事件搜索路径
-   *
-   * @param chatInfo 当前会话信息
-   * @return 搜索路径
-   */
   private def buildSearchPath(chatInfo: ChatInfo): List[ContentMatcher] = {
     import EvtMatchers.*
     val customMatchers = custom.get().get(chatInfo.chatType).flatMap(_.get(chatInfo.chatId)).getOrElse(List.empty)

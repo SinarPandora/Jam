@@ -1,8 +1,7 @@
 package o.lartifa.jam.cool.qq.listener.posthandle
 
 import o.lartifa.jam.onebot.domain.ChatMessage
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 后置任务：联想回复
@@ -12,14 +11,6 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2021/6/12 21:29
  */
 object AssociatedReply extends PostUnProcessedHandleTask("联想回复") {
-
-  /**
-   * 执行
-   *
-   * @param event 消息对象
-   * @param exec  异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute(event: ChatMessage)(implicit exec: ExecutionContext): Future[Unit] =
+  override def execute(event: ChatMessage): Task[Unit] =
     AssociatedReplyAll.execute(event, None)
 }

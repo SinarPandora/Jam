@@ -1,9 +1,10 @@
 package o.lartifa.jam.cool.qq.listener.fsm
 
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
-
-import scala.concurrent.{ExecutionContext, Future}
+import o.lartifa.jam.pool.ThreadPools
+import zio.{Task, ZIO}
 
 object FSMModeRouter {
 
@@ -12,19 +13,17 @@ object FSMModeRouter {
    *
    * @param event   消息对象
    * @param context 指令执行上下文
-   * @param exec    异步执行上下文
    */
-  def forward(event: ChatMessage)(implicit context: CommandExecuteContext,
-                                   exec: ExecutionContext): Future[Boolean] = {
+  def forward(event: ChatMessage)(implicit context: CommandExecuteContext): Task[Boolean] = {
     val mode = modes.get(context.chatInfo)
     if (mode != null) {
-      mode.execute().map {
+      FutureBridge(mode.execute()(context, ThreadPools.DEFAULT)).map {
         case Continue => false
         case UnBecome =>
           modes.remove(context.chatInfo)
           false
         case ContinueThenParseMessage => true
       }
-    } else Future.successful(true)
+    } else ZIO.succeed(true)
   }
 }

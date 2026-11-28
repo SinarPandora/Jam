@@ -2,27 +2,25 @@ package o.lartifa.jam.cool.qq.command.base
 
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.onebot.domain.ChatMessage
-
-import scala.concurrent.duration.Duration
-import scala.concurrent.{Await, ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
- * 监管者任意消息指令原型（领域 ChatMessage，不再绑 Picq EverywhereCommand）
+ * 监管者任意消息指令原型（领域 ChatMessage）
  *
  * Author: sinar
  * 2020/1/5 11:29
  */
-abstract class MasterEverywhereCommand(nameParts: String*)(implicit exec: ExecutionContext)
-  extends MasterCommand {
+abstract class MasterEverywhereCommand(nameParts: String*) extends MasterCommand {
 
   /** 指令名 + 别名（注册用） */
   val names: Seq[String] = nameParts.toSeq
 
-  final def run(chat: ChatMessage, command: String, args: List[String]): String = {
+  final def runZIO(chat: ChatMessage, command: String, args: List[String]): Task[String] =
     if (JamConfig.config.forMaster.masterList.contains(chat.senderId)) {
-      Await.result(task(chat, command, args), Duration.Inf)
-    } else NO_RESPONSE
-  }
+      task(chat, command, args)
+    } else {
+      ZIO.succeed(NO_RESPONSE)
+    }
 
   /**
    * 指令操作
@@ -32,5 +30,5 @@ abstract class MasterEverywhereCommand(nameParts: String*)(implicit exec: Execut
    * @param args    参数
    * @return 输出内容（非空时由调度器 respond）
    */
-  def task(chat: ChatMessage, command: String, args: List[String]): Future[String]
+  def task(chat: ChatMessage, command: String, args: List[String]): Task[String]
 }
