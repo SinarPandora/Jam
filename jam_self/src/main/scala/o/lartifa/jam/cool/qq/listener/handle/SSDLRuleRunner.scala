@@ -1,7 +1,6 @@
 package o.lartifa.jam.cool.qq.listener.handle
 
 import cc.moecraft.logger.HyLogger
-import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
@@ -56,10 +55,11 @@ object SSDLRuleRunner {
               }.flatMap(_ => JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL")).map(_ => ())
               matchCost.stop()
               val cost = matchCost.getTotalTimeSeconds
-              if (cost < 1) logger.log(s"${AnsiColor.GREEN}成功捕获！步骤ID：$stepId，耗时：小于1s")
-              else if (cost < 4) logger.log(s"${AnsiColor.GREEN}成功捕获！步骤ID：$stepId，耗时：${cost}s")
-              else logger.warning(s"${AnsiColor.RED}成功捕获但耗时较长，请考虑对捕获条件进行优化。步骤ID：$stepId，耗时：${cost}s")
-              FutureBridge(ssdlTask).as(Some(context))
+              val captureLog =
+                if (cost < 1) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：小于1s")
+                else if (cost < 4) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：${cost}s")
+                else ZIO.logWarning(s"成功捕获但耗时较长，请考虑对捕获条件进行优化。步骤ID：$stepId，耗时：${cost}s")
+              captureLog *> FutureBridge(ssdlTask).as(Some(context))
             case None =>
               matchCost.stop()
               ZIO.succeed(None)

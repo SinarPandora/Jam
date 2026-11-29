@@ -20,6 +20,7 @@ val flywayVersion = "11.7.2"
 val zioVersion = "2.1.21"
 val zioHttpVersion = "3.12.0"
 val zioBlocksVersion = "0.0.56"
+val zioLoggingVersion = "2.5.5"
 
 lazy val installDist = taskKey[File]("Install app like Gradle installDist")
 
@@ -74,6 +75,9 @@ lazy val one_bot_runtime = (project in file("one_bot_runtime"))
       "dev.zio" %% "zio" % zioVersion,
       "dev.zio" %% "zio-http" % zioHttpVersion,
       "dev.zio" %% "zio-blocks-next-schema" % zioBlocksVersion,
+      "dev.zio" %% "zio-logging" % zioLoggingVersion,
+      "dev.zio" %% "zio-logging-slf4j2" % zioLoggingVersion,
+      "ch.qos.logback" % "logback-classic" % "1.5.18",
       "dev.zio" %% "zio-test" % zioVersion % Test,
       "dev.zio" %% "zio-test-sbt" % zioVersion % Test,
     ),
@@ -93,7 +97,6 @@ lazy val jam_self = (project in file("jam_self"))
     Compile / discoveredMainClasses := Seq("o.lartifa.jam.Bootloader"),
     executableScriptName := "jam_self",
     Test / sources := (Test / sources).value.filterNot(_.getName == "Playground.scala"),
-    excludeDependencies += ExclusionRule("ch.qos.logback", "logback-classic"),
     libraryDependencies ++= Seq(
       "org.reflections" % "reflections" % "0.10.2",
       "net.redhogs.cronparser" % "cron-parser-core" % "3.5",
@@ -118,7 +121,6 @@ lazy val jam_self = (project in file("jam_self"))
       "com.github.kokorin.jaffree" % "jaffree" % "0.11.0",
       "com.github.houbb" % "pinyin" % "0.4.0",
       "com.github.hydevelop" % "HyLogger" % "4.0.254",
-      "org.slf4j" % "slf4j-simple" % "1.7.36",
     ),
     Universal / javaOptions ++= Seq(
       "-J-Xmx1024m",

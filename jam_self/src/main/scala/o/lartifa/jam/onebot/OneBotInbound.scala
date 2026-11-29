@@ -6,7 +6,7 @@ import o.lartifa.jam.onebot.protocol.event.*
 import o.lartifa.jam.cool.qq.command.MasterCommandShell
 import o.lartifa.jam.cool.qq.listener.{QEventListener, QMessageListener, SystemEventListener}
 import o.lartifa.jam.pool.JamContext
-import zio.{Fiber, Task, ZIO}
+import zio.{Cause, Fiber, Task, ZIO}
 
 /**
  * 启动自有入站 Server：message / notice / request / meta 走领域管道；
@@ -44,11 +44,7 @@ object OneBotInbound {
         // 快速返回 204：每条消息独立 Fiber
         JamContext.forkDaemonZIO {
           (MasterCommandShell.handleZIO(chat) *> messageHandler(chat)).catchAll { err =>
-            ZIO.succeed {
-              Option(JamContext.loggerFactory.get()).foreach { factory =>
-                factory.getLogger(OneBotInbound.getClass).error("消息热路径执行失败", err)
-              }
-            }
+            ZIO.logErrorCause("消息热路径执行失败", Cause.fail(err))
           }
         }
         ()
@@ -60,11 +56,7 @@ object OneBotInbound {
             if (shouldDispatchNotice(bot, notice)) {
               JamContext.forkDaemonZIO {
                 QEventListener.handleNoticeEventZIO(notice).catchAll { err =>
-                  ZIO.succeed {
-                    Option(JamContext.loggerFactory.get()).foreach { factory =>
-                      factory.getLogger(OneBotInbound.getClass).error("通知热路径执行失败", err)
-                    }
-                  }
+                  ZIO.logErrorCause("通知热路径执行失败", Cause.fail(err))
                 }
               }
               ()
@@ -74,11 +66,7 @@ object OneBotInbound {
               case Some(request) =>
                 JamContext.forkDaemonZIO {
                   ZIO.attempt(SystemEventListener.handleRequestEvent(request)).catchAll { err =>
-                    ZIO.succeed {
-                      Option(JamContext.loggerFactory.get()).foreach { factory =>
-                        factory.getLogger(OneBotInbound.getClass).error("请求热路径执行失败", err)
-                      }
-                    }
+                    ZIO.logErrorCause("请求热路径执行失败", Cause.fail(err))
                   }
                 }
                 ()

@@ -17,6 +17,7 @@ class JamContextZioRuntimeSpec extends AnyFlatSpec with Matchers {
     JamContext.installZioRuntime()
     JamContext.isZioRuntimeInstalled shouldBe true
     JamContext.runZIO(ZIO.succeed(42)) shouldBe 42
+    noException should be thrownBy JamContext.runZIO(ZIO.logInfo("jam-context zio log"))
     (JamContext.zioUnderlying eq ZioRuntime.underlying) shouldBe true
   }
 

@@ -58,7 +58,6 @@ object QEventListener {
         case Some(ContentMatcher(stepId, _, _, _)) =>
           val handleCost = new StopWatch()
           handleCost.start()
-          logger.log(s"已捕获${event.name}事件，开始处理")
           val fut: Future[Unit] = JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
             case break: Break =>
               logger.log(s"事件捕获被打断，退出码为：${break.exitCode}")
@@ -71,7 +70,7 @@ object QEventListener {
             if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
             else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
           }
-          FutureBridge(fut)
+          ZIO.logInfo(s"已捕获${event.name}事件，开始处理") *> FutureBridge(fut)
         case None => ZIO.unit
       }
     }
