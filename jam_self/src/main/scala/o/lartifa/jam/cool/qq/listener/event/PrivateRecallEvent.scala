@@ -1,20 +1,28 @@
 package o.lartifa.jam.cool.qq.listener.event
 
+import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.model.patterns.ContentMatcher.Events
+import o.lartifa.jam.onebot.domain.FriendRecallNotice
+
+import java.sql.Timestamp
+
 /**
  * 私聊撤回
- *
- * {
- *   "message_id": 890045259,
- *   "notice_type": "friend_recall",
- *   "post_type": "notice",
- *   "self_id": 2062406606,
- *   "time": 1625890661,
- *   "user_id": 1211402231
- * }
  *
  * Author: sinar
  * 2021/7/9 22:42
  */
-class PrivateRecallEvent {
+case class PrivateRecallEvent(event: FriendRecallNotice)
+  extends CQEvent(Events.PrivateRecall.name, event.userId) {
+  override val chatInfo: ChatInfo = ChatInfo(MessageType.PRIVATE, event.userId)
 
+  override val data: Map[String, String] = Map(
+    "发送者QQ" -> event.userId.toString,
+    "消息ID" -> event.messageId.toString,
+    "事件类型" -> event.postType,
+    "通知类型" -> event.noticeType,
+    "会话ID" -> event.userId.toString,
+    "发送时间" -> new Timestamp(event.time * 100).toString,
+  )
 }

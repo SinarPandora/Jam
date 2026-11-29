@@ -44,12 +44,44 @@ class NoticeRequestCodecSpec extends AnyFlatSpec with Matchers with BeforeAndAft
     NoticeEventCodec.tryDecode(raw).get shouldBe a[FriendPokeNotice]
   }
 
-  it should "decode recall as UnhandledNotice (cold path)" in {
+  it should "decode group_recall" in {
     val raw =
-      """{"post_type":"notice","notice_type":"group_recall","group_id":1,"user_id":2,"self_id":9,"time":10,"message_id":1}"""
-    val evt = NoticeEventCodec.tryDecode(raw).get
-    evt shouldBe a[UnhandledNotice]
-    evt.asInstanceOf[UnhandledNotice].noticeType.`shouldBe`("group_recall")
+      """{"post_type":"notice","notice_type":"group_recall","group_id":1,"user_id":2,"operator_id":3,"self_id":9,"time":10,"message_id":11}"""
+    val evt = NoticeEventCodec.tryDecode(raw).get.asInstanceOf[GroupRecallNotice]
+    evt.groupId.`shouldBe`(1L)
+    evt.messageId.`shouldBe`(11L)
+    evt.operatorId.`shouldBe`(3L)
+  }
+
+  it should "decode friend_recall" in {
+    val raw =
+      """{"post_type":"notice","notice_type":"friend_recall","user_id":2,"self_id":9,"time":10,"message_id":11}"""
+    NoticeEventCodec.tryDecode(raw).get shouldBe a[FriendRecallNotice]
+  }
+
+  it should "decode group_upload file object" in {
+    val raw =
+      """{"post_type":"notice","notice_type":"group_upload","group_id":1,"user_id":2,"self_id":9,"time":10,"file":{"id":"f1","name":"a.jpg","size":12,"busid":102}}"""
+    val evt = NoticeEventCodec.tryDecode(raw).get.asInstanceOf[GroupFileUploadNotice]
+    evt.fileName.`shouldBe`("a.jpg")
+    evt.fileId.`shouldBe`("f1")
+    evt.fileSize.`shouldBe`(12L)
+  }
+
+  it should "split group_decrease kick vs leave vs kick_me" in {
+    def dec(sub: String) =
+      s"""{"post_type":"notice","notice_type":"group_decrease","sub_type":"$sub","group_id":1,"user_id":2,"operator_id":3,"self_id":9,"time":10}"""
+    NoticeEventCodec.tryDecode(dec("leave")).get shouldBe a[GroupMemberDecreaseNotice]
+    NoticeEventCodec.tryDecode(dec("disband")).get shouldBe a[GroupMemberDecreaseNotice]
+    NoticeEventCodec.tryDecode(dec("kick")).get shouldBe a[GroupMemberKickNotice]
+    val me = NoticeEventCodec.tryDecode(dec("kick_me").replace("\"user_id\":2", "\"user_id\":9")).get
+    me shouldBe a[SelfKickedNotice]
+  }
+
+  it should "leave honor notify unhandled (NapCat does not push it)" in {
+    val raw =
+      """{"post_type":"notice","notice_type":"notify","sub_type":"honor","group_id":1,"user_id":2,"self_id":9,"time":10,"honor_type":"talkative"}"""
+    NoticeEventCodec.tryDecode(raw).get shouldBe a[UnhandledNotice]
   }
 
   "MetaEventCodec" should "decode heartbeat" in {
