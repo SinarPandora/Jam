@@ -5,7 +5,7 @@ import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.Memory.database.db
 import o.lartifa.jam.database.schema.Tables.*
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.plugins.filppic.QQImg
 
 import java.util.UUID
@@ -34,7 +34,6 @@ class MessagePool {
     val result: Future[Int] = message match {
       case message: PrivateMessage => recordPrivateMessage(message)
       case message: GroupMessage => recordGroupOrDiscussMessage(message, message.groupId)
-      case message: DiscussMessage => recordGroupOrDiscussMessage(message, message.discussId)
     }
     result.map(_ == 1)
   }
@@ -51,7 +50,6 @@ class MessagePool {
     val result: Future[Int] = message match {
       case message: PrivateMessage => recordPrivatePlaceholder(message, content)
       case message: GroupMessage => recordGroupOrDiscussPlaceholder(message, message.groupId, content)
-      case message: DiscussMessage => recordGroupOrDiscussPlaceholder(message, message.discussId, content)
     }
     result.map(_ == 1)
   }
@@ -208,10 +206,10 @@ class MessagePool {
   }
 
   /**
-   * 记录群聊 / 讨论组消息
+   * 记录群聊消息
    *
    * @param msg     消息对象
-   * @param groupId 群 / 讨论组 ID
+   * @param groupId 群号
    * @return 变更结果
    */
   private def recordGroupOrDiscussMessage(msg: ChatMessage, groupId: Long): Future[Int] = {
@@ -245,10 +243,10 @@ class MessagePool {
   }
 
   /**
-   * 记录群聊 / 讨论组占位符
+   * 记录群聊占位符
    *
    * @param msg     消息对象
-   * @param groupId 群 / 讨论组 ID
+   * @param groupId 群号
    * @param content 消息类型
    * @return 变更结果
    */

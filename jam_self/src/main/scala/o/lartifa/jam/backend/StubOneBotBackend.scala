@@ -104,7 +104,7 @@ object StubOneBotBackend {
           "user_id" -> JLong(BotConfig.qID),
           "nickname" -> JString("JamStub")
         )
-      case "send_private_msg" | "send_group_msg" | "send_discuss_msg" =>
+      case "send_private_msg" | "send_group_msg" =>
         JObject("message_id" -> JLong(messageIdSeq.getAndIncrement()))
       case "get_stranger_info" | "get_group_member_info" =>
         JObject(

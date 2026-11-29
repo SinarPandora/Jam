@@ -44,7 +44,7 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
         case MessageType.PRIVATE => friends
         case MessageType.GROUP => groups
         case MessageType.NONE => friends ++ groups
-        case MessageType.DISCUSS => throw ExecutionException("STDL任务暂不支持讨论组")
+        case _ => throw ExecutionException("不支持的消息类型")
       }).toList
       ZIO.foreach(qIDs) { it =>
         ZIO.sleep(Duration.fromScala(scala.concurrent.duration.Duration(2, TimeUnit.SECONDS))) *>
@@ -108,7 +108,7 @@ object SimpleTask {
           sender = SenderInfo(chatInfo.chatId),
           outbound = outbound,
         )
-      case MessageType.DISCUSS => throw ExecutionException("STDL任务暂不支持讨论组")
+      case _ => throw ExecutionException("不支持的消息类型")
     }
     new CommandExecuteContext(
       mockedEvent,

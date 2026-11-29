@@ -38,7 +38,7 @@ sealed trait ChatMessage {
   def sender: SenderInfo
   def outbound: OutboundGateway
 
-  /** 回复当前会话（群/讨论组/私聊）。返回 message_id，失败为 -1。 */
+  /** 回复当前会话（群/私聊）。返回 message_id，失败为 -1。 */
   def reply(msg: String, autoEscape: Boolean = false): Long
 
   /** 强制私聊回复发送者。 */
@@ -84,23 +84,4 @@ final case class GroupMessage(
 ) extends ChatMessage {
   def reply(msg: String, autoEscape: Boolean = false): Long =
     outbound.sendGroup(groupId, msg, autoEscape)
-}
-
-final case class DiscussMessage(
-  postType: String,
-  messageType: String,
-  messageId: Long,
-  senderId: Long,
-  selfId: Long,
-  time: Long,
-  message: String,
-  rawMessage: String,
-  font: Long,
-  subType: Option[String],
-  discussId: Long,
-  sender: SenderInfo,
-  outbound: OutboundGateway,
-) extends ChatMessage {
-  def reply(msg: String, autoEscape: Boolean = false): Long =
-    outbound.sendDiscuss(discussId, msg, autoEscape)
 }

@@ -30,6 +30,5 @@ final case class WireMessageEvent(
   font: Option[Long] = None,
   sub_type: Option[String] = None,
   group_id: Option[Long] = None,
-  discuss_id: Option[Long] = None,
   sender: Option[WireSender] = None,
 ) derives Schema

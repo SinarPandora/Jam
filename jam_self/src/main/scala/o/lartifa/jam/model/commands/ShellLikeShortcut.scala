@@ -1,7 +1,7 @@
 package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.model.CommandExecuteContext
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -52,7 +52,6 @@ case class ShellLikeShortcut[T](prefixes: Set[String], command: Command[T], temp
    */
   private def withMessage(event: ChatMessage)(message: String): ChatMessage = event match {
     case it: GroupMessage => it.copy(message = message)
-    case it: DiscussMessage => it.copy(message = message)
     case it: PrivateMessage => it.copy(message = message)
   }
 }

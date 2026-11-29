@@ -10,7 +10,7 @@ import o.lartifa.jam.cool.qq.listener.fsm.FSMModeRouter
 import o.lartifa.jam.cool.qq.listener.listenerCommonPool
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.pool.{JamContext, ThreadPools}
 import zio.{Task, ZIO}
 
@@ -81,7 +81,7 @@ object SSDLRuleRunner {
     val ChatInfo(chatType, chatId) = ChatInfo(eventMessage)
     val chatScopeMatchers = MsgMatchers.custom.get().get(chatType).flatMap(_.get(chatId)).getOrElse(List.empty)
     val chatTypeScopeMatchers = eventMessage match {
-      case _: GroupMessage | _: DiscussMessage => MsgMatchers.globalGroup.get()
+      case _: GroupMessage => MsgMatchers.globalGroup.get()
       case _: PrivateMessage => MsgMatchers.globalPrivate.get()
     }
     val globalScopeMatchers = MsgMatchers.global.get()

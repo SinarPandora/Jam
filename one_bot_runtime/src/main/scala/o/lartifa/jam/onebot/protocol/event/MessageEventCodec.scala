@@ -65,24 +65,6 @@ object MessageEventCodec {
             outbound = outbound,
           )
         }
-      case "discuss" =>
-        wire.discuss_id.map { did =>
-          DiscussMessage(
-            postType = wire.post_type,
-            messageType = wire.message_type,
-            messageId = wire.message_id,
-            senderId = wire.user_id,
-            selfId = wire.self_id,
-            time = wire.time,
-            message = decoded,
-            rawMessage = raw,
-            font = font,
-            subType = wire.sub_type,
-            discussId = did,
-            sender = sender,
-            outbound = outbound,
-          )
-        }
       case _ => None
     }
   }

@@ -1,6 +1,6 @@
 package o.lartifa.jam.cool.qq.listener.asking
 
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.cool.qq.listener.listenerCommonPool
 import zio.Task
@@ -42,7 +42,7 @@ object Questioner {
     val currentAnswer = Answerer.sender(eventMessage)
     if (questionWaitingQueue.isEmpty) return Future.successful(true)
     val questInSession = eventMessage match {
-      case _: GroupMessage | _: DiscussMessage =>
+      case _: GroupMessage =>
         questionWaitingQueue.get(currentAnswer)
           .orElse(questionWaitingQueue.get(currentAnswer.copy(qID = None)))
           .getOrElse(return Future.successful(true))
@@ -91,7 +91,7 @@ object Questioner {
       case Answerer(Some(_), Some(_)) =>
         (event: ChatMessage, _answerer: Answerer) => {
           event match {
-            case _: GroupMessage | _: DiscussMessage =>
+            case _: GroupMessage =>
               answerer == _answerer &&
                 (options.isEmpty || options.contains(event.message.trim))
             case _: PrivateMessage => false
@@ -103,16 +103,13 @@ object Questioner {
             case message: GroupMessage =>
               message.groupId == groupID &&
                 (options.isEmpty || options.contains(event.message.trim))
-            case message: DiscussMessage =>
-              message.discussId == groupID &&
-                (options.isEmpty || options.contains(event.message.trim))
             case _: PrivateMessage => false
           }
         }
       case _ =>
         (event: ChatMessage, _answerer: Answerer) => {
           event match {
-            case _: GroupMessage | _: DiscussMessage => false
+            case _: GroupMessage => false
             case _: PrivateMessage =>
               answerer == _answerer &&
                 (options.isEmpty || options.contains(event.message.trim))

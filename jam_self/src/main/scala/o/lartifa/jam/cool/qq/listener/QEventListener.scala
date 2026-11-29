@@ -109,7 +109,7 @@ object QEventListener {
     val customMatchers = custom.get().get(chatInfo.chatType).flatMap(_.get(chatInfo.chatId)).getOrElse(List.empty)
     val chatTypeScopeMatchers = (chatInfo.chatType match {
       case MessageType.PRIVATE => globalPrivate
-      case MessageType.GROUP | MessageType.DISCUSS => globalGroup
+      case MessageType.GROUP => globalGroup
     }).get()
     if (JamConfig.config.matchOutOfOrder) {
       Random.shuffle(customMatchers) ++ Random.shuffle(chatTypeScopeMatchers) ++ Random.shuffle(global.get())

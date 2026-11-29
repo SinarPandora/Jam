@@ -1,6 +1,6 @@
 package o.lartifa.jam.cool.qq.listener.asking
 
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.cool.qq.listener.asking.Questioner.QuestionContext
 import o.lartifa.jam.model.CommandExecuteContext
@@ -60,8 +60,6 @@ object Answerer {
     eventMessage match {
       case message: GroupMessage =>
         new Answerer(None, Some(message.groupId))
-      case message: DiscussMessage =>
-        new Answerer(None, Some(message.discussId))
       case message: PrivateMessage =>
         new Answerer(Some(message.senderId), None)
     }
@@ -86,8 +84,6 @@ object Answerer {
     eventMessage match {
       case message: GroupMessage =>
         new Answerer(Some(message.senderId), Some(message.groupId))
-      case message: DiscussMessage =>
-        new Answerer(Some(message.senderId), Some(message.discussId))
       case message: PrivateMessage =>
         new Answerer(Some(message.senderId), None)
     }

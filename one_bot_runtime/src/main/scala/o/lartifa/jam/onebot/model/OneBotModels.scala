@@ -20,12 +20,6 @@ final case class SendGroupMsgParams(
   auto_escape: Boolean = false,
 ) derives Schema
 
-final case class SendDiscussMsgParams(
-  discuss_id: Long,
-  message: String,
-  auto_escape: Boolean = false,
-) derives Schema
-
 final case class SetGroupBanParams(group_id: Long, user_id: Long, duration: Long) derives Schema
 
 final case class SetFriendAddRequestParams(

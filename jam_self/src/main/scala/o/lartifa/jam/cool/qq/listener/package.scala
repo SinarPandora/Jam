@@ -3,7 +3,7 @@ package o.lartifa.jam.cool.qq
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.patterns.MatcherGroup
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.pool.{JamContext, ThreadPools}
 
 import scala.collection.mutable
@@ -70,8 +70,6 @@ package object listener {
       eventMessage match {
         case msg: GroupMessage =>
           !(BanList.group.contains(msg.groupId) || BanList.user.contains(msg.senderId))
-        case msg: DiscussMessage =>
-          !(BanList.group.contains(msg.discussId) || BanList.user.contains(msg.senderId))
         case msg: PrivateMessage => !BanList.user.contains(msg.senderId)
       }
     }
@@ -84,7 +82,7 @@ package object listener {
      */
     def isAllowed(chatInfo: ChatInfo): Boolean = {
       chatInfo.chatType match {
-        case MessageType.GROUP | MessageType.DISCUSS => !BanList.group.contains(chatInfo.chatId)
+        case MessageType.GROUP => !BanList.group.contains(chatInfo.chatId)
         case MessageType.PRIVATE => !BanList.user.contains(chatInfo.chatId)
       }
     }

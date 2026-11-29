@@ -3,7 +3,7 @@ package o.lartifa.jam.common.util
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.pool.JamContext
 
 import scala.util.Try
@@ -64,7 +64,7 @@ object EventMessageHelper {
      */
     private def getNickname(isSelf: Boolean): String = {
       event match {
-        case _: GroupMessage | _: DiscussMessage => getGroupNickName(isSelf)
+        case _: GroupMessage => getGroupNickName(isSelf)
         case _: PrivateMessage => getQQNickName(isSelf)
       }
     }
@@ -112,7 +112,7 @@ object EventMessageHelper {
      */
     def isSenderManager: Boolean = {
       event match {
-        case _: GroupMessage | _: DiscussMessage => event.sender.isAdmin
+        case _: GroupMessage => event.sender.isAdmin
         case _ => false
       }
     }

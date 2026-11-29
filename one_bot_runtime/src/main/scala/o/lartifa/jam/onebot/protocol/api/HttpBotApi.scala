@@ -22,9 +22,6 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
   def sendGroupMsg(groupId: Long, message: String, autoEscape: Boolean = false): Long =
     outbound.sendGroup(groupId, message, autoEscape)
 
-  def sendDiscussMsg(discussId: Long, message: String, autoEscape: Boolean = false): Long =
-    outbound.sendDiscuss(discussId, message, autoEscape)
-
   def setGroupBan(groupId: Long, userId: Long, durationSeconds: Long): Unit =
     client.postRaw("set_group_ban", SetGroupBanParams(groupId, userId, durationSeconds).toJsonString): Unit
 
@@ -51,9 +48,6 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
       "set_group_special_title",
       Map("group_id" -> groupId, "user_id" -> userId, "special_title" -> specialTitle, "duration" -> duration),
     ): Unit
-
-  def setDiscussLeave(discussId: Long): Unit =
-    client.postParams("set_discuss_leave", Map("discuss_id" -> discussId)): Unit
 
   def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit =
     outbound.setFriendAddRequest(flag, approve, remark)
