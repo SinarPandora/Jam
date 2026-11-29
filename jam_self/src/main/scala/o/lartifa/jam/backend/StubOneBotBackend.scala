@@ -132,6 +132,32 @@ object StubOneBotBackend {
         ))
       case "get_group_member_list" | "get_friend_list" | "_get_friend_list" =>
         JArray(Nil)
+      case "get_msg" =>
+        JObject(
+          "time" -> JLong(1L),
+          "message_type" -> JString("group"),
+          "message_id" -> JLong(1L),
+          "real_id" -> JLong(1L),
+          "message_seq" -> JLong(1L),
+          "user_id" -> JLong(10001L),
+          "group_id" -> JLong(713201079L),
+          "raw_message" -> JString("stub"),
+          "message" -> JString("stub"),
+          "font" -> JInt(0),
+          "sender" -> JObject(
+            "user_id" -> JLong(10001L),
+            "nickname" -> JString("stub"),
+          ),
+        )
+      case "_get_group_notice" =>
+        JArray(List(
+          JObject(
+            "notice_id" -> JString("n1"),
+            "sender_id" -> JLong(10001L),
+            "publish_time" -> JLong(1L),
+            "message" -> JObject("text" -> JString("hello"), "image" -> JArray(Nil), "images" -> JArray(Nil)),
+          ),
+        ))
       case "can_send_image" | "can_send_record" =>
         JObject("yes" -> JBool(true))
       case "get_status" =>

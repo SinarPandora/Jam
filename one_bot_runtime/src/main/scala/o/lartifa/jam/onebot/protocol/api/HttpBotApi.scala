@@ -13,6 +13,7 @@ import scala.util.Try
  * 2026/11/28
  */
 final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
+  import BotApiJson.*
   private val outbound = OutboundGateway(client)
 
   def sendPrivateMsg(userId: Long, message: String, autoEscape: Boolean = false): Long =
@@ -104,6 +105,41 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
       GroupSummary(longOf(m, "group_id"), strOf(m, "group_name"))
     }
 
+  def deleteMsg(messageId: Long): Unit =
+    client.postParams("delete_msg", Map("message_id" -> messageId)): Unit
+
+  def getMsg(messageId: Long): Option[StoredMessage] =
+    parseObj(client.postParams("get_msg", Map("message_id" -> messageId))).map(storedMessageFrom)
+
+  def sendLike(userId: Long, times: Long = 1L): Unit =
+    client.postParams("send_like", Map("user_id" -> userId, "times" -> times)): Unit
+
+  def sendGroupNotice(groupId: Long, content: String, image: String = ""): Unit = {
+    val params =
+      if (image == null || image.isBlank) Map("group_id" -> groupId, "content" -> content)
+      else Map("group_id" -> groupId, "content" -> content, "image" -> image)
+    client.postParams("_send_group_notice", params): Unit
+  }
+
+  def getGroupNotices(groupId: Long): List[GroupNotice] =
+    parseArr(client.postParams("_get_group_notice", Map("group_id" -> groupId))).map(groupNoticeFrom)
+
+  def canSendImage(): Boolean =
+    parseObj(client.postParams("can_send_image", Map.empty)).exists(boolOf(_, "yes"))
+
+  def canSendRecord(): Boolean =
+    parseObj(client.postParams("can_send_record", Map.empty)).exists(boolOf(_, "yes"))
+
+  def getStatus(): BotRuntimeStatus =
+    parseObj(client.postParams("get_status", Map.empty))
+      .map(m => BotRuntimeStatus(boolOf(m, "online"), boolOf(m, "good")))
+      .getOrElse(BotRuntimeStatus())
+
+  def getVersionInfo(): Option[VersionInfo] =
+    parseObj(client.postParams("get_version_info", Map.empty)).map { m =>
+      VersionInfo(strOf(m, "app_name"), strOf(m, "app_version"), strOf(m, "protocol_version"))
+    }
+
   private def memberFrom(m: Map[String, Any], defaultGroup: Long): GroupMemberInfo =
     GroupMemberInfo(
       userId = longOf(m, "user_id"),
@@ -115,12 +151,58 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
       unfriendly = boolOf(m, "unfriendly"),
       groupId = longOf(m, "group_id", defaultGroup),
     )
+}
 
-  /** 极简 JSON 对象/数组解析（只覆盖 OneBot 回包需要的标量与一层对象/数组）。 */
-  private def parseObj(body: String): Option[Map[String, Any]] =
+/** OneBot data JSON → Map，供 HttpBotApi 与单测共用。 */
+private[api] object BotApiJson {
+  def storedMessageFrom(m: Map[String, Any]): StoredMessage = {
+    val sender = nestedObj(m, "sender")
+    StoredMessage(
+      messageId = longOf(m, "message_id"),
+      time = longOf(m, "time"),
+      messageType = strOf(m, "message_type"),
+      realId = longOf(m, "real_id"),
+      userId = longOf(m, "user_id", longOf(sender, "user_id")),
+      groupId = longOf(m, "group_id"),
+      rawMessage = rawMessageOf(m),
+      nickname = strOf(sender, "nickname"),
+    )
+  }
+
+  def groupNoticeFrom(m: Map[String, Any]): GroupNotice = {
+    val msg = nestedObj(m, "message")
+    GroupNotice(
+      noticeId = strOf(m, "notice_id"),
+      senderId = longOf(m, "sender_id"),
+      publishTime = longOf(m, "publish_time"),
+      text = strOf(msg, "text"),
+    )
+  }
+
+  private def nestedObj(m: Map[String, Any], key: String): Map[String, Any] =
+    m.get(key) match {
+      case Some(inner: Map[?, ?] @unchecked) => inner.asInstanceOf[Map[String, Any]]
+      case _                                 => Map.empty
+    }
+
+  private def rawMessageOf(m: Map[String, Any]): String = {
+    val raw = strOf(m, "raw_message")
+    if (raw.nonEmpty) raw
+    else
+      m.get("message") match {
+        case Some(s: String)     => s
+        case Some(list: List[?]) =>
+          list.collect { case piece: Map[?, ?] @unchecked =>
+            strOf(nestedObj(piece.asInstanceOf[Map[String, Any]], "data"), "text")
+          }.mkString
+        case _ => ""
+      }
+  }
+
+  def parseObj(body: String): Option[Map[String, Any]] =
     extractData(body).collect { case m: Map[?, ?] @unchecked => m.asInstanceOf[Map[String, Any]] }
 
-  private def parseArr(body: String): List[Map[String, Any]] =
+  def parseArr(body: String): List[Map[String, Any]] =
     extractData(body) match {
       case Some(list: List[?]) =>
         list.collect { case m: Map[?, ?] @unchecked => m.asInstanceOf[Map[String, Any]] }
@@ -135,27 +217,27 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
       case other => Some(other)
     }
 
-  private def longOf(m: Map[String, Any], key: String, default: Long = 0L): Long =
+  def longOf(m: Map[String, Any], key: String, default: Long = 0L): Long =
     m.get(key).map {
       case n: Number => n.longValue
       case s: String => Try(s.toLong).getOrElse(default)
       case _         => default
     }.getOrElse(default)
 
-  private def intOf(m: Map[String, Any], key: String, default: Int = 0): Int =
+  def intOf(m: Map[String, Any], key: String, default: Int = 0): Int =
     m.get(key).map {
       case n: Number => n.intValue
       case s: String => Try(s.toInt).getOrElse(default)
       case _         => default
     }.getOrElse(default)
 
-  private def strOf(m: Map[String, Any], key: String, default: String = ""): String =
+  def strOf(m: Map[String, Any], key: String, default: String = ""): String =
     m.get(key).map {
       case null => default
       case s    => s.toString
     }.getOrElse(default)
 
-  private def boolOf(m: Map[String, Any], key: String, default: Boolean = false): Boolean =
+  def boolOf(m: Map[String, Any], key: String, default: Boolean = false): Boolean =
     m.get(key).map {
       case b: Boolean           => b
       case b: java.lang.Boolean => b.booleanValue
@@ -166,7 +248,7 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
 }
 
 /** 无依赖的轻量 JSON → Map/List/标量（仅够 OneBot data 解析）。 */
-private object JsonLite {
+private[api] object JsonLite {
   def parse(input: String): Any = {
     val s = input.trim
     if (s.isEmpty) Map.empty[String, Any]

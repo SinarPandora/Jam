@@ -43,4 +43,39 @@ class HttpBotApiJsonSpec extends AnyFlatSpec with Matchers {
     val api: BotApi = new HttpBotApi(client)
     api should not be null
   }
+
+  it should "parse NapCat get_msg data (raw_message + nested sender)" in {
+    val body =
+      """{"status":"ok","retcode":0,"data":{"time":1700000000,"message_type":"group","message_id":42,"real_id":42,"user_id":10001,"group_id":713201079,"raw_message":"hi","message":"hi","sender":{"user_id":10001,"nickname":"喵"}}}"""
+    val msg = BotApiJson.parseObj(body).map(BotApiJson.storedMessageFrom).get
+    msg.messageId shouldBe 42L
+    msg.userId shouldBe 10001L
+    msg.groupId shouldBe 713201079L
+    msg.rawMessage shouldBe "hi"
+    msg.nickname shouldBe "喵"
+    msg.getRawMessage shouldBe "hi"
+  }
+
+  it should "fall back to CQ array text when raw_message is empty" in {
+    val body =
+      """{"data":{"message_id":1,"message":[{"type":"text","data":{"text":"甲"}},{"type":"text","data":{"text":"乙"}}],"sender":{}}}"""
+    BotApiJson.parseObj(body).map(BotApiJson.storedMessageFrom).get.rawMessage shouldBe "甲乙"
+  }
+
+  it should "parse NapCat _get_group_notice list" in {
+    val body =
+      """{"data":[{"notice_id":"n1","sender_id":9,"publish_time":2,"message":{"text":"公告","image":[],"images":[]}}]}"""
+    val notices = BotApiJson.parseArr(body).map(BotApiJson.groupNoticeFrom)
+    notices should have size 1
+    notices.head.noticeId shouldBe "n1"
+    notices.head.text shouldBe "公告"
+    notices.head.getSenderId shouldBe 9L
+  }
+
+  it should "parse can_send yes and get_status flags" in {
+    BotApiJson.parseObj("""{"data":{"yes":true}}""").exists(BotApiJson.boolOf(_, "yes")) shouldBe true
+    val st = BotApiJson.parseObj("""{"data":{"online":true,"good":false}}""").get
+    BotApiJson.boolOf(st, "online") shouldBe true
+    BotApiJson.boolOf(st, "good") shouldBe false
+  }
 }
