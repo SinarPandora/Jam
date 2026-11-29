@@ -12,7 +12,6 @@ trait BotApi {
   // --- 消息 ---
   def sendPrivateMsg(userId: Long, message: String, autoEscape: Boolean = false): Long
   def sendGroupMsg(groupId: Long, message: String, autoEscape: Boolean = false): Long
-  def sendDiscussMsg(discussId: Long, message: String, autoEscape: Boolean = false): Long
   def deleteMsg(messageId: Long): Unit
   def getMsg(messageId: Long): Option[StoredMessage]
   def sendLike(userId: Long, times: Long = 1L): Unit
@@ -25,7 +24,6 @@ trait BotApi {
   def setGroupAdmin(groupId: Long, userId: Long, enable: Boolean): Unit
   def setGroupLeave(groupId: Long, dismiss: Boolean = false): Unit
   def setGroupSpecialTitle(groupId: Long, userId: Long, specialTitle: String, duration: Long = -1L): Unit
-  def setDiscussLeave(discussId: Long): Unit
 
   // --- 请求（与 OutboundGateway 对齐，供脚本） ---
   def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit

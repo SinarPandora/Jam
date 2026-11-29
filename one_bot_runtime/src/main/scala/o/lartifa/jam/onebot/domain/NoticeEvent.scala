@@ -3,7 +3,7 @@ package o.lartifa.jam.onebot.domain
 /**
  * 业务侧通知事件。
  * 热路径：poke / 群员增减。#44：踢 / 被踢 / 撤回 / 群文件。
- * #55：NapCat 会推的其余 notice。荣耀 / 运气王不推，仍走 UnhandledNotice。
+ * #55：NapCat 会推的其余 notice。NapCat 不推的 notify（含旧荣耀/运气王）仍走 UnhandledNotice。
  *
  * Author: sinar
  * 2026/11/26

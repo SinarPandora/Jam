@@ -1,7 +1,7 @@
 package o.lartifa.jam.model
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
-import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.pool.JamContext
 
 /**
@@ -29,8 +29,6 @@ object ChatInfo {
     eventMessage match {
       case message: GroupMessage =>
         new ChatInfo(message.messageType, message.groupId)
-      case message: DiscussMessage =>
-        new ChatInfo(message.messageType, message.discussId)
       case message: PrivateMessage =>
         new ChatInfo(MessageType.PRIVATE, message.senderId)
       case null => None
@@ -52,7 +50,6 @@ object ChatInfo {
       chatInfo.chatType match {
         case MessageType.PRIVATE => client.sendPrivateMsg(chatInfo.chatId, obj.toString)
         case MessageType.GROUP => client.sendGroupMsg(chatInfo.chatId, obj.toString)
-        case MessageType.DISCUSS => client.sendDiscussMsg(chatInfo.chatId, obj.toString)
       }
     }
   }

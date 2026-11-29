@@ -15,8 +15,6 @@ trait OutboundGateway {
 
   def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long
 
-  def sendDiscuss(discussId: Long, message: String, autoEscape: Boolean = false): Long
-
   def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit
 
   def setGroupAddRequest(
@@ -53,16 +51,6 @@ object OutboundGateway {
           client.postRaw(
             "send_group_msg",
             SendGroupMsgParams(groupId, message, autoEscape).toJsonString,
-          ),
-        )
-
-    def sendDiscuss(discussId: Long, message: String, autoEscape: Boolean = false): Long =
-      if (message == null || message.isEmpty) -1L
-      else
-        parseMessageId(
-          client.postRaw(
-            "send_discuss_msg",
-            SendDiscussMsgParams(discussId, message, autoEscape).toJsonString,
           ),
         )
 

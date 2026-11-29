@@ -47,9 +47,6 @@ final class OneBotHttpClient(
   def sendGroupMsg(groupId: Long, message: String, autoEscape: Boolean = false): String =
     postRaw("send_group_msg", SendGroupMsgParams(groupId, message, autoEscape).toJsonString)
 
-  def sendDiscussMsg(discussId: Long, message: String, autoEscape: Boolean = false): String =
-    postRaw("send_discuss_msg", SendDiscussMsgParams(discussId, message, autoEscape).toJsonString)
-
   def setGroupBan(groupId: Long, userId: Long, duration: Long): String =
     postRaw("set_group_ban", SetGroupBanParams(groupId, userId, duration).toJsonString)
 

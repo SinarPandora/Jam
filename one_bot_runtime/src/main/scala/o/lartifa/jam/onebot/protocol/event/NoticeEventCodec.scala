@@ -6,7 +6,7 @@ import zio.blocks.schema.*
 /**
  * 入站通知 JSON → NoticeEvent。
  * #44：踢 / 被踢 / 撤回 / 群文件。#55：NapCat 会推的其余 notice。
- * 荣耀 / 运气王不推，仍 UnhandledNotice。
+ * NapCat 不推的 notify（含旧荣耀/运气王）仍 UnhandledNotice。
  *
  * Author: sinar
  * 2026/11/28

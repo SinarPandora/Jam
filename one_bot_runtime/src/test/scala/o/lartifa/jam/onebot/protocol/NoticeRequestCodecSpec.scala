@@ -18,7 +18,6 @@ class NoticeRequestCodecSpec extends AnyFlatSpec with Matchers with BeforeAndAft
   private val noopOutbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long = -1L
-    def sendDiscuss(discussId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit = ()
     def setGroupAddRequest(
       flag: String,

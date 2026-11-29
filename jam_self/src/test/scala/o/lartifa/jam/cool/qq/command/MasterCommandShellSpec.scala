@@ -29,7 +29,6 @@ class MasterCommandShellSpec extends AnyFlatSpec with Matchers with BeforeAndAft
       lastGroup.set(Some(message))
       2L
     }
-    def sendDiscuss(discussId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit = ()
     def setGroupAddRequest(
       flag: String,

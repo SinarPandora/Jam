@@ -18,7 +18,7 @@ object MatcherParser {
     import Events.*
     Set(Poke.name, PokeInGroup.name, MemberInc.name,
       MemberDec.name, MemberKick.name, SelfBeKick.name,
-      NewGroupHonor.name, NewLuckyDog.name, PrivateRecall.name,
+      PrivateRecall.name,
       GroupRecall.name, GroupFileUpload.name, GroupDisband.name,
       GroupAdminSet.name, GroupAdminUnset.name, GroupBan.name, GroupLiftBan.name,
       GroupCard.name, EssenceAdd.name, EssenceDelete.name, GroupTitle.name, GroupName.name,
@@ -104,8 +104,6 @@ object MatcherParser {
         case Events.MemberDec.name => Events.MemberDec
         case Events.MemberKick.name => Events.MemberKick
         case Events.SelfBeKick.name => Events.SelfBeKick
-        case Events.NewGroupHonor.name => Events.NewGroupHonor
-        case Events.NewLuckyDog.name => Events.NewLuckyDog
         case Events.PrivateRecall.name => Events.PrivateRecall
         case Events.GroupRecall.name => Events.GroupRecall
         case Events.GroupFileUpload.name => Events.GroupFileUpload

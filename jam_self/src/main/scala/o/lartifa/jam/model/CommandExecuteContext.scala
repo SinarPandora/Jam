@@ -86,22 +86,6 @@ object CommandExecuteContext {
           sender = SenderInfo(event.senderId),
           outbound = outbound,
         )
-      case MessageType.DISCUSS =>
-        DiscussMessage(
-          postType = MessageType.EVENT,
-          messageType = MessageType.EVENT,
-          messageId = -1L,
-          senderId = event.senderId,
-          selfId = BotConfig.qID,
-          time = Instant.now.getEpochSecond,
-          message = event.name,
-          rawMessage = event.name,
-          font = 0L,
-          subType = Some(MessageType.EVENT),
-          discussId = event.chatInfo.chatId,
-          sender = SenderInfo(event.senderId),
-          outbound = outbound,
-        )
       case MessageType.PRIVATE =>
         PrivateMessage(
           postType = MessageType.EVENT,

@@ -2,7 +2,7 @@ package o.lartifa.jam.model.behaviors
 
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.cq.Cq
-import o.lartifa.jam.onebot.domain.{DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{GroupMessage, PrivateMessage}
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.JamContext
 
@@ -31,7 +31,7 @@ trait ReplyToFriend {
    * @param context 指令上下文
    * @return 是否为群聊
    */
-  protected def isGroup(implicit context: CommandExecuteContext): Boolean = context.eventMessage.isInstanceOf[GroupMessage] || context.eventMessage.isInstanceOf[DiscussMessage]
+  protected def isGroup(implicit context: CommandExecuteContext): Boolean = context.eventMessage.isInstanceOf[GroupMessage]
 
   /**
    * 获取当前消息的发送者 QQ
@@ -63,7 +63,6 @@ trait ReplyToFriend {
   protected def groupMembers(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Option[List[GroupMemberInfo]]] =
     context.eventMessage match {
       case message: GroupMessage => groupMembers(message.groupId)
-      case message: DiscussMessage => groupMembers(message.discussId)
       case _: PrivateMessage => Future.successful(None)
     }
 
@@ -78,14 +77,13 @@ trait ReplyToFriend {
    */
   protected def senderNickName(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[String] =
     context.eventMessage match {
-      case _: GroupMessage | _: DiscussMessage =>
+      case _: GroupMessage =>
         context.tempVars.get("对方群昵称").flatMap {
           case Some(value) => Future.successful(value)
           case None => context.tempVars.get("对方昵称").map(_.getOrElse("这个人"))
         }
       case _: PrivateMessage =>
         context.tempVars.get("对方昵称").map(_.getOrElse("你"))
-      case _ => Future.successful("这个人")
     }
 
   /**

@@ -17,7 +17,6 @@ class MessageEventCodecSpec extends AnyFlatSpec with Matchers {
   private val noopOutbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long = -1L
-    def sendDiscuss(discussId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit = ()
     def setGroupAddRequest(
       flag: String,
@@ -65,6 +64,13 @@ class MessageEventCodecSpec extends AnyFlatSpec with Matchers {
     msg shouldBe a[PrivateMessage]
     msg.message.`shouldBe`("a[b]")
     msg.rawMessage.`shouldBe`("a[b]")
+  }
+
+  it should "drop discuss messages NapCat does not send" in {
+    MessageEventCodec.tryDecode(
+      """{"post_type":"message","message_type":"discuss","message_id":1,"user_id":2,"self_id":3,"time":4,"message":"hi","discuss_id":9}""",
+      noopOutbound,
+    ).isEmpty.`shouldBe`(true)
   }
 
   it should "ignore non-message post_type" in {
