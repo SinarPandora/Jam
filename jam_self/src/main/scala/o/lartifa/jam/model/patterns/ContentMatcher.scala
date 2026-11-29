@@ -83,6 +83,23 @@ object ContentMatcher {
     case object PrivateRecall extends EventType("私聊撤回")
     case object GroupRecall extends EventType("群聊撤回")
     case object GroupFileUpload extends EventType("群文件上传")
+    case object GroupDisband extends EventType("群解散")
+    case object GroupAdminSet extends EventType("被设为管理员")
+    case object GroupAdminUnset extends EventType("被取消管理员")
+    case object GroupBan extends EventType("被禁言")
+    case object GroupLiftBan extends EventType("被解除禁言")
+    case object GroupCard extends EventType("群名片变更")
+    case object EssenceAdd extends EventType("精华消息")
+    case object EssenceDelete extends EventType("取消精华")
+    case object GroupTitle extends EventType("头衔变更")
+    case object GroupName extends EventType("群名变更")
+    case object FriendAdd extends EventType("好友添加")
+    case object ProfileLike extends EventType("资料被赞")
+    case object EmojiLike extends EventType("表情回应")
+    case object InputStatus extends EventType("正在输入")
+    case object GrayTip extends EventType("灰字提示")
+    case object OnlineFile extends EventType("在线文件")
+    case object BotOffline extends EventType("机器人离线")
   }
 
   object Constant {

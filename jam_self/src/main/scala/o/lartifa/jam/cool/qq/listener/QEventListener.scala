@@ -3,7 +3,7 @@ package o.lartifa.jam.cool.qq.listener
 import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
-import o.lartifa.jam.common.config.{BotConfig, JamConfig}
+import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
 import o.lartifa.jam.cool.qq.listener.base.Break
@@ -27,7 +27,7 @@ object QEventListener {
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QEventListener.getClass)
 
   def handleNoticeEventZIO(event: NoticeEvent): Task[Unit] = {
-    if (JamContext.initLock.get() || ignoreSelfNotice(event)) {
+    if (JamContext.initLock.get()) {
       ZIO.unit
     } else {
       toCqEvent(event) match {
@@ -37,12 +37,9 @@ object QEventListener {
     }
   }
 
-  /** kick_me 的 user_id 就是 Bot，必须放行；其余仍忽略自己当主体的动作。 */
+  /** #55：主体是自己的通知也进脚本（被禁言、被设管理等）。 */
   private[listener] def ignoreSelfNotice(event: NoticeEvent): Boolean =
-    event match {
-      case _: SelfKickedNotice => false
-      case _                   => event.userId == BotConfig.qID
-    }
+    event match { case _ => false }
 
   private[listener] def toCqEvent(event: NoticeEvent): Option[CQEvent] =
     event match {
@@ -55,6 +52,23 @@ object QEventListener {
       case evt: FriendRecallNotice        => Some(PrivateRecallEvent(evt))
       case evt: GroupRecallNotice         => Some(GroupRecallEvent(evt))
       case evt: GroupFileUploadNotice     => Some(GroupFileUploadEvent(evt))
+      case evt: GroupDisbandNotice        => Some(GroupDisbandEvent(evt))
+      case evt: GroupAdminNotice if evt.subType.contains("unset") => Some(GroupAdminUnsetEvent(evt))
+      case evt: GroupAdminNotice          => Some(GroupAdminSetEvent(evt))
+      case evt: GroupBanNotice if evt.subType.contains("lift_ban") => Some(GroupLiftBanEvent(evt))
+      case evt: GroupBanNotice            => Some(GroupBanEvent(evt))
+      case evt: GroupCardNotice           => Some(GroupCardChangeEvent(evt))
+      case evt: GroupEssenceNotice if evt.subType.contains("delete") => Some(GroupEssenceDeleteEvent(evt))
+      case evt: GroupEssenceNotice        => Some(GroupEssenceAddEvent(evt))
+      case evt: GroupTitleNotice          => Some(GroupTitleEvent(evt))
+      case evt: GroupNameNotice           => Some(GroupNameEvent(evt))
+      case evt: FriendAddNotice           => Some(FriendAddEvent(evt))
+      case evt: ProfileLikeNotice         => Some(ProfileLikeEvent(evt))
+      case evt: GroupEmojiLikeNotice      => Some(GroupEmojiLikeEvent(evt))
+      case evt: InputStatusNotice         => Some(InputStatusEvent(evt))
+      case evt: GrayTipNotice             => Some(GrayTipEvent(evt))
+      case evt: OnlineFileNotice          => Some(OnlineFileEvent(evt))
+      case evt: BotOfflineNotice          => Some(BotOfflineEvent(evt))
       case _: UnhandledNotice             => None
     }
 

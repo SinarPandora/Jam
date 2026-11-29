@@ -72,7 +72,7 @@ class NoticeRequestCodecSpec extends AnyFlatSpec with Matchers with BeforeAndAft
     def dec(sub: String) =
       s"""{"post_type":"notice","notice_type":"group_decrease","sub_type":"$sub","group_id":1,"user_id":2,"operator_id":3,"self_id":9,"time":10}"""
     NoticeEventCodec.tryDecode(dec("leave")).get shouldBe a[GroupMemberDecreaseNotice]
-    NoticeEventCodec.tryDecode(dec("disband")).get shouldBe a[GroupMemberDecreaseNotice]
+    NoticeEventCodec.tryDecode(dec("disband")).get shouldBe a[GroupDisbandNotice]
     NoticeEventCodec.tryDecode(dec("kick")).get shouldBe a[GroupMemberKickNotice]
     val me = NoticeEventCodec.tryDecode(dec("kick_me").replace("\"user_id\":2", "\"user_id\":9")).get
     me shouldBe a[SelfKickedNotice]
@@ -82,6 +82,30 @@ class NoticeRequestCodecSpec extends AnyFlatSpec with Matchers with BeforeAndAft
     val raw =
       """{"post_type":"notice","notice_type":"notify","sub_type":"honor","group_id":1,"user_id":2,"self_id":9,"time":10,"honor_type":"talkative"}"""
     NoticeEventCodec.tryDecode(raw).get shouldBe a[UnhandledNotice]
+  }
+
+  it should "decode NapCat surface notices" in {
+    def note(body: String) =
+      NoticeEventCodec.tryDecode(s"""{"post_type":"notice","self_id":9,"time":10,$body}""").get
+    note(""""notice_type":"group_admin","sub_type":"set","group_id":1,"user_id":2""") shouldBe a[GroupAdminNotice]
+    note(""""notice_type":"group_ban","sub_type":"ban","group_id":1,"user_id":2,"operator_id":3,"duration":60""")
+      .asInstanceOf[GroupBanNotice].duration.`shouldBe`(60L)
+    note(""""notice_type":"group_card","group_id":1,"user_id":2,"card_new":"新","card_old":"旧"""")
+      .asInstanceOf[GroupCardNotice].cardNew.`shouldBe`("新")
+    note(""""notice_type":"essence","sub_type":"delete","group_id":1,"user_id":2,"sender_id":4,"operator_id":3,"message_id":8""") shouldBe a[GroupEssenceNotice]
+    note(""""notice_type":"notify","sub_type":"title","group_id":1,"user_id":2,"title":"龙"""")
+      .asInstanceOf[GroupTitleNotice].title.`shouldBe`("龙")
+    note(""""notice_type":"notify","sub_type":"group_name","group_id":1,"user_id":2,"name_new":"新群"""") shouldBe a[GroupNameNotice]
+    note(""""notice_type":"friend_add","user_id":2""") shouldBe a[FriendAddNotice]
+    note(""""notice_type":"notify","sub_type":"profile_like","operator_id":2,"operator_nick":"喵","times":3""")
+      .asInstanceOf[ProfileLikeNotice].times.`shouldBe`(3L)
+    note(""""notice_type":"group_msg_emoji_like","group_id":1,"user_id":9,"message_id":8,"is_add":false,"likes":[{"emoji_id":"1","count":2}]""")
+      .asInstanceOf[GroupEmojiLikeNotice].added.`shouldBe`(false)
+    note(""""notice_type":"notify","sub_type":"input_status","user_id":2,"status_text":"对方正在输入..."""") shouldBe a[InputStatusNotice]
+    note(""""notice_type":"notify","sub_type":"gray_tip","group_id":1,"user_id":2,"message_id":8,"content":"{}"""") shouldBe a[GrayTipNotice]
+    note(""""notice_type":"online_file_send","sub_type":"receive","peer_id":2""") shouldBe a[OnlineFileNotice]
+    note(""""notice_type":"bot_offline","user_id":9,"tag":"kick","message":"掉线"""") shouldBe a[BotOfflineNotice]
+    note(""""notice_type":"notify","sub_type":"lucky_king","group_id":1,"user_id":2""") shouldBe a[UnhandledNotice]
   }
 
   "MetaEventCodec" should "decode heartbeat" in {

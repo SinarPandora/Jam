@@ -84,34 +84,13 @@ object OneBotInbound {
     }
   }
 
-  private def shouldDispatchNotice(bot: JamBot, notice: NoticeEvent): Boolean = {
-    val enabled = bot.multiAccountOptimizations
-    val identifier = notice match {
-      case g: o.lartifa.jam.onebot.domain.GroupPokeNotice           => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.GroupMemberIncreaseNotice => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.GroupMemberDecreaseNotice => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.GroupMemberKickNotice     => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.SelfKickedNotice          => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.GroupRecallNotice         => g.groupId.toString
-      case g: o.lartifa.jam.onebot.domain.GroupFileUploadNotice     => g.groupId.toString
-      case f: o.lartifa.jam.onebot.domain.FriendPokeNotice          => f.userId.toString
-      case f: o.lartifa.jam.onebot.domain.FriendRecallNotice        => f.userId.toString
-      case _: UnhandledNotice                                       => return false
+  private def shouldDispatchNotice(bot: JamBot, notice: NoticeEvent): Boolean =
+    notice match {
+      case _: UnhandledNotice => false
+      case n =>
+        val kind = n.noticeType + n.subType.fold("")(s => s"/$s")
+        EventDeduper.isNew(kind, n.scopeId, n.contentKey, n.time, bot.multiAccountOptimizations)
     }
-    val kind = notice match {
-      case _: o.lartifa.jam.onebot.domain.GroupPokeNotice           => "group_poke"
-      case _: o.lartifa.jam.onebot.domain.FriendPokeNotice          => "friend_poke"
-      case _: o.lartifa.jam.onebot.domain.GroupMemberIncreaseNotice => "group_inc"
-      case _: o.lartifa.jam.onebot.domain.GroupMemberDecreaseNotice => "group_dec"
-      case _: o.lartifa.jam.onebot.domain.GroupMemberKickNotice     => "group_kick"
-      case _: o.lartifa.jam.onebot.domain.SelfKickedNotice          => "kick_me"
-      case _: o.lartifa.jam.onebot.domain.GroupRecallNotice         => "group_recall"
-      case _: o.lartifa.jam.onebot.domain.FriendRecallNotice        => "friend_recall"
-      case _: o.lartifa.jam.onebot.domain.GroupFileUploadNotice     => "group_upload"
-      case _: UnhandledNotice                                       => "unhandled"
-    }
-    EventDeduper.isNew(kind, identifier, notice.contentKey, notice.time, enabled)
-  }
 
   def stop(): Unit = {
     fiberOpt.foreach { fiber =>
