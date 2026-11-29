@@ -27,22 +27,36 @@ object QEventListener {
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QEventListener.getClass)
 
   def handleNoticeEventZIO(event: NoticeEvent): Task[Unit] = {
-    if (JamContext.initLock.get() || event.userId == BotConfig.qID) {
+    if (JamContext.initLock.get() || ignoreSelfNotice(event)) {
       ZIO.unit
     } else {
-      val evt = event match {
-        case evt: FriendPokeNotice          => Some(PokeEvent(evt))
-        case evt: GroupPokeNotice           => Some(PokeInGroupEvent(evt))
-        case evt: GroupMemberIncreaseNotice => Some(MemberIncEvent(evt))
-        case evt: GroupMemberDecreaseNotice => Some(MemberDecEvent(evt))
-        case _: UnhandledNotice             => None
-      }
-      evt match {
+      toCqEvent(event) match {
         case Some(e) => handleEventZIO(e)
         case None    => ZIO.unit
       }
     }
   }
+
+  /** kick_me 的 user_id 就是 Bot，必须放行；其余仍忽略自己当主体的动作。 */
+  private[listener] def ignoreSelfNotice(event: NoticeEvent): Boolean =
+    event match {
+      case _: SelfKickedNotice => false
+      case _                   => event.userId == BotConfig.qID
+    }
+
+  private[listener] def toCqEvent(event: NoticeEvent): Option[CQEvent] =
+    event match {
+      case evt: FriendPokeNotice          => Some(PokeEvent(evt))
+      case evt: GroupPokeNotice           => Some(PokeInGroupEvent(evt))
+      case evt: GroupMemberIncreaseNotice => Some(MemberIncEvent(evt))
+      case evt: GroupMemberDecreaseNotice => Some(MemberDecEvent(evt))
+      case evt: GroupMemberKickNotice     => Some(MemberKickEvent(evt))
+      case evt: SelfKickedNotice          => Some(SelfBeKickEvent(evt))
+      case evt: FriendRecallNotice        => Some(PrivateRecallEvent(evt))
+      case evt: GroupRecallNotice         => Some(GroupRecallEvent(evt))
+      case evt: GroupFileUploadNotice     => Some(GroupFileUploadEvent(evt))
+      case _: UnhandledNotice             => None
+    }
 
   /** 兼容旧同步入口：fork 已在 Inbound 完成时勿再调；保留给测试/其他调用。 */
   def handleNoticeEvent(event: NoticeEvent): Unit =

@@ -8,6 +8,13 @@ import zio.blocks.schema.Schema
  * Author: sinar
  * 2026/11/28
  */
+final case class WireUploadFile(
+  id: Option[String] = None,
+  name: Option[String] = None,
+  size: Option[Long] = None,
+  busid: Option[Long] = None,
+) derives Schema
+
 final case class WireNoticeEvent(
   post_type: String,
   notice_type: String,
@@ -19,4 +26,6 @@ final case class WireNoticeEvent(
   target_id: Option[Long] = None,
   operator_id: Option[Long] = None,
   sender_id: Option[Long] = None,
+  message_id: Option[Long] = None,
+  file: Option[WireUploadFile] = None,
 ) derives Schema

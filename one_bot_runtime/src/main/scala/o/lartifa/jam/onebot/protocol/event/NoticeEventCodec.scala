@@ -5,7 +5,7 @@ import zio.blocks.schema.*
 
 /**
  * 入站通知 JSON → NoticeEvent。
- * 热路径为 poke / 群员增减；其余为 [[UnhandledNotice]]（不再交 legacy Parser）。
+ * 热路径 poke / 群员增减；#44 接通踢 / 被踢 / 撤回 / 群文件。其余 UnhandledNotice。
  *
  * Author: sinar
  * 2026/11/28
@@ -70,9 +70,87 @@ object NoticeEventCodec {
           }
           .getOrElse(unhandled(wire))
       case "group_decrease" =>
-        // kick_me 等也走领域；业务侧 willNotResponse 过滤自身
+        decodeGroupDecrease(wire)
+      case "group_recall" =>
+        (wire.group_id, wire.message_id) match {
+          case (Some(gid), Some(mid)) =>
+            GroupRecallNotice(
+              postType = wire.post_type,
+              noticeType = wire.notice_type,
+              selfId = wire.self_id,
+              userId = wire.user_id,
+              time = wire.time,
+              subType = wire.sub_type,
+              groupId = gid,
+              operatorId = wire.operator_id.getOrElse(wire.user_id),
+              messageId = mid,
+            )
+          case _ => unhandled(wire)
+        }
+      case "friend_recall" =>
+        wire.message_id
+          .map { mid =>
+            FriendRecallNotice(
+              postType = wire.post_type,
+              noticeType = wire.notice_type,
+              selfId = wire.self_id,
+              userId = wire.user_id,
+              time = wire.time,
+              subType = wire.sub_type,
+              messageId = mid,
+            )
+          }
+          .getOrElse(unhandled(wire))
+      case "group_upload" =>
         wire.group_id
           .map { gid =>
+            val f = wire.file
+            GroupFileUploadNotice(
+              postType = wire.post_type,
+              noticeType = wire.notice_type,
+              selfId = wire.self_id,
+              userId = wire.user_id,
+              time = wire.time,
+              subType = wire.sub_type,
+              groupId = gid,
+              fileId = f.flatMap(_.id).getOrElse(""),
+              fileName = f.flatMap(_.name).getOrElse(""),
+              fileSize = f.flatMap(_.size).getOrElse(0L),
+            )
+          }
+          .getOrElse(unhandled(wire))
+      case _ => unhandled(wire)
+    }
+
+  private def decodeGroupDecrease(wire: WireNoticeEvent): NoticeEvent =
+    wire.group_id match {
+      case None => unhandled(wire)
+      case Some(gid) =>
+        val operatorId = wire.operator_id.getOrElse(0L)
+        wire.sub_type.getOrElse("") match {
+          case "kick" =>
+            GroupMemberKickNotice(
+              postType = wire.post_type,
+              noticeType = wire.notice_type,
+              selfId = wire.self_id,
+              userId = wire.user_id,
+              time = wire.time,
+              subType = wire.sub_type,
+              groupId = gid,
+              operatorId = operatorId,
+            )
+          case "kick_me" =>
+            SelfKickedNotice(
+              postType = wire.post_type,
+              noticeType = wire.notice_type,
+              selfId = wire.self_id,
+              userId = wire.user_id,
+              time = wire.time,
+              subType = wire.sub_type,
+              groupId = gid,
+              operatorId = operatorId,
+            )
+          case _ =>
             GroupMemberDecreaseNotice(
               postType = wire.post_type,
               noticeType = wire.notice_type,
@@ -81,11 +159,9 @@ object NoticeEventCodec {
               time = wire.time,
               subType = wire.sub_type,
               groupId = gid,
-              operatorId = wire.operator_id.getOrElse(0L),
+              operatorId = operatorId,
             )
-          }
-          .getOrElse(unhandled(wire))
-      case _ => unhandled(wire)
+        }
     }
 
   private def unhandled(wire: WireNoticeEvent): UnhandledNotice =

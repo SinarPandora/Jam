@@ -2,10 +2,10 @@ package o.lartifa.jam.onebot.domain
 
 /**
  * 业务侧通知事件。
- * 热路径：poke / 群员增减；其余为 UnhandledNotice（本阶段 no-op，SSDL 接通见 #44）。
+ * 热路径：poke / 群员增减。#44 冷路径：踢 / 被踢 / 撤回 / 群文件。其余 UnhandledNotice。
  *
  * Author: sinar
- * 2026/11/28
+ * 2026/11/26
  */
 sealed trait NoticeEvent {
   def postType: String
@@ -68,6 +68,73 @@ final case class GroupMemberDecreaseNotice(
   operatorId: Long,
 ) extends NoticeEvent {
   def contentKey: String = s"group_dec|$groupId|$userId|$operatorId|${subType.getOrElse("")}"
+}
+
+final case class GroupMemberKickNotice(
+  postType: String,
+  noticeType: String,
+  selfId: Long,
+  userId: Long,
+  time: Long,
+  subType: Option[String],
+  groupId: Long,
+  operatorId: Long,
+) extends NoticeEvent {
+  def contentKey: String = s"group_kick|$groupId|$userId|$operatorId"
+}
+
+final case class SelfKickedNotice(
+  postType: String,
+  noticeType: String,
+  selfId: Long,
+  userId: Long,
+  time: Long,
+  subType: Option[String],
+  groupId: Long,
+  operatorId: Long,
+) extends NoticeEvent {
+  def contentKey: String = s"kick_me|$groupId|$operatorId"
+}
+
+final case class FriendRecallNotice(
+  postType: String,
+  noticeType: String,
+  selfId: Long,
+  userId: Long,
+  time: Long,
+  subType: Option[String],
+  messageId: Long,
+) extends NoticeEvent {
+  def contentKey: String = s"friend_recall|$userId|$messageId"
+}
+
+final case class GroupRecallNotice(
+  postType: String,
+  noticeType: String,
+  selfId: Long,
+  userId: Long,
+  time: Long,
+  subType: Option[String],
+  groupId: Long,
+  operatorId: Long,
+  messageId: Long,
+) extends NoticeEvent {
+  def contentKey: String = s"group_recall|$groupId|$userId|$operatorId|$messageId"
+}
+
+final case class GroupFileUploadNotice(
+  postType: String,
+  noticeType: String,
+  selfId: Long,
+  userId: Long,
+  time: Long,
+  subType: Option[String],
+  groupId: Long,
+  fileId: String,
+  fileName: String,
+  fileSize: Long,
+) extends NoticeEvent {
+  def contentKey: String = s"group_upload|$groupId|$userId|$fileId"
 }
 
 /** 已识别为 notice、但本阶段不进入业务监听的冷路径。 */

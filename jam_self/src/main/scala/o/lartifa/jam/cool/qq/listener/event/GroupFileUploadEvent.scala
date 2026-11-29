@@ -1,27 +1,33 @@
 package o.lartifa.jam.cool.qq.listener.event
 
+import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.model.patterns.ContentMatcher.Events
+import o.lartifa.jam.onebot.domain.GroupFileUploadNotice
+
+import java.sql.Timestamp
+
 /**
- * 群文件上传事件
- *
- * {
- *   "file": {
- *     "busid": 102,
- *     "id": "4df80444-e13e-11eb-9cbd-5452007ba922",
- *     "name": "新头像 by星岩.jpg",
- *     "size": 61823,
- *     "url": "http://220.194.91.73/ftn_handler/随机序号"
- *   },
- *   "group_id": 935752317,
- *   "notice_type": "group_upload",
- *   "post_type": "notice",
- *   "self_id": 2062406606,
- *   "time": 1625894328,
- *   "user_id": 1211402231
- * }
+ * 群文件上传
  *
  * Author: sinar
  * 2021/7/9 22:42
  */
-class GroupFileUploadEvent {
+case class GroupFileUploadEvent(event: GroupFileUploadNotice)
+  extends CQEvent(Events.GroupFileUpload.name, event.userId) {
+  override val chatInfo: ChatInfo = ChatInfo(MessageType.GROUP, event.groupId)
 
+  override val data: Map[String, String] = Map(
+    "群ID" -> event.groupId.toString,
+    "群QQ" -> event.groupId.toString,
+    "群名" -> EventEnrichment.groupName(event.groupId),
+    "发送者QQ" -> event.userId.toString,
+    "文件ID" -> event.fileId,
+    "文件名" -> event.fileName,
+    "文件大小" -> event.fileSize.toString,
+    "事件类型" -> event.postType,
+    "通知类型" -> event.noticeType,
+    "会话ID" -> event.groupId.toString,
+    "发送时间" -> new Timestamp(event.time * 100).toString,
+  )
 }
