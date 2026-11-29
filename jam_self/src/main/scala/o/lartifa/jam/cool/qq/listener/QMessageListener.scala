@@ -2,7 +2,7 @@ package o.lartifa.jam.cool.qq.listener
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.{JamConfig, PluginConfig}
-import o.lartifa.jam.common.util.{MasterUtil, TriBoolValue}
+import o.lartifa.jam.common.util.{FutureBridge, MasterUtil, TriBoolValue}
 import o.lartifa.jam.cool.qq.listener.BanList.isAllowed
 import o.lartifa.jam.cool.qq.listener.asking.Questioner
 import o.lartifa.jam.cool.qq.listener.base.ExitCodes
@@ -13,14 +13,13 @@ import o.lartifa.jam.cool.qq.listener.prehandle.PreHandleTask
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{JamContext, MessagePool}
+import zio.{Task, ZIO}
 
 import java.security.SecureRandom
 import scala.annotation.tailrec
-import scala.concurrent.duration.Duration
-import scala.concurrent.{Await, Future}
 
 /**
- * 消息监听器
+ * 消息监听器（#41：热路径返回 ZIO；由入站每消息 fork）
  *
  * Author: sinar
  * 2020/9/18 18:39
@@ -33,48 +32,45 @@ object QMessageListener {
   private var preHandleTasks: List[PreHandleTask] = PreHandleTaskInitializer.tasks
   private var postHandleTasks: List[PostHandleTask] = PostHandleTaskInitializer.tasks
 
-  // 决定是否响应前置任务和 SSDL 规则
   private var willResponse: () => Boolean = createFrequencyFunc(JamConfig.config.responseFrequency)
 
   /**
-   * 监听消息
-   *
-   * @param eventMessage 消息对象
+   * 监听消息（ZIO 管道）
    */
-  def listenEventMessage(eventMessage: ChatMessage): Unit = {
-    if (!JamContext.initLock.get() && isAllowed(eventMessage)) { // 在当前没有锁并且聊天没被禁止的情况下
-      recordMessage(eventMessage) // 记录消息
-        .flatMap(it => if (it) InteractiveSessionListener.blockAndInactiveIfExist(eventMessage) else Future.successful(false)) // 处理交互式会话
-        .flatMap(it => if (it) Questioner.tryAnswerer(eventMessage) else Future.successful(false)) // 处理存在的询问
-        .foreach(it => if (it) processMessage(eventMessage)) // 执行后置任务
+  def listenEventMessage(eventMessage: ChatMessage): Task[Unit] = {
+    if (JamContext.initLock.get() || !isAllowed(eventMessage)) {
+      ZIO.unit
+    } else {
+      for {
+        recorded <- recordMessage(eventMessage)
+        afterInteractive <-
+          if (recorded) InteractiveSessionListener.blockAndInactiveIfExist(eventMessage)
+          else ZIO.succeed(false)
+        afterQuestion <-
+          if (afterInteractive) Questioner.tryAnswerer(eventMessage)
+          else ZIO.succeed(false)
+        _ <- if (afterQuestion) processMessage(eventMessage) else ZIO.unit
+      } yield ()
     }
   }
 
-  /**
-   * 处理消息
-   *
-   * @param eventMessage 消息对象
-   */
-  def processMessage(eventMessage: ChatMessage): Unit = {
-    if (willResponse()) {
-      preHandleMessage(eventMessage)
-        .foreach(it => if (it) SSDLRuleRunner.executeIfFound(eventMessage)
-          .flatMap(postHandleMessage(eventMessage, _)))
+  def processMessage(eventMessage: ChatMessage): Task[Unit] =
+    if (!willResponse()) ZIO.unit
+    else {
+      preHandleMessage(eventMessage).flatMap {
+        case true =>
+          SSDLRuleRunner.executeIfFound(eventMessage).flatMap(ctx => postHandleMessage(eventMessage, ctx))
+        case false => ZIO.unit
+      }
     }
-  }
 
-  /**
-   * 记录消息内容
-   *
-   * @param eventMessage 消息对象
-   * @return true：记录成功
-   *         记录失败时会直接关闭Bot
-   */
-  def recordMessage(eventMessage: ChatMessage): Future[Boolean] =
-    messageRecorder.recordMessage(eventMessage).recover(error => {
-      logger.error(error)
-      false
-    }).map { isRecordSuccess =>
+  def recordMessage(eventMessage: ChatMessage): Task[Boolean] =
+    FutureBridge(messageRecorder.recordMessage(eventMessage)).catchAll { error =>
+      ZIO.succeed {
+        logger.error(error)
+        false
+      }
+    }.map { isRecordSuccess =>
       if (!isRecordSuccess) {
         MasterUtil.notifyMaster(s"%s，记忆系统出现问题，无法记录消息历史，消息内容为：${eventMessage.message}")
         MasterUtil.notifyMaster(s"这将导致消息无法被正确回复，Bot即将关闭...")
@@ -83,78 +79,54 @@ object QMessageListener {
       true
     }
 
-  /**
-   * 执行前置任务
-   *
-   * @param eventMessage 消息对象
-   * @return 是否继续执行剩余步骤
-   */
-  def preHandleMessage(eventMessage: ChatMessage): Future[Boolean] =
-    Future.unit.flatMap { _ =>
-      val result: Future[Iterable[Boolean]] = if (PluginConfig.config.preHandle.runTaskAsync) {
-        Future.sequence(preHandleTasks.map(_.execute(eventMessage)))
+  def preHandleMessage(eventMessage: ChatMessage): Task[Boolean] = {
+    val run =
+      if (PluginConfig.config.preHandle.runTaskAsync) {
+        ZIO.foreachPar(preHandleTasks)(_.execute(eventMessage)).map(_.forall(identity))
       } else {
-        Future.successful(preHandleTasks.map(it => Await.result(it.execute(eventMessage), Duration.Inf)))
+        ZIO.foreach(preHandleTasks)(_.execute(eventMessage)).map(_.forall(identity))
       }
-      result.map(_.forall(it => it))
-    }.recover(err => {
-      logger.error("前置任务执行出错，将直接执行 SSDL", err)
-      true
-    })
+    run.catchAll { err =>
+      ZIO.succeed {
+        logger.error("前置任务执行出错，将直接执行 SSDL", err)
+        true
+      }
+    }
+  }
 
-  /**
-   * 执行后置任务
-   *
-   * @param eventMessage 消息对象
-   */
-  @tailrec def postHandleMessage(eventMessage: ChatMessage, contextOpt: Option[CommandExecuteContext]): Future[Unit] = {
+  @tailrec def postHandleMessage(eventMessage: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit] = {
     if (contextOpt.isDefined && contextOpt.get.exitCode == ExitCodes.AsUnMatched) {
       postHandleMessage(eventMessage, None)
     } else {
       val tasks = postHandleTasks.filter(it => it.handleOnProcessed == TriBoolValue.Both ||
         ((it.handleOnProcessed == TriBoolValue.True) == contextOpt.isDefined))
-      if (tasks.nonEmpty) {
-        val fu = if (PluginConfig.config.postHandle.runTaskAsync) {
-          Future.sequence(tasks.map(_.execute(eventMessage, contextOpt))).map(_ => ())
-        } else {
-          Future { tasks.foreach(it => Await.result(it.execute(eventMessage, contextOpt), Duration.Inf)) }
+      if (tasks.isEmpty) ZIO.unit
+      else {
+        val run =
+          if (PluginConfig.config.postHandle.runTaskAsync) {
+            ZIO.foreachPar(tasks)(_.execute(eventMessage, contextOpt)).unit
+          } else {
+            ZIO.foreach(tasks)(_.execute(eventMessage, contextOpt)).unit
+          }
+        run.catchAll { err =>
+          ZIO.succeed(logger.error("后置任务执行出错", err))
         }
-        fu.recover(err => {
-          logger.error("后置任务执行出错", err)
-        })
-      } else Future.unit
+      }
     }
   }
 
-  /**
-   * 调整回复频率
-   *
-   * @param frequency 回复频率
-   */
   def adjustFrequency(frequency: Int): Unit = {
     this.willResponse = createFrequencyFunc(frequency)
   }
 
-  /**
-   * 重新加载前置任务
-   */
   def reloadPreHandleTasks(): Unit = {
     this.preHandleTasks = PreHandleTaskInitializer.tasks
   }
 
-  /**
-   * 重新加载后置任务
-   */
   def reloadPostHandleTasks(): Unit = {
     this.postHandleTasks = PostHandleTaskInitializer.tasks
   }
 
-  /**
-   * 生成回复影响函数
-   *
-   * @param frequency 回复频率
-   * @return 回复影响函数
-   */
   private def createFrequencyFunc(frequency: Int): () => Boolean = {
     if (frequency == 100) () => true
     else {

@@ -1,11 +1,11 @@
 package o.lartifa.jam.cool.qq.listener.posthandle
 
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.common.util.TriBoolValue
+import o.lartifa.jam.common.util.{FutureBridge, TriBoolValue}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
-
-import scala.concurrent.{ExecutionContext, Future}
+import o.lartifa.jam.pool.ThreadPools
+import zio.Task
 
 /**
  * 在消息被捕获处理后的后置任务
@@ -16,14 +16,6 @@ import scala.concurrent.{ExecutionContext, Future}
  */
 abstract class PostProcessedHandleTask(name: String) extends PostHandleTask(name, TriBoolValue.True)
   with Command[Unit] {
-  /**
-   * 执行
-   *
-   * @param event      消息对象
-   * @param contextOpt 执行上下文
-   * @param exec       异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext])(implicit exec: ExecutionContext): Future[Unit] =
-    this.execute()(contextOpt.get, exec)
+  override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit] =
+    FutureBridge(this.execute()(contextOpt.get, ThreadPools.DEFAULT))
 }

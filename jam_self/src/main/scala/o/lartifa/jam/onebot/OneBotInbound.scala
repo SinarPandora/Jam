@@ -6,11 +6,11 @@ import o.lartifa.jam.onebot.protocol.event.*
 import o.lartifa.jam.cool.qq.command.MasterCommandShell
 import o.lartifa.jam.cool.qq.listener.{QEventListener, QMessageListener, SystemEventListener}
 import o.lartifa.jam.pool.JamContext
-import zio.Fiber
+import zio.{Fiber, Task, ZIO}
 
 /**
- * 启动自有入站 Server：message / notice / request / meta 走领域管道，不再调用 EventParser；
- * 指令由 MasterCommandShell 直接吃 ChatMessage。
+ * 启动自有入站 Server：message / notice / request / meta 走领域管道；
+ * 消息热路径每条 fork Fiber，HTTP 仍快速 204（#41）。
  *
  * Author: sinar
  * 2026/11/26
@@ -19,18 +19,15 @@ object OneBotInbound {
   @volatile private var fiberOpt: Option[Fiber.Runtime[Throwable, Nothing]] = None
 
   /** 消息热路径处理器（清醒 / 睡眠可切换）。 */
-  @volatile private var messageHandler: ChatMessage => Unit =
+  @volatile private var messageHandler: ChatMessage => Task[Unit] =
     (chat: ChatMessage) => QMessageListener.listenEventMessage(chat)
 
-  def setMessageHandler(handler: ChatMessage => Unit): Unit =
+  def setMessageHandler(handler: ChatMessage => Task[Unit]): Unit =
     messageHandler = handler
 
   def resetMessageHandler(): Unit =
     messageHandler = (chat: ChatMessage) => QMessageListener.listenEventMessage(chat)
 
-  /**
-   * 在 coolQQ.port.socket 启动入站（幂等：重复调用会先停旧 fiber）。
-   */
   def start(bot: JamBot, port: Int, outbound: OutboundGateway): Unit = {
     stop()
     JamContext.outbound.set(outbound)
@@ -44,22 +41,47 @@ object OneBotInbound {
   private def dispatch(bot: JamBot, outbound: OutboundGateway, data: String): Unit = {
     MessageEventCodec.tryDecode(data, outbound) match {
       case Some(chat) =>
-        if (MasterCommandShell.tryHandle(chat)) {
-          messageHandler(chat)
+        // 快速返回 204：每条消息独立 Fiber
+        JamContext.forkDaemonZIO {
+          (MasterCommandShell.handleZIO(chat) *> messageHandler(chat)).catchAll { err =>
+            ZIO.succeed {
+              Option(JamContext.loggerFactory.get()).foreach { factory =>
+                factory.getLogger(OneBotInbound.getClass).error("消息热路径执行失败", err)
+              }
+            }
+          }
         }
+        ()
       case None =>
         NoticeEventCodec.tryDecode(data) match {
           case Some(_: UnhandledNotice) =>
-            // 冷路径 notice：本阶段 no-op（SSDL 接通见 #44）
             ()
           case Some(notice) =>
             if (shouldDispatchNotice(bot, notice)) {
-              QEventListener.handleNoticeEvent(notice)
+              JamContext.forkDaemonZIO {
+                QEventListener.handleNoticeEventZIO(notice).catchAll { err =>
+                  ZIO.succeed {
+                    Option(JamContext.loggerFactory.get()).foreach { factory =>
+                      factory.getLogger(OneBotInbound.getClass).error("通知热路径执行失败", err)
+                    }
+                  }
+                }
+              }
+              ()
             }
           case None =>
             RequestEventCodec.tryDecode(data, outbound) match {
               case Some(request) =>
-                SystemEventListener.handleRequestEvent(request)
+                JamContext.forkDaemonZIO {
+                  ZIO.attempt(SystemEventListener.handleRequestEvent(request)).catchAll { err =>
+                    ZIO.succeed {
+                      Option(JamContext.loggerFactory.get()).foreach { factory =>
+                        factory.getLogger(OneBotInbound.getClass).error("请求热路径执行失败", err)
+                      }
+                    }
+                  }
+                }
+                ()
               case None =>
                 MetaEventCodec.tryDecode(data) match {
                   case Some(meta) =>
@@ -100,10 +122,6 @@ object OneBotInbound {
     fiberOpt = None
   }
 
-  /**
-   * 阻塞当前线程直到入站 fiber 结束（正常常驻永不返回；失败则抛出）。
-   * PicqHttpServer 退役后，Bootloader 需靠此保活 JVM。
-   */
   def blockUntilStopped(): Unit = {
     fiberOpt.foreach { fiber =>
       JamContext.runZIO(fiber.join)

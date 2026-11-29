@@ -3,11 +3,14 @@ package o.lartifa.jam.cool.qq.listener.posthandle
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.common.config.BotConfig
-import o.lartifa.jam.common.util.TriBoolValue
+import o.lartifa.jam.common.util.{FutureBridge, TriBoolValue}
+import o.lartifa.jam.cool.qq.listener.listenerCommonPool
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.{DropInDream, RenderStrTemplate}
+import o.lartifa.jam.pool.ThreadPools
+import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.ExecutionContext
 
 /**
  * 在任何情况下进行联想回复
@@ -18,21 +21,13 @@ import scala.concurrent.{ExecutionContext, Future}
 object AssociatedReplyAll extends PostHandleTask("联想回复（匹配后）", TriBoolValue.Both) {
   private val atMe: String = Cq.At(BotConfig.qID).toCq
 
-  /**
-   * 执行
-   *
-   * @param event      消息对象
-   * @param contextOpt 执行上下文
-   * @param exec       异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext])(implicit exec: ExecutionContext): Future[Unit] = {
+  override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit] = {
     implicit val context: CommandExecuteContext = contextOpt.getOrElse(CommandExecuteContext(event))
     val msg = event.message.replaceAll("\\s+", "")
     if (msg.startsWith(atMe)) {
-      DropInDream(RenderStrTemplate(msg)).execute()
+      FutureBridge(DropInDream(RenderStrTemplate(msg)).execute()(context, ThreadPools.DEFAULT))
     } else {
-      Future.unit
+      ZIO.unit
     }
   }
 }

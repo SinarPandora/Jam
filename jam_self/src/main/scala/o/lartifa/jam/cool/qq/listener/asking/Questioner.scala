@@ -1,7 +1,9 @@
 package o.lartifa.jam.cool.qq.listener.asking
 
 import o.lartifa.jam.onebot.domain.{ChatMessage, DiscussMessage, GroupMessage, PrivateMessage}
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.cool.qq.listener.listenerCommonPool
+import zio.Task
 
 import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable
@@ -33,7 +35,10 @@ object Questioner {
    * @return true：继续处理之后的消息
    *         false：中断，并等待下一条消息
    */
-  def tryAnswerer(eventMessage: ChatMessage): Future[Boolean] = {
+  def tryAnswerer(eventMessage: ChatMessage): Task[Boolean] =
+    FutureBridge(tryAnswererFuture(eventMessage))
+
+  private def tryAnswererFuture(eventMessage: ChatMessage): Future[Boolean] = {
     val currentAnswer = Answerer.sender(eventMessage)
     if (questionWaitingQueue.isEmpty) return Future.successful(true)
     val questInSession = eventMessage match {

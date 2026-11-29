@@ -2,12 +2,11 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
-
-import scala.util.control.NonFatal
+import o.lartifa.jam.pool.JamContext
+import zio.{Task, ZIO}
 
 /**
- * jam_self 自有指令壳：解析前缀、异步分发 Master 指令，不再造 legacy EventMessage。
+ * jam_self 自有指令壳：解析前缀、分发 Master 指令（#41：ZIO）。
  *
  * Author: sinar
  * 2026/11/28
@@ -19,9 +18,6 @@ object MasterCommandShell {
   @volatile private var prefixes: Seq[String] = DefaultPrefixes
   @volatile private var commandsByName: Map[String, MasterEverywhereCommand] = Map.empty
 
-  /**
-   * 注册 / 重载指令表。
-   */
   def register(
     commands: Seq[MasterEverywhereCommand],
     commandPrefixes: Seq[String] = DefaultPrefixes,
@@ -37,40 +33,38 @@ object MasterCommandShell {
   }
 
   /**
-   * 尝试解析并异步执行指令。
-   *
-   * @return 恒为 true（对齐 Picq `commandsAlsoCallEvents=true`，命中后仍进消息监听）
+   * 尝试解析并执行指令（ZIO）。
    */
-  def tryHandle(chat: ChatMessage): Boolean = {
+  def handleZIO(chat: ChatMessage): Task[Unit] =
     parse(chat.message, prefixes) match {
-      case None => true
+      case None => ZIO.unit
       case Some(ParsedCommand(name, args)) =>
         commandsByName.get(name) match {
-          case None => true
+          case None => ZIO.unit
           case Some(cmd) =>
-            ThreadPools.DEFAULT.execute(() => {
-              try {
-                val out = cmd.run(chat, name, args)
+            cmd.runZIO(chat, name, args).flatMap { out =>
+              ZIO.attempt {
                 if (out != null && out.nonEmpty) {
                   chat.respond(out)
                 }
-              } catch {
-                case NonFatal(err) =>
-                  Option(JamContext.loggerFactory.get()).foreach { factory =>
-                    factory.getLogger(MasterCommandShell.getClass).error("指令执行失败", err)
-                  }
               }
-            })
-            true
+            }.catchAll { err =>
+              ZIO.succeed {
+                Option(JamContext.loggerFactory.get()).foreach { factory =>
+                  factory.getLogger(MasterCommandShell.getClass).error("指令执行失败", err)
+                }
+              }
+            }
         }
     }
-  }
+
+  /**
+   * 兼容旧调用：恒 true（命中后仍进消息监听）。
+   */
+  def tryHandle(chat: ChatMessage): Boolean = true
 
   final case class ParsedCommand(name: String, args: List[String])
 
-  /**
-   * 解析指令。三种会话均需前缀（相对 legacy 私聊可无前缀是刻意收紧）。
-   */
   def parse(raw: String, commandPrefixes: Seq[String] = prefixes): Option[ParsedCommand] = {
     var text = raw
     while (text.nonEmpty && Character.isWhitespace(text.charAt(0))) {
@@ -85,7 +79,6 @@ object MasterCommandShell {
     }
     if (text.isEmpty) return None
 
-    // 对齐 CommandArgsParser：末尾补 " ;" 再按空格拆，丢掉末段
     val tokens = (text + " ;").split(" ").toList.dropRight(1)
     if (tokens.isEmpty || tokens.head.isEmpty) return None
     Some(ParsedCommand(tokens.head.toLowerCase, tokens.tail))

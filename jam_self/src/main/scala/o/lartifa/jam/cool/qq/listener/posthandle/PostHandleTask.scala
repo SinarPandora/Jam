@@ -4,8 +4,7 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.common.util.TriBoolValue
 import o.lartifa.jam.common.util.TriBoolValue.TriBool
 import o.lartifa.jam.model.CommandExecuteContext
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 后置任务
@@ -27,8 +26,7 @@ abstract class PostHandleTask(val name: String, val handleOnProcessed: TriBool =
    *
    * @param event      消息对象
    * @param contextOpt 执行上下文
-   * @param exec       异步上下文
    * @return 异步返回执行结果
    */
-  def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext])(implicit exec: ExecutionContext): Future[Unit]
+  def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit]
 }
