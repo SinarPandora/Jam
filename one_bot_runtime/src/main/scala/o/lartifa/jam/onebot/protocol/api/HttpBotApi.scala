@@ -88,9 +88,11 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
       ),
     ).map(m => memberFrom(m, groupId))
 
-  def getGroupMemberList(groupId: Long): List[GroupMemberInfo] =
-    parseArr(client.postParams("get_group_member_list", Map("group_id" -> groupId)))
-      .map(m => memberFrom(m, groupId))
+  def getGroupMemberList(groupId: Long): QueryList[GroupMemberInfo] =
+    QueryList(
+      parseArr(client.postParams("get_group_member_list", Map("group_id" -> groupId)))
+        .map(m => memberFrom(m, groupId)),
+    )
 
   def getFriendList(): List[FriendInfo] =
     parseArr(client.postParams("get_friend_list", Map.empty)).map { m =>
