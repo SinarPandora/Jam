@@ -33,9 +33,24 @@ trait BotApi {
   def getStrangerInfo(userId: Long, noCache: Boolean = false): Option[StrangerInfo]
   def getGroupInfo(groupId: Long, noCache: Boolean = false): Option[GroupInfo]
   def getGroupMemberInfo(groupId: Long, userId: Long, noCache: Boolean = false): Option[GroupMemberInfo]
-  def getGroupMemberList(groupId: Long): List[GroupMemberInfo]
+  /** 形状对齐旧 ReturnData：Lambda 读 `.status` / `.data`。 */
+  def getGroupMemberList(groupId: Long): QueryList[GroupMemberInfo]
   def getFriendList(): List[FriendInfo]
   def getGroupList(): List[GroupSummary]
+}
+
+/**
+ * 查询列表的 Groovy 兼容壳（旧 `$api.getGroupMemberList` 的 `.data` / `.status`）。
+ */
+final class QueryList[A](val data: List[A], val status: String = "ok") {
+  /** Groovy `$api` 走 JavaBean `getData()`，需要 `java.util.List` 才能 `.each`。 */
+  def getData: java.util.List[A] = {
+    import scala.jdk.CollectionConverters.*
+    data.asJava
+  }
+  def getStatus: String = status
+  def isEmpty: Boolean = data.isEmpty
+  def nonEmpty: Boolean = data.nonEmpty
 }
 
 final case class LoginInfo(userId: Long, nickname: String)
@@ -58,7 +73,19 @@ final case class GroupMemberInfo(
   role: String = "member",
   unfriendly: Boolean = false,
   groupId: Long = 0L,
-)
+) {
+  def getUserId: Long = userId
+  def getNickname: String = nickname
+  def getCard: String = card
+  def getSex: String = sex
+  def getAge: Int = age
+  def getRole: String = role
+  def getGroupId: Long = groupId
+  def displayName: String =
+    Option(card).map(_.trim).filter(_.nonEmpty)
+      .orElse(Option(nickname).map(_.trim).filter(_.nonEmpty))
+      .getOrElse(userId.toString)
+}
 
 final case class FriendInfo(userId: Long, nickname: String = "", remark: String = "")
 

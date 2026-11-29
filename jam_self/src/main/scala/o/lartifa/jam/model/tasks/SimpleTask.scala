@@ -4,15 +4,18 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.BotConfig
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.cool.qq.listener.BanList
 import o.lartifa.jam.model.tasks.SimpleTask.{logger, unsafeMockContext}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Executable}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage, SenderInfo}
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.pool.{JamContext, CronTaskPool}
+import zio.{Duration, Task, ZIO}
 
 import java.sql.Timestamp
 import java.time.Instant
-import scala.concurrent.{ExecutionContext, Future}
+import java.util.concurrent.TimeUnit
+import scala.concurrent.ExecutionContext
 
 /**
  * 简单任务
@@ -28,7 +31,8 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
    *
    * @return 并发占位符
    */
-  override def run()(implicit exec: ExecutionContext): Future[Unit] = {
+  override def run(): Task[Unit] = {
+    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
     if (chatInfo.chatId == -1) {
       lazy val friends = JamContext.bot.get().friendIds
         .diff(BanList.user)
@@ -36,23 +40,23 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
       lazy val groups = JamContext.bot.get().groupIds
         .diff(BanList.group)
         .map(qId => chatInfo.copy(chatId = qId))
-      val qIDs: Set[ChatInfo] = chatInfo.chatType match {
+      val qIDs: List[ChatInfo] = (chatInfo.chatType match {
         case MessageType.PRIVATE => friends
         case MessageType.GROUP => groups
         case MessageType.NONE => friends ++ groups
         case MessageType.DISCUSS => throw ExecutionException("STDL任务暂不支持讨论组")
-      }
-      Future.sequence(
-        qIDs.map(it => {
-          Thread.sleep(2000) // 防止被屏蔽
-          executable.execute()(unsafeMockContext(it), exec).recover(err => {
-            logger.error(err)
-            err
-          })
-        })
-      ).map(_ => ())
+      }).toList
+      ZIO.foreach(qIDs) { it =>
+        ZIO.sleep(Duration.fromScala(scala.concurrent.duration.Duration(2, TimeUnit.SECONDS))) *>
+          FutureBridge(
+            executable.execute()(unsafeMockContext(it), exec).recover { err =>
+              logger.error(err)
+              err
+            }
+          )
+      }.unit
     } else {
-      executable.execute()(unsafeMockContext(chatInfo), exec).map(_ => ())
+      FutureBridge(executable.execute()(unsafeMockContext(chatInfo), exec).map(_ => ()))
     }
   }
 }

@@ -27,11 +27,11 @@ case class RunTaskNow(task: Either[JamCronTask, TaskDefinition]) extends Command
           reply(s"${task.name}已在运行中...")
         } else {
           reply(s"${task.name}已启动！")
-          task.execute()
+          task.fireNow()
         }
       case Right(definition) =>
         reply(s"${definition.name}已启动！")
-        definition.init().execute()
+        definition.init().fireNow()
     }
   }
 }

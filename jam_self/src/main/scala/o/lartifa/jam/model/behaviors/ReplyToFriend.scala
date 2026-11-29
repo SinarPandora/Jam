@@ -49,7 +49,7 @@ trait ReplyToFriend {
    * @return 群员列表
    */
   protected def groupMembers(groupId: Long)(implicit exec: ExecutionContext): Future[Option[List[GroupMemberInfo]]] = Future {
-    val result = JamContext.apiClient.getGroupMemberList(groupId)
+    val result = JamContext.apiClient.getGroupMemberList(groupId).data
     if (result.nonEmpty) Some(result) else None
   }
 

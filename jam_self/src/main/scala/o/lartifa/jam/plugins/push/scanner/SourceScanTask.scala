@@ -12,7 +12,9 @@ import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.push.scanner.SourceScanTask.{Subscriber, logger}
 import o.lartifa.jam.plugins.push.source.SourceIdentity
 import o.lartifa.jam.plugins.push.template.{RenderResult, SourceContent}
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.common.util.FutureBridge
+import o.lartifa.jam.pool.{CronTaskPool, JamContext, ThreadPools}
+import zio.Task
 
 import scala.concurrent.{ExecutionContext, Future}
 import scala.io.AnsiColor
@@ -31,7 +33,9 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
    *
    * @return 并发占位符
    */
-  override def run()(implicit exec: ExecutionContext): Future[Unit] = {
+  override def run(): Task[Unit] = {
+    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
+    FutureBridge {
     val query = db.run {
       SourceObserver
         .join(SourceSubscriber)
@@ -68,6 +72,7 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
               }
           }
       }
+    }
     }
   }
 
