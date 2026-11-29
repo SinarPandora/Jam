@@ -10,8 +10,10 @@ import o.lartifa.jam.database.schema.Tables.*
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.picbot.APIResponse.*
 import o.lartifa.jam.plugins.picbot.FetchPictureTask.logger
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.common.util.FutureBridge
+import o.lartifa.jam.pool.{CronTaskPool, JamContext}
 import org.json4s.jackson.Serialization.read
+import zio.Task
 
 import java.util.Base64
 import java.util.concurrent.ForkJoinPool
@@ -43,7 +45,9 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
    *
    * @return 并发占位符
    */
-  override def run()(implicit exec: ExecutionContext): Future[Unit] = {
+  override def run(): Task[Unit] = {
+    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
+    FutureBridge {
     MasterUtil.notifyMaster("图片更新任务开始")
     val (pool, content) = startWorkingPool()
     currentPool = Some(pool)
@@ -56,6 +60,7 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
         logger.log(s"已添加：${result}张图片")
         MasterUtil.notifyMaster(s"图片更新任务结束，已添加：${result}张图片")
       }
+    }
   }
 
 

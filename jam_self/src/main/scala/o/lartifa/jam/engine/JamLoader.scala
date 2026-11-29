@@ -25,6 +25,7 @@ import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.{CronTaskPool, JamContext, StepPool}
 import o.lartifa.jam.common.config.JSONConfig.formats
 import org.json4s.jackson.Serialization.write
+import zio.ZIO
 
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
@@ -180,10 +181,16 @@ object JamLoader {
     val tasks = JamPluginLoader.loadedComponents.bootTasks
     if (tasks.nonEmpty) {
       logger.log("[BootTasks] 正在依次执行启动任务")
-      tasks.par.map(it => Try(it()).recover(error =>
-        logger.error(s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，" +
-          "请查看错误信息并尝试禁用相关插件", error)
-      )).seq
+      JamContext.runZIO {
+        ZIO.foreachPar(tasks) { it =>
+          ZIO.attempt(it()).catchAll { error =>
+            ZIO.succeed {
+              logger.error(s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，" +
+                "请查看错误信息并尝试禁用相关插件", error)
+            }
+          }
+        }
+      }
       logger.log("[BootTasks] 启动任务执行完成")
     }
   }

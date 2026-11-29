@@ -1,7 +1,6 @@
 package o.lartifa.jam.pool
 
 import cc.moecraft.logger.HyLogger
-import cn.hutool.cron.CronUtil
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.model.CommandExecuteContext
@@ -66,7 +65,6 @@ class CronTaskPool {
     refreshing.getAndSet(true)
     logger.log("正在刷新定时任务定义，运行中的全部任务将被取消")
     this.cancelAll()
-    if (CronUtil.getScheduler.isStarted) CronUtil.stop()
     this._taskDefinition = Map(
       "回复频率变更" -> TaskDefinition("回复频率变更", classOf[ChangeRespFrequency], isSingleton = false),
       "睡眠" -> TaskDefinition("睡眠", classOf[GoASleep], isSingleton = true),
@@ -74,7 +72,6 @@ class CronTaskPool {
       "更新图片库" -> TaskDefinition("更新图片库", classOf[FetchPictureTask], isSingleton = true),
       SourceScanTask.name -> TaskDefinition(SourceScanTask.name, classOf[SourceScanTask], isSingleton = true)
     ) ++ JamPluginLoader.loadedComponents.cronTaskDefinitions.map(it => it.name -> it)
-    CronUtil.start()
     this._taskDefinition.values.foreach(_.startRequireTasks(this))
     // 如果是单例任务并且尚未被自动初始化，必须强制在此初始化一遍（确保其为单例）
     _taskDefinition.filter(it => !runningTasks.keySet.contains(it._1) && it._2.isSingleton).foreach {
@@ -209,10 +206,7 @@ object CronTaskPool {
   // 用于定时任务的转换操作
   implicit val cronTaskWaitingPool: ExecutionContext = ThreadPools.SCHEDULE_TASK
 
-  def apply(): CronTaskPool = {
-    CronUtil.setMatchSecond(false)
-    new CronTaskPool()
-  }
+  def apply(): CronTaskPool = new CronTaskPool()
 
   case class CronPair(cron: String)
 

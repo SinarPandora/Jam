@@ -6,8 +6,7 @@ import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.cool.qq.listener.QMessageListener
 import o.lartifa.jam.model.tasks.ChangeRespFrequency.logger
 import o.lartifa.jam.pool.JamContext
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
  * 调整回复频率
@@ -16,13 +15,12 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2020/1/23 14:26
  */
 class ChangeRespFrequency(val freq: Int) extends JamCronTask(name = "回复频率变更") {
-  override def run()(implicit exec: ExecutionContext): Future[Unit] = {
+  override def run(): Task[Unit] = ZIO.attempt {
     QMessageListener.adjustFrequency(freq)
     if (SystemConfig.debugMode) {
       MasterUtil.notifyMaster(s"${JamConfig.config.name}的回复频已变更为：$freq%")
     }
     logger.log(s"${JamConfig.config.name}的回复频率已变更为：$freq%")
-    Future.successful(())
   }
 }
 
