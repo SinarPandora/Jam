@@ -19,7 +19,11 @@ object MatcherParser {
     Set(Poke.name, PokeInGroup.name, MemberInc.name,
       MemberDec.name, MemberKick.name, SelfBeKick.name,
       NewGroupHonor.name, NewLuckyDog.name, PrivateRecall.name,
-      GroupRecall.name, GroupFileUpload.name)
+      GroupRecall.name, GroupFileUpload.name, GroupDisband.name,
+      GroupAdminSet.name, GroupAdminUnset.name, GroupBan.name, GroupLiftBan.name,
+      GroupCard.name, EssenceAdd.name, EssenceDelete.name, GroupTitle.name, GroupName.name,
+      FriendAdd.name, ProfileLike.name, EmojiLike.name, InputStatus.name,
+      GrayTip.name, OnlineFile.name, BotOffline.name)
   }
 
   /**
@@ -105,6 +109,23 @@ object MatcherParser {
         case Events.PrivateRecall.name => Events.PrivateRecall
         case Events.GroupRecall.name => Events.GroupRecall
         case Events.GroupFileUpload.name => Events.GroupFileUpload
+        case Events.GroupDisband.name => Events.GroupDisband
+        case Events.GroupAdminSet.name => Events.GroupAdminSet
+        case Events.GroupAdminUnset.name => Events.GroupAdminUnset
+        case Events.GroupBan.name => Events.GroupBan
+        case Events.GroupLiftBan.name => Events.GroupLiftBan
+        case Events.GroupCard.name => Events.GroupCard
+        case Events.EssenceAdd.name => Events.EssenceAdd
+        case Events.EssenceDelete.name => Events.EssenceDelete
+        case Events.GroupTitle.name => Events.GroupTitle
+        case Events.GroupName.name => Events.GroupName
+        case Events.FriendAdd.name => Events.FriendAdd
+        case Events.ProfileLike.name => Events.ProfileLike
+        case Events.EmojiLike.name => Events.EmojiLike
+        case Events.InputStatus.name => Events.InputStatus
+        case Events.GrayTip.name => Events.GrayTip
+        case Events.OnlineFile.name => Events.OnlineFile
+        case Events.BotOffline.name => Events.BotOffline
       }
       (ContentMatcher(stepId, ContentMatcher.EVENT(eventType), RenderStrTemplate.Empty), result.group("command"))
     })
