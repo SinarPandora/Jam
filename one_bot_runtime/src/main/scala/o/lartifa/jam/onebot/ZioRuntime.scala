@@ -2,16 +2,25 @@ package o.lartifa.jam.onebot
 
 import zio.*
 import zio.http.Client
+import zio.logging.backend.SLF4J
 
 /**
  * 进程内唯一共享 ZIO [[Runtime]]（#40）。
  * `one_bot_runtime` 内可直接调用；`jam_self` 经 [[o.lartifa.jam.pool.JamContext]] 出口，勿另建 Runtime。
  *
+ * 日志：去掉 ZIO 默认 console logger，走 zio-logging → SLF4J2 → Logback（#46）。
+ *
  * Author: sinar
  * 2026/11/26
  */
 object ZioRuntime {
-  private val runtime: Runtime[Any] = Runtime.default
+  private val loggerLayer: ZLayer[Any, Nothing, Unit] =
+    Runtime.removeDefaultLoggers >>> SLF4J.slf4j
+
+  private val runtime: Runtime[Any] =
+    Unsafe.unsafe { implicit u =>
+      Runtime.unsafe.fromLayer(loggerLayer).asInstanceOf[Runtime[Any]]
+    }
 
   /** 供 JamContext / 测试断言：与出口指向同一 Runtime 实例。 */
   private[jam] def underlying: Runtime[Any] = runtime

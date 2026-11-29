@@ -2,8 +2,7 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 /**
  * jam_self 自有指令壳：解析前缀、分发 Master 指令（#41：ZIO）。
@@ -49,11 +48,7 @@ object MasterCommandShell {
                 }
               }
             }.catchAll { err =>
-              ZIO.succeed {
-                Option(JamContext.loggerFactory.get()).foreach { factory =>
-                  factory.getLogger(MasterCommandShell.getClass).error("指令执行失败", err)
-                }
-              }
+              ZIO.logErrorCause("指令执行失败", Cause.fail(err))
             }
         }
     }

@@ -13,7 +13,7 @@ import o.lartifa.jam.cool.qq.listener.prehandle.PreHandleTask
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{JamContext, MessagePool}
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import java.security.SecureRandom
 import scala.annotation.tailrec
@@ -66,10 +66,7 @@ object QMessageListener {
 
   def recordMessage(eventMessage: ChatMessage): Task[Boolean] =
     FutureBridge(messageRecorder.recordMessage(eventMessage)).catchAll { error =>
-      ZIO.succeed {
-        logger.error(error)
-        false
-      }
+      ZIO.logErrorCause("记录消息失败", Cause.fail(error)).as(false)
     }.map { isRecordSuccess =>
       if (!isRecordSuccess) {
         MasterUtil.notifyMaster(s"%s，记忆系统出现问题，无法记录消息历史，消息内容为：${eventMessage.message}")
@@ -87,10 +84,7 @@ object QMessageListener {
         ZIO.foreach(preHandleTasks)(_.execute(eventMessage)).map(_.forall(identity))
       }
     run.catchAll { err =>
-      ZIO.succeed {
-        logger.error("前置任务执行出错，将直接执行 SSDL", err)
-        true
-      }
+      ZIO.logErrorCause("前置任务执行出错，将直接执行 SSDL", Cause.fail(err)).as(true)
     }
   }
 
@@ -109,7 +103,7 @@ object QMessageListener {
             ZIO.foreach(tasks)(_.execute(eventMessage, contextOpt)).unit
           }
         run.catchAll { err =>
-          ZIO.succeed(logger.error("后置任务执行出错", err))
+          ZIO.logErrorCause("后置任务执行出错", Cause.fail(err))
         }
       }
     }

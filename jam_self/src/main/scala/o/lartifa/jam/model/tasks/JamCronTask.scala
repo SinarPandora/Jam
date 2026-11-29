@@ -1,13 +1,11 @@
 package o.lartifa.jam.model.tasks
 
-import cc.moecraft.logger.format.AnsiColor
-import cc.moecraft.logger.{HyLogger, LogLevel}
+import cc.moecraft.logger.LogLevel
 import cn.hutool.core.date.StopWatch
 import cn.hutool.core.lang.UUID
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.model.tasks.JamCronTask.logger
 import o.lartifa.jam.pool.JamContext
 import zio.{Clock, Duration, Fiber, Task, UIO, ZIO}
 
@@ -36,11 +34,11 @@ abstract class JamCronTask(val name: String, val chatInfo: ChatInfo = ChatInfo.N
    */
   private def executeOnce: UIO[Unit] = {
     if (!isRunning.compareAndSet(false, true)) {
-      ZIO.succeed(logger.log(s"任务：${name}正在运行，本次触发被跳过"))
+      ZIO.logInfo(s"任务：${name}正在运行，本次触发被跳过")
     } else {
       val stopWatch = new StopWatch()
       stopWatch.start()
-      logger.log(s"任务执行开始：定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id")
+      ZIO.logInfo(s"任务执行开始：定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id") *>
       run()
         .catchAllCause { cause =>
           ZIO.succeed {
@@ -62,15 +60,19 @@ abstract class JamCronTask(val name: String, val chatInfo: ChatInfo = ChatInfo.N
             }
           }
         }
-        .ensuring(ZIO.succeed {
-          logger.log(s"任务执行结束：定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id")
-          stopWatch.stop()
-          val cost = stopWatch.getTotalTimeSeconds
-          if (cost < 1) logger.log(s"${AnsiColor.GREEN}任务 ID：$id 执行耗时：小于1s")
-          else logger.log(s"${AnsiColor.GREEN}任务 ID：$id 执行耗时：${cost}s")
-          postRun()
-          isRunning.set(false)
-        })
+        .ensuring {
+          ZIO.logInfo(s"任务执行结束：定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id") *>
+            ZIO.succeed {
+              stopWatch.stop()
+              val cost = stopWatch.getTotalTimeSeconds
+              if (cost < 1) s"任务 ID：$id 执行耗时：小于1s"
+              else s"任务 ID：$id 执行耗时：${cost}s"
+            }.flatMap(ZIO.logInfo(_)) *>
+            ZIO.succeed {
+              postRun()
+              isRunning.set(false)
+            }
+        }
     }
   }
 
@@ -128,8 +130,4 @@ abstract class JamCronTask(val name: String, val chatInfo: ChatInfo = ChatInfo.N
     }
     isRunning.set(false)
   }
-}
-
-object JamCronTask {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamCronTask.getClass)
 }

@@ -41,8 +41,8 @@ object Bootloader {
     JamContext.bot.set(bot)
     JamContext.setAPIClient(() => bot.api)
     val outbound = OutboundGateway(bot.httpClient)
-    // M3 #20 / M4：自有 ZIO HTTP 入站；消息走领域管道
-    OneBotInbound.start(bot, socketPort, outbound)
+    // 入站必须等 Memory/Flyway 完成：过早 listen 会在恢复期间写库超时并 sys.exit
+    JamContext.initLock.set(true)
     val afterBoot = () => {
       JamContext.loggerFactory.get().system.log(
         if (stubBackend) s"${AnsiColor.GREEN}已连接 Stub OneBot，正在刷新数据..."
@@ -50,6 +50,8 @@ object Bootloader {
       )
       bot.refreshCache()
       Await.result(JamLoader.init(bot, args), Duration.Inf)
+      OneBotInbound.start(bot, socketPort, outbound)
+      JamContext.initLock.set(false)
       JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}数据刷新成功！开始接收消息")
     }
     if (stubBackend || args.contains("--no_backend")) afterBoot()

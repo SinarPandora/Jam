@@ -184,10 +184,10 @@ object JamLoader {
       JamContext.runZIO {
         ZIO.foreachPar(tasks) { it =>
           ZIO.attempt(it()).catchAll { error =>
-            ZIO.succeed {
-              logger.error(s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，" +
-                "请查看错误信息并尝试禁用相关插件", error)
-            }
+            ZIO.logErrorCause(
+              s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，请查看错误信息并尝试禁用相关插件",
+              zio.Cause.fail(error),
+            )
           }
         }
       }
