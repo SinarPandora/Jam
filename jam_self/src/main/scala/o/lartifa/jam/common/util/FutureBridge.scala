@@ -8,11 +8,11 @@ import scala.concurrent.Future
 /**
  * 热路径边缘：把仍返回 Future 的 Slick / Pekko / Executable 树桥成 ZIO（#41）。
  *
- * 退役清单（#43）：MessagePool 已改 Blocks SQL + Task；
- * DBVarPool 窄竖切已改 Blocks SQL（对外仍 Future）；
- * Interactive Register/Search 已改 Promise 回执（不再经 ExtraActor）；
- * 仍桥：StepPool.goto 与 Executable 指令树、
- * 彩云小梦 ExtraActor、Groovy ScriptRunner、插件安装器返回的 Future。
+ * 退役清单（#43）：MessagePool / DBVarPool / 推送·图库·插件表 已改 Blocks SQL；
+ * StepPool.goto 已改 Task（Executable 叶仍 Future，池内桥）；
+ * InteractiveSession 已改 Queue+Fiber；
+ * 仍桥：Executable 指令树、彩云小梦 ExtraActor、Groovy ScriptRunner、
+ * Story Slick（挂退役小梦 ticket）。
  *
  * Author: sinar
  * 2026/11/28

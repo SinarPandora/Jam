@@ -5,8 +5,7 @@ import cn.hutool.core.text.CharSequenceUtil
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.database.Memory.database.db
-import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.database.BlocksSqlFutures
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.picbot.APIResponse.*
 import o.lartifa.jam.plugins.picbot.FetchPictureTask.logger
@@ -14,6 +13,7 @@ import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.pool.{CronTaskPool, JamContext}
 import org.json4s.jackson.Serialization.read
 import zio.Task
+import zio.blocks.sql.*
 
 import java.util.Base64
 import java.util.concurrent.ForkJoinPool
@@ -29,8 +29,6 @@ import scala.util.{Failure, Success, Try}
  * 2020/7/26 00:36
  */
 class FetchPictureTask(name: String) extends JamCronTask(name) {
-
-  import o.lartifa.jam.database.Memory.database.profile.api.*
 
   def API: String = s"https://api.lolicon.app/setu/v2?r18=2" +
     s"&num=${PluginConfig.config.picBot.apiBatchSize}" +
@@ -101,10 +99,7 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
         Future.successful(0)
       } else {
         val dataList = read[Response](rawResponse.text()).data.filter(_.urls.contains("original"))
-        Future.sequence(dataList.map(createSingleInsertTask)).flatMap { insertsNested =>
-          val inserts = insertsNested.flatten
-          db.run(DBIO.sequence(inserts)).map(_.sum)
-        }
+        Future.sequence(dataList.map(upsertPicture)).map(_.sum)
       }
     } else {
       logger.warning("本次API调用失败，错误码：{}，响应：{}", rawResponse.statusCode, rawResponse.text())
@@ -113,29 +108,44 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
   }
 
   /**
-   * 下载图片并创建数据库插入操作任务
+   * 下载图片并 upsert 到 web_pictures
    *
    * @param data JSON 数据
    * @param exec 异步执行上下文
-   * @return 插入操作
+   * @return 影响行数（0/1）
    */
-  private def createSingleInsertTask(data: PicData)(implicit exec: ExecutionContext) = Future {
-    downloadPicture(data.urls("original")).map(base64Data => {
-      WebPictures.insertOrUpdate {
-        WebPicturesRow(
-          pid = data.pid,
-          uid = data.uid,
-          title = data.title,
-          author = data.author,
-          url = data.urls("original"),
-          isR18 = data.r18,
-          width = data.width,
-          height = data.height,
-          tags = data.tags.mkString("，"),
-          base64Data = Some(base64Data)
-        )
+  private def upsertPicture(data: PicData)(implicit exec: ExecutionContext): Future[Int] = Future {
+    downloadPicture(data.urls("original"))
+  }.flatMap {
+    case None => Future.successful(0)
+    case Some(base64Data) =>
+      val pid = data.pid
+      val uid = data.uid
+      val title = data.title
+      val author = data.author
+      val url = data.urls("original")
+      val isR18 = data.r18
+      val width = data.width
+      val height = data.height
+      val tags = data.tags.mkString("，")
+      BlocksSqlFutures.toFuture {
+        BlocksSqlFutures.transactor.connect {
+          sql"""
+            INSERT INTO web_pictures (pid, uid, title, author, url, is_r18, width, height, tags, base64_data)
+            VALUES ($pid, $uid, $title, $author, $url, $isR18, $width, $height, $tags, $base64Data)
+            ON CONFLICT (pid) DO UPDATE SET
+              uid = EXCLUDED.uid,
+              title = EXCLUDED.title,
+              author = EXCLUDED.author,
+              url = EXCLUDED.url,
+              is_r18 = EXCLUDED.is_r18,
+              width = EXCLUDED.width,
+              height = EXCLUDED.height,
+              tags = EXCLUDED.tags,
+              base64_data = EXCLUDED.base64_data
+          """.update
+        }
       }
-    })
   }
 
   /**

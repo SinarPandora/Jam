@@ -1,11 +1,10 @@
 package o.lartifa.jam.plugins.push
 
-import o.lartifa.jam.database.Memory.database.*
-import o.lartifa.jam.database.Memory.database.profile.api.*
 import o.lartifa.jam.database.schema.Tables
-import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.database.{BlocksSqlFutures, SourceObserverRecord, SourceSubscriberRecord}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.ThreadPools
+import zio.blocks.sql.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -22,11 +21,16 @@ package object command {
    * @param sourceIdentity 源标识
    * @return 源观察者（可能存在）
    */
-  private[command] def getObserver(sourceType: String, sourceIdentity: String): Future[Option[Tables.SourceObserverRow]] = db.run {
-    SourceObserver.filter(row => row.sourceType === sourceType && row.sourceIdentity === sourceIdentity)
-      .result
-      .headOption
-  }
+  private[command] def getObserver(sourceType: String, sourceIdentity: String): Future[Option[Tables.SourceObserverRow]] =
+    BlocksSqlFutures.toFuture {
+      BlocksSqlFutures.transactor.connect {
+        sql"""
+          SELECT * FROM source_observer
+          WHERE source_type = $sourceType AND source_identity = $sourceIdentity
+          LIMIT 1
+        """.query[SourceObserverRecord]
+      }.map(_.headOption.map(SourceObserverRecord.toRow))
+    }
 
   /**
    * 获取源订阅者
@@ -36,15 +40,19 @@ package object command {
    * @param chatInfo       会话信息
    * @return 源订阅者（可能存在）
    */
-  private[command] def getSubscriber(sourceType: String, sourceIdentity: String, chatInfo: ChatInfo): Future[Option[SourceSubscriberRow]] = {
+  private[command] def getSubscriber(sourceType: String, sourceIdentity: String, chatInfo: ChatInfo): Future[Option[Tables.SourceSubscriberRow]] = {
     implicit val exec: ExecutionContext = ThreadPools.DB
     val ChatInfo(chatType, chatId) = chatInfo
     getObserver(sourceType, sourceIdentity).flatMap {
       case Some(observer) =>
-        db.run {
-          SourceSubscriber
-            .filter(row => row.sourceId === observer.id && row.chatId === chatId && row.chatType === chatType)
-            .result.headOption
+        BlocksSqlFutures.toFuture {
+          BlocksSqlFutures.transactor.connect {
+            sql"""
+              SELECT * FROM source_subscriber
+              WHERE source_id = ${observer.id} AND chat_id = $chatId AND chat_type = $chatType
+              LIMIT 1
+            """.query[SourceSubscriberRecord]
+          }.map(_.headOption.map(SourceSubscriberRecord.toRow))
         }
       case None => Future.successful(None)
     }

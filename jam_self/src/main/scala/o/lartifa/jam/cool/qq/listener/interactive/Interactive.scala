@@ -1,11 +1,9 @@
 package o.lartifa.jam.cool.qq.listener.interactive
 
-import org.apache.pekko.actor.ActorRef
-import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.cool.qq.listener.interactive.InteractiveSessionProtocol.Manage
 import o.lartifa.jam.model.{CommandExecuteContext, SpecificSender}
+import o.lartifa.jam.onebot.domain.ChatMessage
 
-import scala.concurrent.{Future, Promise}
+import scala.concurrent.Future
 
 /**
  * 交互式指令
@@ -19,24 +17,20 @@ trait Interactive {
    *
    * @param msgSender 特定发送者
    * @param f         交互函数
-   * @return 交互 Session 引用
+   * @return 交互 Session
    */
-  def interact(msgSender: SpecificSender)(f: InteractiveFunction): Future[ActorRef] = {
-    val promise: Promise[ActorRef] = Promise()
-    manager ! Manage.Register(msgSender, f, promise)
-    promise.future
-  }
+  def interact(msgSender: SpecificSender)(f: InteractiveFunction): Future[InteractiveSession] =
+    Future.successful(InteractiveSessionHub.register(msgSender, f))
 
   /**
    * 创建交互
    *
    * @param f       交互函数
    * @param context 指令执行上下文
-   * @return 交互 Session 引用
+   * @return 交互 Session
    */
-  def interact(f: InteractiveFunction)(implicit context: CommandExecuteContext): Future[ActorRef] = {
+  def interact(f: InteractiveFunction)(implicit context: CommandExecuteContext): Future[InteractiveSession] =
     this.interact(context.msgSender)(f)
-  }
 }
 
 object Interactive extends Interactive {
@@ -48,8 +42,9 @@ object Interactive extends Interactive {
      * 创建交互
      *
      * @param f 交互函数
-     * @return 交互 Session 引用
+     * @return 交互 Session
      */
-    def interact(f: InteractiveFunction): Future[ActorRef] = Interactive.interact(SpecificSender(event))(f)
+    def interact(f: InteractiveFunction): Future[InteractiveSession] =
+      Interactive.interact(SpecificSender(event))(f)
   }
 }

@@ -1,37 +1,79 @@
 package o.lartifa.jam.cool.qq.listener.interactive
 
-import org.apache.pekko.actor.{Actor, ActorRef}
-import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.cool.qq.listener.QMessageListener
-import o.lartifa.jam.cool.qq.listener.interactive.InteractiveSession.{Break, logger}
-import o.lartifa.jam.cool.qq.listener.interactive.InteractiveSessionProtocol.Manage
+import o.lartifa.jam.cool.qq.listener.interactive.InteractiveSession.Break
 import o.lartifa.jam.model.SpecificSender
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.onebot.ZioRuntime
+import o.lartifa.jam.onebot.domain.ChatMessage
+import zio.stream.ZStream
+import zio.{Fiber, Queue, ZIO}
+
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.{Level, Logger}
 
 /**
- * 交互式会话
+ * 交互式会话（#43：Queue + Fiber，不再是 Pekko Actor）
  *
  * Author: sinar
  * 2021/8/17 00:15
  */
-class InteractiveSession(f: InteractiveFunction, sender: SpecificSender, manager: ActorRef) extends Actor {
+class InteractiveSession private (
+  f: InteractiveFunction,
+  val msgSender: SpecificSender,
+  private val inbox: Queue[ChatMessage],
+) {
+  private val released = new AtomicBoolean(false)
+  @volatile private var fiber: Fiber.Runtime[Throwable, Long] = _
+  private val jul = Logger.getLogger(classOf[InteractiveSession].getName)
 
-  override def receive: Receive = {
-    case event: ChatMessage =>
-      try f(this, event) catch {
-        case Break => // 只是跳过
-      }
-    case other => logger.warning(s"收到未知消息：$other，类型：${other.getClass.getName}，$sender")
+  private def warn(msg: String): Unit = jul.log(Level.WARNING, msg)
+
+  private def debug(msg: String): Unit = jul.log(Level.FINE, msg)
+
+  private[interactive] def start(): Unit = {
+    fiber = ZioRuntime.forkDaemon {
+      ZStream.fromQueue(inbox).mapZIO { event =>
+        ZIO.attempt {
+          try f(this, event)
+          catch {
+            case Break => // 只是跳过
+          }
+        }.catchAll { err =>
+          ZIO.succeed(warn(s"交互会话处理失败：$err，类型：${err.getClass.getName}，$msgSender"))
+        }
+      }.runCount
+    }
+  }
+
+  /** 投递一条消息到会话邮箱 */
+  def offer(event: ChatMessage): Unit = {
+    if (!released.get()) {
+      ZioRuntime.forkDaemon(inbox.offer(event).unit)
+    }
   }
 
   /**
    * 释放会话
    */
   def release(): Unit = {
-    // 结束时注销
-    manager ! Manage.Unregister(sender, self)
-    context.become(waitingForRelease())
+    if (released.compareAndSet(false, true)) {
+      InteractiveSessionHub.unregister(msgSender, this)
+      ZioRuntime.forkDaemon {
+        inbox.shutdown *> Option(fiber).map(_.interrupt).getOrElse(ZIO.unit).unit
+      }
+      debug(s"会话已销毁：$msgSender")
+    } else {
+      warn(s"该会话被重复注销：${msgSender.toString}")
+    }
+  }
+
+  /** 强制停止（被新会话顶替时） */
+  private[interactive] def forceStop(): Unit = {
+    if (released.compareAndSet(false, true)) {
+      ZioRuntime.forkDaemon {
+        inbox.shutdown *> Option(fiber).map(_.interrupt).getOrElse(ZIO.unit).unit
+      }
+    }
   }
 
   /**
@@ -49,25 +91,13 @@ class InteractiveSession(f: InteractiveFunction, sender: SpecificSender, manager
   def continue(event: ChatMessage): Unit = {
     QMessageListener.processMessage(event)
   }
-
-  /**
-   * 等待注销
-   *
-   * @return 逻辑处理偏函数
-   */
-  private def waitingForRelease(): Receive = {
-    case Manage.Unregistered(refOpt) =>
-      if (refOpt.isEmpty) {
-        logger.warning(s"该会话被重复注销：${sender.toString}")
-      }
-      logger.debug(s"会话已销毁：${self.path.name}，$sender")
-      context.stop(self)
-    case _: ChatMessage => // 直接忽略注销过程中收到的其他聊天消息
-    case other => logger.warning(s"注销会话时收到未知消息：$other，类型：${other.getClass.getName}，$sender")
-  }
 }
 
 object InteractiveSession {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(classOf[InteractiveSession])
   case object Break extends RuntimeException("不需要处理，只是一个占位符")
+
+  private[interactive] def create(f: InteractiveFunction, msgSender: SpecificSender): InteractiveSession = {
+    val inbox = ZioRuntime.run(Queue.unbounded[ChatMessage])
+    new InteractiveSession(f, msgSender, inbox)
+  }
 }

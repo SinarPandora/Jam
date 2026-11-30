@@ -3,7 +3,7 @@ package o.lartifa.jam.cool.qq.listener.handle
 import cc.moecraft.logger.HyLogger
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
-import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
+import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.cool.qq.listener.MsgMatchers
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.cool.qq.listener.fsm.FSMModeRouter
@@ -47,15 +47,15 @@ object SSDLRuleRunner {
             case Some(matcher) =>
               val stepId = matcher.stepId
               val runStep: Task[Unit] =
-                FutureBridge(
-                  JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
-                    case break: Break =>
-                      logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}")
-                    case exception =>
+                JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).catchAll {
+                  case break: Break =>
+                    ZIO.succeed(logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}"))
+                  case exception =>
+                    ZIO.succeed {
                       logger.error(exception)
                       MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-                  },
-                ) *> JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL").unit
+                    }
+                } *> JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL").unit
               matchCost.stop()
               val cost = matchCost.getTotalTimeSeconds
               val captureLog =
