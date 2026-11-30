@@ -78,7 +78,12 @@ class ChatFallbackService(
         triggerText = triggerText,
       )
       tokens = math.max(c.maxTokens, 80 * members.size)
-      raw <- client.complete(prompt.system, prompt.user, Some(tokens))
+      raw <- client.complete(
+        prompt.system,
+        prompt.user,
+        maxTokensOverride = Some(tokens),
+        webSearch = LlmWebSearchGate.isEnabled,
+      )
       actions = FocusCoplan.parsePlan(raw, members, chat)
       _ <-
         if (actions.isEmpty)
@@ -104,6 +109,7 @@ class ChatFallbackService(
           )
         else ZIO.succeed("")
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
+      searchOn = LlmWebSearchGate.isEnabled
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
         history = hist,
@@ -113,8 +119,9 @@ class ChatFallbackService(
         expressionHabits = expr,
         jargonHints = jargon,
         focusContext = focus,
+        webSearch = searchOn,
       )
-      reply <- client.complete(prompt.system, prompt.user)
+      reply <- client.complete(prompt.system, prompt.user, webSearch = searchOn)
       cleaned = sanitizeReply(reply)
       emoji <- pickEmoji(cleaned, c)
       outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)
