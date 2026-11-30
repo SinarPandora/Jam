@@ -48,10 +48,12 @@ class BotSchedulePoolSpec extends AnyFlatSpec with Matchers {
       val past = LocalDateTime.now().minusMinutes(1)
       val id = run(pool.schedule(chat, past, "该喝水了"))
       id should be > 0L
+      run(pool.listPending(chat)).map(_.id) should contain(id)
       val due = run(pool.duePending())
       due.map(_.id) should contain(id)
       run(pool.markDone(id))
       run(pool.duePending()).map(_.id) should not contain id
+      run(pool.listPending(chat)).map(_.id) should not contain id
     } finally ds.close()
   }
 }

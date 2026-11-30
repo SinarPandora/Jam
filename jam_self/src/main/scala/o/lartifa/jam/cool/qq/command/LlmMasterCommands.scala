@@ -1,0 +1,167 @@
+package o.lartifa.jam.cool.qq.command
+
+import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
+import o.lartifa.jam.llm.{LlmChatConfig, RemindTimeParse}
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.pool.{BotSchedulePool, ExpressionJargonPool, PersonNotesPool, SemanticEmojiPool}
+import zio.{Task, ZIO}
+
+import java.time.format.DateTimeFormatter
+
+/**
+ * 闲聊相关主人入口（运营可用 A）：笔记 / 说法 / 黑话 / 表情 / 提醒 / 状态。
+ */
+object LlmMasterCommands {
+
+  private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+
+  def commands: List[MasterEverywhereCommand] = List(
+    UpsertNote,
+    ShowNote,
+    DeleteNote,
+    AddExpression,
+    AddJargon,
+    AddEmoji,
+    ScheduleRemind,
+    CancelRemind,
+    ListReminds,
+    ChatStatus,
+  )
+
+  private object UpsertNote extends MasterEverywhereCommand("记笔记") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：记笔记 QQ号 内容")
+      else {
+        args.head.toLongOption match {
+          case None => ZIO.succeed("请写正确的 QQ 号")
+          case Some(qid) =>
+            val note = args.tail.mkString(" ").trim
+            if (note.isEmpty) ZIO.succeed("笔记内容不能为空")
+            else PersonNotesPool.shared.upsertNote(qid, note).as(s"已记下「$qid」")
+        }
+      }
+  }
+
+  private object ShowNote extends MasterEverywhereCommand("看笔记") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：看笔记 QQ号")
+      else
+        args.head.toLongOption match {
+          case None => ZIO.succeed("请写正确的 QQ 号")
+          case Some(qid) =>
+            PersonNotesPool.shared.getNote(qid).map {
+              case Some(note) => s"「$qid」：$note"
+              case None       => s"还没有「$qid」的笔记"
+            }
+        }
+  }
+
+  private object DeleteNote extends MasterEverywhereCommand("删笔记") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：删笔记 QQ号")
+      else
+        args.head.toLongOption match {
+          case None => ZIO.succeed("请写正确的 QQ 号")
+          case Some(qid) =>
+            PersonNotesPool.shared.deleteNote(qid).as(s"已删掉「$qid」的笔记")
+        }
+  }
+
+  private object AddExpression extends MasterEverywhereCommand("记说法") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：记说法 情境 说法")
+      else {
+        val situation = args.head
+        val style = args.tail.mkString(" ").trim
+        val scope = ChatInfo(chat)
+        ExpressionJargonPool.shared
+          .addExpression(scope, situation, style)
+          .as(s"已记下说法：在「$situation」可以说「$style」")
+      }
+  }
+
+  private object AddJargon extends MasterEverywhereCommand("记黑话") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：记黑话 词 释义")
+      else {
+        val term = args.head
+        val meaning = args.tail.mkString(" ").trim
+        ExpressionJargonPool.shared
+          .addJargon(ChatInfo(chat), term, meaning)
+          .as(s"已记下黑话：「$term」→ $meaning")
+      }
+  }
+
+  private object AddEmoji extends MasterEverywhereCommand("记表情") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：记表情 关键词 图片链接或CQ")
+      else {
+        val keyword = args.head
+        val payload = args.tail.mkString(" ").trim
+        SemanticEmojiPool.shared.add(keyword, payload).as(s"已记下表情：「$keyword」")
+      }
+  }
+
+  private object ScheduleRemind extends MasterEverywhereCommand("提醒", "定提醒") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：提醒 30分钟 内容  或  提醒 2026-12-01 20:00 内容")
+      else {
+        val dueOpt = RemindTimeParse.parse(args.head).orElse {
+          if (args.sizeIs >= 3) RemindTimeParse.parse(s"${args.head} ${args(1)}")
+          else None
+        }
+        dueOpt match {
+          case None => ZIO.succeed("时间没看懂，可用「30分钟」或「2026-12-01 20:00」")
+          case Some(due) =>
+            val msgStart = if (RemindTimeParse.parse(args.head).isDefined) 1 else 2
+            val message = args.drop(msgStart).mkString(" ").trim
+            if (message.isEmpty) ZIO.succeed("请写上提醒内容")
+            else
+              BotSchedulePool.shared.schedule(ChatInfo(chat), due, message).map { id =>
+                if (id <= 0) "提醒没存上，请稍后再试"
+                else s"已记下提醒 #$id，到点会说：$message"
+              }
+        }
+      }
+  }
+
+  private object CancelRemind extends MasterEverywhereCommand("取消提醒") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：取消提醒 编号")
+      else
+        args.head.toLongOption match {
+          case None => ZIO.succeed("请写提醒编号")
+          case Some(id) =>
+            BotSchedulePool.shared.cancel(id).as(s"已取消提醒 #$id")
+        }
+  }
+
+  private object ListReminds extends MasterEverywhereCommand("列提醒") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = {
+      val scope = ChatInfo(chat)
+      BotSchedulePool.shared.listPending(scope).map { rows =>
+        if (rows.isEmpty) "当前会话没有待办提醒"
+        else
+          rows
+            .map(r => s"#${r.id} ${r.dueAt.format(DueFmt)} ${r.message}")
+            .mkString("\n")
+      }
+    }
+  }
+
+  private object ChatStatus extends MasterEverywhereCommand("闲聊状态") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      ZIO.attempt {
+        val c = LlmChatConfig.config
+        val key = if (c.apiKey.isBlank) "未配置" else "已配置"
+        s"""闲聊：${if (c.enabled) "开" else "关"}
+           |密钥：$key
+           |模型：${c.model}
+           |表达：${if (c.useExpression) "开" else "关"} / 黑话：${if (c.useJargon) "开" else "关"}
+           |表情附带：${if (c.appendEmoji) "开" else "关"}
+           |黑话自学习：${if (c.autoLearnJargon) "开" else "关"}
+           |Focus 组：${c.focusGroups.size} / 共规划：${if (c.focusCoplan) "开" else "关"}""".stripMargin
+      }.catchAll(_ => ZIO.succeed("闲聊配置还没加载好"))
+  }
+}
