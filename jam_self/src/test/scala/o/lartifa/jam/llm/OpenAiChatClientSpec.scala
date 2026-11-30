@@ -42,7 +42,9 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       autoEventMemory = false,
       eventMemoryBatchSize = 8,
       eventMemoryBatchMs = 300000,
-      eventMemoryInjectLimit = 4,
+       eventMemoryInjectLimit = 4,
+      autoDream = false,
+      dreamContextSize = 12,
     ),
   )
 
@@ -138,6 +140,8 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       autoEventMemory = false,
       eventMemoryBatchSize = 8,
       eventMemoryBatchMs = 300000,
-      eventMemoryInjectLimit = 4,
+       eventMemoryInjectLimit = 4,
+      autoDream = false,
+      dreamContextSize = 12,
     )
 }

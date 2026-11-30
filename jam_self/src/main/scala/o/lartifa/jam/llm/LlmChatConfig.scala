@@ -82,6 +82,10 @@ case class LlmChatConfig(
   eventMemoryBatchMs: Int,
   /** 开口前注入最近几条事件摘要 */
   eventMemoryInjectLimit: Int,
+  /** 就寝后跑 dreaming 整理并推梦境给主人 */
+  autoDream: Boolean,
+  /** 每个开闲聊会话夜间取几条近期消息来整理 */
+  dreamContextSize: Int,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -142,6 +146,8 @@ object LlmChatConfig extends Reloadable {
         eventMemoryBatchSize = math.max(1, conf.getIntOrElse("event_memory_batch_size", 8)),
         eventMemoryBatchMs = math.max(0, conf.getIntOrElse("event_memory_batch_ms", 300_000)),
         eventMemoryInjectLimit = math.max(0, conf.getIntOrElse("event_memory_inject_limit", 4)),
+        autoDream = conf.getBooleanOrElse("auto_dream", default = true),
+        dreamContextSize = math.max(2, conf.getIntOrElse("dream_context_size", 12)),
       ),
     )
   }
