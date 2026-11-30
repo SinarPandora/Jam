@@ -35,7 +35,10 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       visionMaxBytes = 2 * 1024 * 1024,
       visionMaxSide = 2048,
       visionMaxCount = 3,
-      visionDetail = "low",
+       visionDetail = "low",
+      autoPersonMemory = false,
+      personMemoryBatchSize = 6,
+      personMemoryBatchMs = 180000,
     ),
   )
 
@@ -124,6 +127,9 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       visionMaxBytes = 2 * 1024 * 1024,
       visionMaxSide = 2048,
       visionMaxCount = 3,
-      visionDetail = "low",
+       visionDetail = "low",
+      autoPersonMemory = false,
+      personMemoryBatchSize = 6,
+      personMemoryBatchMs = 180000,
     )
 }

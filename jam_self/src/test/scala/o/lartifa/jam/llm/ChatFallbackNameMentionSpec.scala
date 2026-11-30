@@ -66,7 +66,10 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
-      visionDetail = "low",
+       visionDetail = "low",
+      autoPersonMemory = false,
+      personMemoryBatchSize = 6,
+      personMemoryBatchMs = 180000,
     )
 
   private def stubPrivate(text: String, selfId: Long): o.lartifa.jam.onebot.domain.PrivateMessage = {

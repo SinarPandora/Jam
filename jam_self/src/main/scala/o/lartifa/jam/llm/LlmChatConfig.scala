@@ -68,6 +68,12 @@ case class LlmChatConfig(
   visionMaxCount: Int,
   /** 看图：DeepSeek image_url.detail（low 更省） */
   visionDetail: String,
+  /** 闲聊后自动攒批更新人物笔记 */
+  autoPersonMemory: Boolean,
+  /** 同发送者攒满几条再合并写回 */
+  personMemoryBatchSize: Int,
+  /** 同发送者最长攒多久（毫秒）再写回；0=只按条数 */
+  personMemoryBatchMs: Int,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -121,6 +127,9 @@ object LlmChatConfig extends Reloadable {
           val d = conf.getStringOrElse("vision_detail", "low").trim.toLowerCase
           if (Set("low", "high", "original", "auto").contains(d)) d else "low"
         },
+        autoPersonMemory = conf.getBooleanOrElse("auto_person_memory", default = true),
+        personMemoryBatchSize = math.max(1, conf.getIntOrElse("person_memory_batch_size", 6)),
+        personMemoryBatchMs = math.max(0, conf.getIntOrElse("person_memory_batch_ms", 180_000)),
       ),
     )
   }
