@@ -11,9 +11,6 @@ import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import o.lartifa.jam.onebot.OneBotInbound
 import o.lartifa.jam.pool.JamContext
 
-import scala.concurrent.Await
-import scala.concurrent.duration.Duration
-
 /**
  * 唤醒果酱
  *
@@ -28,7 +25,7 @@ object Bootloader {
     File(SystemConfig.tempDir).createDirectoryIfNotExists()
 
     if (args.contains("--compile")) {
-      Await.result(JamLoader.compileOnly(), Duration.Inf)
+      JamContext.runZIO(JamLoader.compileOnly())
     }
 
     val stubBackend = args.contains("--stub_backend")
@@ -49,7 +46,7 @@ object Bootloader {
         else s"${AnsiColor.GREEN}已连接后端，正在刷新数据..."
       )
       bot.refreshCache()
-      Await.result(JamLoader.init(bot, args), Duration.Inf)
+      JamContext.runZIO(JamLoader.init(bot, args))
       OneBotInbound.start(bot, socketPort, outbound)
       JamContext.initLock.set(false)
       JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}数据刷新成功！开始接收消息")

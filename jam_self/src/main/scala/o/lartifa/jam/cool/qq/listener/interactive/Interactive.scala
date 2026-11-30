@@ -3,8 +3,6 @@ package o.lartifa.jam.cool.qq.listener.interactive
 import o.lartifa.jam.model.{CommandExecuteContext, SpecificSender}
 import o.lartifa.jam.onebot.domain.ChatMessage
 
-import scala.concurrent.Future
-
 /**
  * 交互式指令
  *
@@ -19,8 +17,8 @@ trait Interactive {
    * @param f         交互函数
    * @return 交互 Session
    */
-  def interact(msgSender: SpecificSender)(f: InteractiveFunction): Future[InteractiveSession] =
-    Future.successful(InteractiveSessionHub.register(msgSender, f))
+  def interact(msgSender: SpecificSender)(f: InteractiveFunction): InteractiveSession =
+    InteractiveSessionHub.register(msgSender, f)
 
   /**
    * 创建交互
@@ -29,7 +27,7 @@ trait Interactive {
    * @param context 指令执行上下文
    * @return 交互 Session
    */
-  def interact(f: InteractiveFunction)(implicit context: CommandExecuteContext): Future[InteractiveSession] =
+  def interact(f: InteractiveFunction)(implicit context: CommandExecuteContext): InteractiveSession =
     this.interact(context.msgSender)(f)
 }
 
@@ -44,7 +42,7 @@ object Interactive extends Interactive {
      * @param f 交互函数
      * @return 交互 Session
      */
-    def interact(f: InteractiveFunction): Future[InteractiveSession] =
+    def interact(f: InteractiveFunction): InteractiveSession =
       Interactive.interact(SpecificSender(event))(f)
   }
 }

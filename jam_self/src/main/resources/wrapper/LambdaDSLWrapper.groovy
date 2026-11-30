@@ -63,14 +63,14 @@ class LambdaDSLWrapper {
          * @return 询问会话引用
          */
         CompletionStage<Object> ask(BiConsumer<InteractiveSession, ChatMessage> behavior, SpecificSender sender = context.msgSender()) {
-            // Groovy 无法正确调用 Scala 扩展 FutureOps.asJava（会落到 Future 本身）
-            // 须走 javaapi：scala.jdk.javaapi.FutureConverters.asJava
-            (CompletionStage<Object>) scala.jdk.javaapi.FutureConverters.asJava(interact(sender, new InteractiveFunction() {
+            // interact 已同步返回 Session；仍用 completedFuture 保持 Groovy 侧 CompletionStage 签名
+            InteractiveSession session = interact(sender, new InteractiveFunction() {
                 @Override
-                void apply(InteractiveSession session, ChatMessage event) {
-                    behavior.accept(session, event)
+                void apply(InteractiveSession s, ChatMessage event) {
+                    behavior.accept(s, event)
                 }
-            }))
+            })
+            return java.util.concurrent.CompletableFuture.completedFuture(session)
         }
     }
 

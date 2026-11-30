@@ -2,15 +2,13 @@ package o.lartifa.jam.plugins.lambda.wrapper
 
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.database.schema.Tables
-import o.lartifa.jam.pool.{DBVarPool, StepPool}
+import o.lartifa.jam.pool.{DBVarPool, JamContext}
 
 import java.util.Optional
-import scala.concurrent.duration.Duration
-import scala.concurrent.Await
 import scala.jdk.CollectionConverters.*
 
 /**
- * 数据库变量池包装器（Groovy/Lambda 仍用阻塞 Future 门面）。
+ * 数据库变量池包装器（Groovy/Lambda 阻塞调用 Task 门面）。
  *
  * Author: sinar
  * 2021/11/11 23:01
@@ -96,5 +94,5 @@ class DBVarPoolWrapper(pool: DBVarPool, eventMessage: ChatMessage) {
   def listAllInChart(): java.util.List[Tables.VariablesRow] = await(pool.listAllInChart(eventMessage)).asJava
 
   private def await[A](task: zio.Task[A]): A =
-    Await.result(StepPool.taskToFuture(task), Duration.Inf)
+    JamContext.runZIO(task)
 }

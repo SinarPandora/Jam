@@ -9,7 +9,7 @@ import o.lartifa.jam.common.util.{LoggerFactory, MasterUtil}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.cool.qq.command.MasterCommands
 import o.lartifa.jam.cool.qq.listener.{BanList, EvtMatchers, MsgMatchers, QMessageListener}
-import o.lartifa.jam.onebot.JamBot
+import o.lartifa.jam.onebot.{JamBot, ZioRuntime}
 import o.lartifa.jam.database.Memory
 import o.lartifa.jam.engine.SXDLParseEngine.{SSDLParseSuccessResult, STDLParseSuccessResult, SXDLParseFailResult, SXDLParseSuccessResult}
 import o.lartifa.jam.engine.stdl.ast.DTExpInterpreter.InterpreterResult
@@ -23,13 +23,12 @@ import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.{CronTaskPool, JamContext, StepPool}
 import o.lartifa.jam.common.config.JSONConfig.formats
 import org.json4s.jackson.Serialization.write
-import zio.ZIO
+import zio.{Task, ZIO}
 
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.collection.parallel.CollectionConverters.*
-import scala.concurrent.ExecutionContext.Implicits.global
-import scala.concurrent.Future
+import scala.concurrent.ExecutionContext
 import scala.util.Try
 
 /**
@@ -39,6 +38,7 @@ import scala.util.Try
  * 2020/1/4 23:50
  */
 object JamLoader {
+  private implicit val exec: ExecutionContext = ZioRuntime.executionContext
 
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamLoader.getClass)
   private val shutdownHookThread: Thread = new Thread(() => {
@@ -59,15 +59,14 @@ object JamLoader {
    * @param args 命令行参数
    * @return 异步结果
    */
-  def init(_bot: JamBot, args: Array[String]): Future[Unit] =
+  def init(_bot: JamBot, args: Array[String]): Task[Unit] =
     for {
-      _ <- Future.unit
-      _ = {
+      _ <- ZIO.attempt {
         makeSureDirsExist()
         Memory.init(args.contains("--flyway_repair"))
       }
       _ <- JamPluginLoader.initJamPluginSystems()
-      _ = JamContext.cronTaskPool.getAndSet(CronTaskPool().autoRefreshTaskDefinition())
+      _ <- ZIO.succeed(JamContext.cronTaskPool.getAndSet(CronTaskPool().autoRefreshTaskDefinition()))
       _ <- initSXDL()
       _ <- BehaviorInitializer.init()
       _ <- BanList.loadBanList()
@@ -84,27 +83,27 @@ object JamLoader {
    *
    * @return 异步结果
    */
-  def reload(): Future[Unit] =
-    Future.unit.flatMap { _ =>
-      if (!JamContext.initLock.get()) {
-        DynamicConfigLoader.reload()
-        makeSureDirsExist()
-        MasterUtil.notifyAndLog(s"开始重新加载${JamConfig.config.name}的各个组件")
-        QMessageListener.reloadPreHandleTasks()
-        QMessageListener.reloadPostHandleTasks()
-        CoolQQLoader.reloadMasterCommands()
-        JamContext.cronTaskPool.get().autoRefreshTaskDefinition()
-        for {
-          _ <- BehaviorInitializer.init()
-          _ <- initSXDL()
-        } yield {
-          runBootTasks()
-          JamContext.initLock.getAndSet(false)
-          MasterUtil.notifyAndLog("加载完毕！")
+  def reload(): Task[Unit] =
+    if (!JamContext.initLock.get()) {
+      for {
+        _ <- ZIO.attempt {
+          DynamicConfigLoader.reload()
+          makeSureDirsExist()
+          MasterUtil.notifyAndLog(s"开始重新加载${JamConfig.config.name}的各个组件")
+          QMessageListener.reloadPreHandleTasks()
+          QMessageListener.reloadPostHandleTasks()
+          CoolQQLoader.reloadMasterCommands()
+          JamContext.cronTaskPool.get().autoRefreshTaskDefinition()
         }
-      } else {
-        Future.successful(MasterUtil.notifyMaster("重新加载进行中..."))
+        _ <- BehaviorInitializer.init()
+        _ <- initSXDL()
+      } yield {
+        runBootTasks()
+        JamContext.initLock.getAndSet(false)
+        MasterUtil.notifyAndLog("加载完毕！")
       }
+    } else {
+      ZIO.succeed(MasterUtil.notifyMaster("重新加载进行中..."))
     }
 
   /**
@@ -112,12 +111,14 @@ object JamLoader {
    *
    * @return 异步结果
    */
-  def compileOnly(): Future[Unit] =
-    Future.unit.flatMap { _ =>
-      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
-      JamContext.setAPIClient(() => null)
-      initSXDL(true)
-    }
+  def compileOnly(): Task[Unit] =
+    for {
+      _ <- ZIO.attempt {
+        JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
+        JamContext.setAPIClient(() => null)
+      }
+      _ <- initSXDL(compileOnly = true)
+    } yield ()
 
   /**
    * R 指令刷新范围
@@ -125,22 +126,23 @@ object JamLoader {
    * @param context 指令解析上下文
    * @return
    */
-  def rCommand()(implicit context: CommandExecuteContext): Future[Unit] =
-    Future.unit.flatMap { _ =>
+  def rCommand()(implicit context: CommandExecuteContext): Task[Unit] =
     if (!JamContext.initLock.get()) {
-      context.eventMessage.respond(
-        s"""${
-          if (BotConfig.RemoteEditing.enable)
-            "λ> 📥 远程编辑已开启，即将从远程仓库获取最新脚本及资源文件\n"
-          else ""
-        }λ> 🛠 已连接到解析器实例，正在重新解析SXDL（简易定义语言）脚本
-           |λ> ⏰ 注册的定时任务也将被刷新
-           |λ> 🧬 当前解析器版本：v4.0-ARC
-           |λ> 🌈 Lambda函数引擎版本：v0.1-Premiere""".stripMargin)
-      QMessageListener.reloadPreHandleTasks()
-      QMessageListener.reloadPostHandleTasks()
-      JamContext.cronTaskPool.get().autoRefreshTaskDefinition()
       for {
+        _ <- ZIO.attempt {
+          context.eventMessage.respond(
+            s"""${
+              if (BotConfig.RemoteEditing.enable)
+                "λ> 📥 远程编辑已开启，即将从远程仓库获取最新脚本及资源文件\n"
+              else ""
+            }λ> 🛠 已连接到解析器实例，正在重新解析SXDL（简易定义语言）脚本
+               |λ> ⏰ 注册的定时任务也将被刷新
+               |λ> 🧬 当前解析器版本：v4.0-ARC
+               |λ> 🌈 Lambda函数引擎版本：v0.1-Premiere""".stripMargin)
+          QMessageListener.reloadPreHandleTasks()
+          QMessageListener.reloadPostHandleTasks()
+          JamContext.cronTaskPool.get().autoRefreshTaskDefinition()
+        }
         _ <- BehaviorInitializer.init()
         loaded <- loadSXDL()
       } yield {
@@ -149,13 +151,10 @@ object JamLoader {
         }
         context.eventMessage.respond("λ> 🎉 动态配置和定时任务已全部刷新完毕！")
         JamContext.initLock.getAndSet(false)
-        ()
       }
     } else {
-      context.eventMessage.respond("重新加载已在进行...")
-      Future.unit
+      ZIO.succeed(context.eventMessage.respond("重新加载已在进行..."))
     }
-  }
 
   /**
    * 初始化文件目录结构
@@ -194,7 +193,7 @@ object JamLoader {
    *
    * @param compileOnly 仅编译
    */
-  private def initSXDL(compileOnly: Boolean = false): Future[Unit] =
+  private def initSXDL(compileOnly: Boolean = false): Task[Unit] =
     loadSXDL(compileOnly).map(_.foreach(message =>
       MasterUtil.notifyAndLog(message.mkString("\n"))))
 
@@ -204,9 +203,9 @@ object JamLoader {
    * @param compileOnly 是否仅编译
    * @return 错误信息
    */
-  private def loadSXDL(compileOnly: Boolean = false): Future[Option[List[String]]] = {
+  private def loadSXDL(compileOnly: Boolean = false): Task[Option[List[String]]] = {
     logger.log(s"${AnsiColor.GREEN}SSDL&STDL脚本解析开始")
-    SXDLParseEngine.load().map(result => {
+    SXDLParseEngine.load().map { result =>
       val success: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(true)
       val fails: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(false)
       if (fails.isDefined) {
@@ -223,10 +222,12 @@ object JamLoader {
         Some(stepSetupMsg ++ taskSetupMsg)
       }
       else None
-    }).recover(e => {
-      logger.error(e)
-      Some("解析引擎出现未知错误：" +: List(e.getMessage))
-    })
+    }.catchAll { e =>
+      ZIO.succeed {
+        logger.error(e)
+        Some("解析引擎出现未知错误：" +: List(e.getMessage))
+      }
+    }
   }
 
   /**

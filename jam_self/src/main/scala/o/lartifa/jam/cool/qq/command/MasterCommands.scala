@@ -1,19 +1,19 @@
 package o.lartifa.jam.cool.qq.command
 
-import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.config.JamConfig
-import o.lartifa.jam.common.util.{FutureBridge, GlobalConstant}
+import o.lartifa.jam.common.util.GlobalConstant
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.cool.qq.listener.BanList
 import o.lartifa.jam.engine.JamLoader
 import o.lartifa.jam.model.tasks.{GoASleep, WakeUp}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.ExecutionContext
 import scala.util.{Failure, Success, Try}
 
 /**
@@ -23,7 +23,6 @@ import scala.util.{Failure, Success, Try}
  * 2020/1/5 03:12
  */
 object MasterCommands {
-
   private implicit val exec: ExecutionContext = ZioRuntime.executionContext
 
   def commands: List[MasterEverywhereCommand] = List(
@@ -67,29 +66,23 @@ object MasterCommands {
 
   private object ReloadSSDL extends MasterEverywhereCommand("重新解析", "R") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      Future.unit.flatMap(_ => JamLoader.rCommand()(CommandExecuteContext(chat))).map(_ => NO_RESPONSE)
-        }
-    }
+      JamLoader.rCommand()(CommandExecuteContext(chat)).as(NO_RESPONSE)
+  }
 
   private object SessionInfo extends MasterEverywhereCommand("聊天信息", "会话信息") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      Future {
-            val ChatInfo(chatType, chatId) = ChatInfo(chat)
-            s"""会话类型为：$chatType
-               |会话 ID 为：$chatId""".stripMargin
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      val ChatInfo(chatType, chatId) = ChatInfo(chat)
+      s"""会话类型为：$chatType
+         |会话 ID 为：$chatId""".stripMargin
     }
+  }
 
   private object Refresh extends MasterEverywhereCommand("刷新", "刷新缓存") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      Future {
-            JamContext.bot.get().refreshCache()
-            "缓存刷新成功"
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      JamContext.bot.get().refreshCache()
+      "缓存刷新成功"
     }
+  }
 
   private object ListPlugins extends MasterEverywhereCommand("列出已安装插件", "列出插件") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -130,31 +123,25 @@ object MasterCommands {
     }
 
   private object WakeUpNow extends MasterEverywhereCommand("唤醒", "嗅盐治晕倒") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            WakeUp.wakeUp()
-            Future.successful(s"${JamConfig.config.name}已苏醒")
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      WakeUp.wakeUp()
+      s"${JamConfig.config.name}已苏醒"
     }
+  }
 
   private object GoASleepNow extends MasterEverywhereCommand("休眠", "昏睡红茶") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            GoASleep.goASleep()
-            Future.successful(s"${JamConfig.config.name}已休眠")
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      GoASleep.goASleep()
+      s"${JamConfig.config.name}已休眠"
     }
+  }
 
   private object ShowRawMessage extends MasterEverywhereCommand("原始信息", "raw") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      Future {
-            chat.respond(chat.rawMessage, autoEscape = true)
-            NO_RESPONSE
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      chat.respond(chat.rawMessage, autoEscape = true)
+      NO_RESPONSE
     }
+  }
 
   private object BanChat extends MasterEverywhereCommand("禁止", "ban") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -233,16 +220,14 @@ object MasterCommands {
   }
 
   private object ShowBanList extends MasterEverywhereCommand("ban_list", "banList", "禁言列表") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      Future {
-            chat.respond(
-              s"""已屏蔽的群：
-                 |${BanList.group.sliding(3, 3).map(_.mkString(" ")).mkString("\n")}""".stripMargin)
-            s"""已屏蔽的用户：
-               |${BanList.user.sliding(3, 3).map(_.mkString(" ")).mkString("\n")}""".stripMargin
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = ZIO.succeed {
+      chat.respond(
+        s"""已屏蔽的群：
+           |${BanList.group.sliding(3, 3).map(_.mkString(" ")).mkString("\n")}""".stripMargin)
+      s"""已屏蔽的用户：
+         |${BanList.user.sliding(3, 3).map(_.mkString(" ")).mkString("\n")}""".stripMargin
     }
+  }
 
   private object EnableNXJL extends MasterEverywhereCommand("开启女性交流") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =

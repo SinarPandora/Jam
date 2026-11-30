@@ -1,15 +1,12 @@
 package o.lartifa.jam.cool.qq.listener.asking
 
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.common.util.FutureBridge
-import o.lartifa.jam.cool.qq.listener.listenerCommonPool
-import zio.Task
+import zio.{Task, ZIO}
 
 import java.util.concurrent.atomic.AtomicInteger
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
-import scala.concurrent.Future
-import scala.concurrent.duration.{Duration, _}
+import scala.concurrent.duration.{Duration, *}
 
 /**
  * 消息询问者
@@ -35,42 +32,48 @@ object Questioner {
    * @return true：继续处理之后的消息
    *         false：中断，并等待下一条消息
    */
-  def tryAnswerer(eventMessage: ChatMessage): Task[Boolean] =
-    FutureBridge(tryAnswererFuture(eventMessage))
-
-  private def tryAnswererFuture(eventMessage: ChatMessage): Future[Boolean] = {
+  def tryAnswerer(eventMessage: ChatMessage): Task[Boolean] = {
     val currentAnswer = Answerer.sender(eventMessage)
-    if (questionWaitingQueue.isEmpty) return Future.successful(true)
-    val questInSession = eventMessage match {
-      case _: GroupMessage =>
-        questionWaitingQueue.get(currentAnswer)
-          .orElse(questionWaitingQueue.get(currentAnswer.copy(qID = None)))
-          .getOrElse(return Future.successful(true))
-      case _: PrivateMessage =>
-        questionWaitingQueue.getOrElse(currentAnswer, return Future.successful(true))
-    }
-    questInSession.synchronized {
-      if (questInSession.isEmpty) return Future.successful(true)
-      val question = questInSession.find(q => q.hit(eventMessage, currentAnswer)).getOrElse(return Future.successful(true))
-      question.answerBy(eventMessage, currentAnswer).map {
-        case Result.KeepCountAndContinueAsking =>
-          false
-        case Result.ContinueAsking =>
-          if (question.times.decrementAndGet() == 0) {
-            questInSession -= question
+    if (questionWaitingQueue.isEmpty) ZIO.succeed(true)
+    else {
+      val questInSessionOpt = eventMessage match {
+        case _: GroupMessage =>
+          questionWaitingQueue.get(currentAnswer)
+            .orElse(questionWaitingQueue.get(currentAnswer.copy(qID = None)))
+        case _: PrivateMessage =>
+          questionWaitingQueue.get(currentAnswer)
+      }
+      questInSessionOpt match {
+        case None => ZIO.succeed(true)
+        case Some(questInSession) =>
+          questInSession.synchronized {
+            if (questInSession.isEmpty) ZIO.succeed(true)
+            else {
+              questInSession.find(q => q.hit(eventMessage, currentAnswer)) match {
+                case None => ZIO.succeed(true)
+                case Some(question) =>
+                  question.answerBy(eventMessage, currentAnswer).map {
+                    case Result.KeepCountAndContinueAsking =>
+                      false
+                    case Result.ContinueAsking =>
+                      if (question.times.decrementAndGet() == 0) {
+                        questInSession -= question
+                      }
+                      false
+                    case Result.AskAgainLater =>
+                      questInSession -= question
+                      questInSession += question
+                      false
+                    case Result.Complete =>
+                      questInSession -= question
+                      false
+                    case Result.CompleteThenParseMessage =>
+                      questInSession -= question
+                      true
+                  }
+              }
+            }
           }
-          false
-        case Result.AskAgainLater =>
-          // Move to tail
-          questInSession -= question
-          questInSession += question
-          false
-        case Result.Complete =>
-          questInSession -= question
-          false
-        case Result.CompleteThenParseMessage =>
-          questInSession -= question
-          true
       }
     }
   }
@@ -86,7 +89,7 @@ object Questioner {
    */
   def ask(answerer: Answerer, options: Set[String] = Set.empty, times: Int = 1,
           timeout: Option[Duration] = Some(2.minutes))
-         (callback: QuestionContext => Future[Result]): Unit = {
+         (callback: QuestionContext => Task[Result]): Unit = {
     val hit = answerer match {
       case Answerer(Some(_), Some(_)) =>
         (event: ChatMessage, _answerer: Answerer) => {
@@ -134,7 +137,7 @@ object Questioner {
    */
   def ?(answerer: Answerer, options: Set[String] = Set.empty, times: Int = 1,
         timeout: Option[Duration] = Some(2.minutes))
-       (callback: QuestionContext => Future[Result]): Unit =
+       (callback: QuestionContext => Task[Result]): Unit =
     this.ask(answerer, options, times, timeout)(callback)
 
 

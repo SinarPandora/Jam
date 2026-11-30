@@ -8,7 +8,6 @@ import o.lartifa.jam.pool.JamContext
 
 import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future}
 import scala.language.implicitConversions
 
 /**
@@ -47,10 +46,9 @@ trait ReplyToFriend {
    * 获取指定群聊的群员列表
    *
    * @param groupId 群号
-   * @param exec    异步上下文
    * @return 群员列表
    */
-  protected def groupMembers(groupId: Long)(implicit exec: ExecutionContext): Future[Option[List[GroupMemberInfo]]] = Future {
+  protected def groupMembers(groupId: Long): Task[Option[List[GroupMemberInfo]]] = ZIO.attempt {
     val result = JamContext.apiClient.getGroupMemberList(groupId).data
     if (result.nonEmpty) Some(result) else None
   }
@@ -59,13 +57,12 @@ trait ReplyToFriend {
    * 获取当前会话中的群员列表
    *
    * @param context 执行上下文
-   * @param exec    异步上下文
    * @return 群员列表
    */
-  protected def groupMembers(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Option[List[GroupMemberInfo]]] =
+  protected def groupMembers(implicit context: CommandExecuteContext): Task[Option[List[GroupMemberInfo]]] =
     context.eventMessage match {
       case message: GroupMessage => groupMembers(message.groupId)
-      case _: PrivateMessage => Future.successful(None)
+      case _: PrivateMessage => ZIO.succeed(None)
     }
 
   /**

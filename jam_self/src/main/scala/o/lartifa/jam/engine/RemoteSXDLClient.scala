@@ -13,8 +13,8 @@ import org.eclipse.jgit.transport.{URIish, UsernamePasswordCredentialsProvider}
 
 import java.io.File as JFile
 import java.nio.file.Paths
-import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Success, Try}
+import zio.{Task, ZIO}
 
 /**
  * 远程 SXDL 客户端
@@ -29,10 +29,9 @@ object RemoteSXDLClient {
    * 更新远程 SXDL 脚本
    *
    * @param scriptPath SXDL 脚本路径
-   * @param exec       执行上下文
    * @return 操作结果
    */
-  def fetchRemoteScripts(scriptPath: File)(implicit exec: ExecutionContext): Future[Unit] = Future {
+  def fetchRemoteScripts(scriptPath: File): Task[Unit] = ZIO.attempt {
     val scriptPathJ = scriptPath.toJava
     val repo = new URIish(RemoteEditing.repo)
     val isGitDir = Paths.get(SystemConfig.sxdlPath, ".git").toFile.exists()
@@ -52,6 +51,7 @@ object RemoteSXDLClient {
       logger.error(err)
       Success(())
     }
+    ()
   }
 
   /**

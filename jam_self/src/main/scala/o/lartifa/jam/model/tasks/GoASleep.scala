@@ -2,18 +2,11 @@ package o.lartifa.jam.model.tasks
 
 import better.files.File
 import o.lartifa.jam.common.config.{JamConfig, SystemConfig}
-import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.common.util.BotMode
+import o.lartifa.jam.common.util.{BotMode, MasterUtil}
 import o.lartifa.jam.model.tasks.GoASleep.goASleep
 import o.lartifa.jam.plugins.JamPluginLoader
-import o.lartifa.jam.common.util.FutureBridge
-import o.lartifa.jam.pool.{CronTaskPool, JamContext}
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
-
-import scala.concurrent.ExecutionContext
-
-import scala.collection.parallel.CollectionConverters.*
-import scala.concurrent.Future
 
 /**
  * 作息时间 - 睡眠
@@ -23,7 +16,6 @@ import scala.concurrent.Future
  */
 class GoASleep(name: String) extends JamCronTask(name) {
   override def run(): Task[Unit] = {
-    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
     val period = SystemConfig.cleanUpMessagePeriod
     val cleanup: Task[Unit] =
       if (period != -1) {
@@ -42,11 +34,10 @@ class GoASleep(name: String) extends JamCronTask(name) {
           if (file.isDirectory) file.clear() else file.delete()
         }
       }.catchAll(_ => ZIO.logWarning("缓存文件夹清理失败，某些文件可能被占用，清理任务将在下次睡眠后进行")) *>
-      ZIO.logInfo("缓存文件夹清理完成...") *> FutureBridge {
-      Future {
-        JamPluginLoader.loadedComponents.afterSleepTasks.par.foreach(_.apply())
+      ZIO.logInfo("缓存文件夹清理完成...") *>
+      ZIO.foreachParDiscard(JamPluginLoader.loadedComponents.afterSleepTasks) { task =>
+        ZIO.attempt(task.apply())
       }
-    }
   }
 }
 

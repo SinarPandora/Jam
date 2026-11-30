@@ -3,7 +3,7 @@ package o.lartifa.jam.plugins
 import cc.moecraft.logger.format.AnsiColor
 import cc.moecraft.logger.{HyLogger, LogLevel}
 import o.lartifa.jam.common.config.{JamConfig, JamPluginConfig}
-import o.lartifa.jam.common.util.{FutureBridge, MasterUtil, TimeUtil}
+import o.lartifa.jam.common.util.{MasterUtil, TimeUtil}
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.cool.qq.listener.posthandle.PostHandleTask
 import o.lartifa.jam.cool.qq.listener.prehandle.PreHandleTask
@@ -19,12 +19,11 @@ import o.lartifa.jam.plugins.api.JamPluginInstaller
 import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.JamContext
 import org.reflections.Reflections
-import zio.{Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 // sql.* 必须放最后：否则会把根包名 zio 盖成 zio.blocks.sql.zio
 import zio.blocks.sql.*
 
 import scala.collection.mutable.ListBuffer
-import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Try}
 
@@ -67,13 +66,8 @@ object JamPluginLoader {
 
   /**
    * 加载果酱的插件系统
-   *
-   * @param exec 异步执行上下文
    */
-  def initJamPluginSystems()(implicit exec: ExecutionContext): Future[Unit] =
-    Unsafe.unsafe(implicit u => Runtime.default.unsafe.runToFuture(initJamPluginSystemsTask))
-
-  private def initJamPluginSystemsTask(implicit exec: ExecutionContext): Task[Unit] =
+  def initJamPluginSystems(): Task[Unit] =
     listPlugin().flatMap { pluginRows =>
       val installedPlugins = pluginRows.map(it => it.`package` -> it).toMap[String, Tables.PluginsRow]
       if (installers.nonEmpty || installedPlugins.nonEmpty) {
@@ -106,7 +100,7 @@ object JamPluginLoader {
    * @param exec                 异步执行上下文
    * @return 安装结果
    */
-  private def autoInstallTask(installedPluginNames: Set[String])(implicit exec: ExecutionContext): Task[Map[Boolean, Iterable[String]]] =
+  private def autoInstallTask(installedPluginNames: Set[String]): Task[Map[Boolean, Iterable[String]]] =
     ZIO.foreachPar {
       installers
         .filterNot(it => installedPluginNames.contains(it._1))
@@ -145,7 +139,7 @@ object JamPluginLoader {
    * @param exec             异步执行上下文
    * @return 安装结果
    */
-  private def autoUpgradeTask(installedPlugins: Map[String, Tables.PluginsRow])(implicit exec: ExecutionContext): Task[Unit] =
+  private def autoUpgradeTask(installedPlugins: Map[String, Tables.PluginsRow]): Task[Unit] =
     ZIO.foreachPar {
       installedPlugins.flatMap {
         case (packageName, record) =>
@@ -238,12 +232,12 @@ object JamPluginLoader {
    * @param exec        异步上下文
    * @return 安装结果
    */
-  private def tryInstallPlugin(packageName: String, installer: JamPluginInstaller)(implicit exec: ExecutionContext): Task[(String, Try[Unit])] = {
+  private def tryInstallPlugin(packageName: String, installer: JamPluginInstaller): Task[(String, Try[Unit])] = {
     logger.log(s"正在安装插件：${installer.pluginName}，作者：${installer.author}，包名：$packageName")
-    FutureBridge(installer.install()).catchAll { err =>
+    installer.install().catchAll { err =>
       MasterUtil.notifyAndLog(s"[${installer.pluginName}] 安装插件出错，正在自动尝试卸载...（包名为：$packageName）",
         LogLevel.ERROR, Some(err))
-      FutureBridge(installer.uninstall()).catchAll { uninstallErr =>
+      installer.uninstall().catchAll { uninstallErr =>
         MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件卸载失败，请删除该插件并可以尝试联系插件作者：${installer.author}，包名为：$packageName",
           LogLevel.ERROR, Some(uninstallErr))
         ZIO.succeed(Failure(uninstallErr): Try[Unit])
@@ -260,12 +254,11 @@ object JamPluginLoader {
    * @param packageName 包名
    * @param oldVersion  旧版本号
    * @param installer   安装器
-   * @param exec        异步上下文
    * @return 安装结果
    */
-  private def tryUpgradePlugin(packageName: String, oldVersion: BigDecimal, installer: JamPluginInstaller)(implicit exec: ExecutionContext): Task[(String, Try[JamPluginInstaller])] = {
+  private def tryUpgradePlugin(packageName: String, oldVersion: BigDecimal, installer: JamPluginInstaller): Task[(String, Try[JamPluginInstaller])] = {
     logger.log(s"正在升级插件：${installer.pluginName}，版本：$oldVersion -> ${installer.version}，包名：$packageName")
-    FutureBridge(installer.upgrade(oldVersion)).catchAll { err =>
+    installer.upgrade(oldVersion).catchAll { err =>
       MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件升级失败，可以尝试联系插件作者：${installer.author}，包名为：$packageName",
         LogLevel.ERROR, Some(err))
       ZIO.succeed(Failure(err): Try[JamPluginInstaller])
@@ -298,7 +291,7 @@ object JamPluginLoader {
    * @param reloadNow 是否立刻重新加载果酱
    * @param exec      异步执行上下文
    */
-  def enablePlugin(chat: ChatMessage, id: Long, reloadNow: Boolean = true)(implicit exec: ExecutionContext): Task[Unit] =
+  def enablePlugin(chat: ChatMessage, id: Long, reloadNow: Boolean = true): Task[Unit] =
     updatePluginStatus(chat, id, isEnabled = true, reloadNow = reloadNow)
 
   /**
@@ -307,9 +300,8 @@ object JamPluginLoader {
    * @param chat      消息对象
    * @param id        插件 ID
    * @param reloadNow 是否立刻重新加载果酱
-   * @param exec      异步执行上下文
    */
-  def disablePlugin(chat: ChatMessage, id: Long, reloadNow: Boolean = true)(implicit exec: ExecutionContext): Task[Unit] =
+  def disablePlugin(chat: ChatMessage, id: Long, reloadNow: Boolean = true): Task[Unit] =
     updatePluginStatus(chat, id, isEnabled = false, reloadNow = reloadNow)
 
   /**
@@ -319,9 +311,8 @@ object JamPluginLoader {
    * @param id        插件 ID
    * @param isEnabled 启用 or 禁用
    * @param reloadNow 是否立刻重新加载果酱
-   * @param exec      异步执行上下文
    */
-  private def updatePluginStatus(chat: ChatMessage, id: Long, isEnabled: Boolean, reloadNow: Boolean)(implicit exec: ExecutionContext): Task[Unit] =
+  private def updatePluginStatus(chat: ChatMessage, id: Long, isEnabled: Boolean, reloadNow: Boolean): Task[Unit] =
     getPluginById(id).flatMap {
       case Some((plugin, _)) if isEnabled == plugin.isEnabled =>
         ZIO.succeed(chat.respond(s"插件已经${if (isEnabled) "启用" else "禁用"}了"))
@@ -336,8 +327,8 @@ object JamPluginLoader {
           } else {
             chat.respond(s"插件已成功${if (isEnabled) "启用" else "禁用"}")
             if (reloadNow) {
-              FutureBridge {
-                JamLoader.reload().recover { err =>
+              JamLoader.reload().catchAll { err =>
+                ZIO.succeed {
                   logger.error(s"重新加载过程中出现错误！", err)
                   chat.respond(s"重新加载过程中出现错误！请检查${JamConfig.config.name}的日志")
                 }
@@ -354,14 +345,13 @@ object JamPluginLoader {
    *
    * @param chat 消息对象
    * @param id   插件 ID
-   * @param exec 异步执行上下文
    */
-  def uninstallPlugin(chat: ChatMessage, id: Long)(implicit exec: ExecutionContext): Task[Unit] =
+  def uninstallPlugin(chat: ChatMessage, id: Long): Task[Unit] =
     getPluginById(id).flatMap {
       case Some((_, installer)) =>
         for {
           _ <- disablePlugin(chat, id)
-          uninstalled <- FutureBridge(installer.uninstall())
+          uninstalled <- installer.uninstall()
           _ <- uninstalled match {
             case Failure(exception) =>
               logger.error(s"未能成功卸载，请联系插件的作者：${installer.author}", exception)
