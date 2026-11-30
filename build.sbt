@@ -115,7 +115,6 @@ lazy val jam_self = (project in file("jam_self"))
       "com.jayway.jsonpath" % "json-path" % "2.7.0",
       "org.codehaus.groovy" % "groovy-all" % groovyVersion,
       "org.apache.httpcomponents.client5" % "httpclient5" % "5.1.3",
-      "org.freemarker" % "freemarker" % "2.3.31",
       "com.lihaoyi" %% "requests" % "0.9.0",
       "org.json4s" %% "json4s-jackson" % "4.0.7",
       "com.sksamuel.scrimage" % "scrimage-core" % "4.0.30",

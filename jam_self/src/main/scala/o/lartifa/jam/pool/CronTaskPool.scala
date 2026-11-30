@@ -8,7 +8,6 @@ import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.tasks.*
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.plugins.picbot.FetchPictureTask
-import o.lartifa.jam.plugins.push.scanner.SourceScanTask
 import o.lartifa.jam.pool.CronTaskPool.{TaskDefinition, logger}
 
 import java.util.concurrent.Semaphore
@@ -71,7 +70,6 @@ class CronTaskPool {
       "睡眠" -> TaskDefinition("睡眠", classOf[GoASleep], isSingleton = true),
       "起床" -> TaskDefinition("起床", classOf[WakeUp], isSingleton = true),
       "更新图片库" -> TaskDefinition("更新图片库", classOf[FetchPictureTask], isSingleton = true),
-      SourceScanTask.name -> TaskDefinition(SourceScanTask.name, classOf[SourceScanTask], isSingleton = true)
     ) ++ JamPluginLoader.loadedComponents.cronTaskDefinitions.map(it => it.name -> it)
     this._taskDefinition.values.foreach(_.startRequireTasks(this))
     // 如果是单例任务并且尚未被自动初始化，必须强制在此初始化一遍（确保其为单例）
