@@ -46,4 +46,56 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       client.extractContent("""{"error":"nope"}""")
     }.getMessage should include("choices")
   }
+
+  "OpenAiChatClient.buildPayload" should "omit search tools when webSearch is false" in {
+    val cfg = clientCfg
+    val json = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 64, webSearch = false),
+      ),
+    )
+    json should not include "deepseek_web_search"
+    json should not include "safety_check"
+  }
+
+  it should "declare DeepSeek web tools and safety_check when webSearch is true" in {
+    val cfg = clientCfg
+    val json = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 64, webSearch = true),
+      ),
+    )
+    json should include("deepseek_web_search")
+    json should include("deepseek_read_url")
+    json should include("safety_check")
+  }
+
+  private def clientCfg: LlmChatConfig =
+    LlmChatConfig(
+      enabled = true,
+      baseUrl = "http://localhost",
+      apiKey = "x",
+      model = "m",
+      persona = "p",
+      contextSize = 8,
+      temperature = 0.5,
+      timeoutMs = 1000,
+      maxTokens = 64,
+      debounceMs = 0,
+      replyFrequency = 100,
+      immediateOnAt = true,
+      immediateOnPrivate = true,
+      useExpression = true,
+      useJargon = true,
+      expressionSampleSize = 3,
+      appendEmoji = false,
+      focusGroups = Nil,
+      focusContextSize = 6,
+      focusCoplan = false,
+      embeddingModel = "",
+      useVectorExpression = false,
+      useVectorEmoji = false,
+      vectorMinScore = 0.35,
+      autoLearnJargon = true,
+    )
 }

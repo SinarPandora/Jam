@@ -74,14 +74,15 @@ object LlmChatConfig extends Reloadable {
     _config = Some(
       LlmChatConfig(
         enabled = conf.getBooleanOrElse("enabled", default = false),
-        baseUrl = conf.getStringOrElse("base_url", "https://api.openai.com/v1").stripSuffix("/"),
+        // 默认 DeepSeek OpenAI 兼容根路径；换他家时改 base_url / model 即可
+        baseUrl = conf.getStringOrElse("base_url", "https://api.deepseek.com/v1").stripSuffix("/"),
         // 生产可用环境变量 JAM_LLM_API_KEY / OPENAI_API_KEY，避免密钥进 SXDL 仓库
         apiKey = sys.env
           .get("JAM_LLM_API_KEY")
           .orElse(sys.env.get("OPENAI_API_KEY"))
           .filter(_.nonEmpty)
           .getOrElse(conf.getStringOrElse("api_key", "")),
-        model = conf.getStringOrElse("model", "gpt-4o-mini"),
+        model = conf.getStringOrElse("model", "deepseek-flash"),
         persona = conf.getStringOrElse(
           "persona",
           "你是群里的机器人，说话要像真人闲聊：短、口语、一次只接一个话题。不要用 markdown，不要列点，不要长篇大论。",

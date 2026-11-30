@@ -69,9 +69,22 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("哈喽呀")
     built.system should include("绝绝子")
     built.system should include("1～2 句")
+    built.system should not include "可以搜索"
     built.user should include("你：嗨")
     built.user should include("用户10001：在吗")
     built.user should include("对方刚说：吃了吗")
     built.user should include("现在，你说：")
+  }
+
+  it should "mention short search answers when webSearch is on" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("今天天气"),
+      botSelfId = 90001L,
+      webSearch = true,
+    )
+    built.system should include("可以搜索")
+    built.system should include("不要贴长链接")
   }
 }

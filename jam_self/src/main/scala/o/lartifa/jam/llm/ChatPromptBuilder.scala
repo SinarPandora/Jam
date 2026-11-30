@@ -19,11 +19,16 @@ object ChatPromptBuilder {
     expressionHabits: String = "",
     jargonHints: String = "",
     focusContext: String = "",
+    webSearch: Boolean = false,
   ): BuiltPrompt = {
     val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
+    val searchRule =
+      if (webSearch)
+        "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
+      else ""
     val system =
       s"""$persona
          |$noteBlock$exprBlock$jargonBlock$focusBlock
@@ -31,7 +36,7 @@ object ChatPromptBuilder {
          |- 用日常口语回复，1～2 句短句即可
          |- 一次只接一个话题
          |- 不要 markdown，不要列表，不要前后缀说明
-         |- 只输出你要说的话
+         |- 只输出你要说的话$searchRule
          |""".stripMargin.trim
 
     val lines = history.reverseIterator.map(formatRecord(_, botSelfId)).toList
