@@ -2,7 +2,7 @@ package o.lartifa.jam.cool.qq.listener
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.{JamConfig, PluginConfig}
-import o.lartifa.jam.common.util.{FutureBridge, MasterUtil, TriBoolValue}
+import o.lartifa.jam.common.util.{MasterUtil, TriBoolValue}
 import o.lartifa.jam.cool.qq.listener.BanList.isAllowed
 import o.lartifa.jam.cool.qq.listener.asking.Questioner
 import o.lartifa.jam.cool.qq.listener.base.ExitCodes
@@ -65,7 +65,7 @@ object QMessageListener {
     }
 
   def recordMessage(eventMessage: ChatMessage): Task[Boolean] =
-    FutureBridge(messageRecorder.recordMessage(eventMessage)).catchAll { error =>
+    messageRecorder.recordMessage(eventMessage).catchAll { error =>
       ZIO.logErrorCause("记录消息失败", Cause.fail(error)).as(false)
     }.map { isRecordSuccess =>
       if (!isRecordSuccess) {

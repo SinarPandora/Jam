@@ -2,26 +2,26 @@ package o.lartifa.jam.pool
 
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
-import o.lartifa.jam.database.Memory.database.db
-import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.database.{BlocksSql, MessageRecord}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.plugins.filppic.QQImg
+import zio.blocks.sql.zio.TransactorZIO
+import zio.{Task, ZIO}
 
 import java.util.UUID
-import scala.concurrent.{ExecutionContext, Future}
+// sql.* 必须放最后：否则会把根包名 zio 盖成 zio.blocks.sql.zio
+import zio.blocks.sql.*
 
 /**
- * 全局消息词 / 短期记忆
+ * 全局消息词 / 短期记忆（#43：Blocks SQL + Task，硬切）。
+ *
+ * Docs: https://zioblocks.com/guides/sql-from-zio.md
  *
  * Author: sinar
  * 2020/1/13 22:11
  */
-class MessagePool {
-
-  import o.lartifa.jam.database.Memory.database.profile.api.*
-
-  private implicit val exec: ExecutionContext = ThreadPools.DB
+class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
 
   /**
    * 记录聊天消息
@@ -30,13 +30,11 @@ class MessagePool {
    * @tparam T 消息类型
    * @return 变更结果（true：成功，false：失败）
    */
-  def recordMessage[T <: ChatMessage](message: T): Future[Boolean] = {
-    val result: Future[Int] = message match {
-      case message: PrivateMessage => recordPrivateMessage(message)
-      case message: GroupMessage => recordGroupOrDiscussMessage(message, message.groupId)
+  def recordMessage[T <: ChatMessage](message: T): Task[Boolean] =
+    message match {
+      case message: PrivateMessage => recordPrivateMessage(message).map(_ == 1)
+      case message: GroupMessage => recordGroupMessage(message, message.groupId).map(_ == 1)
     }
-    result.map(_ == 1)
-  }
 
   /**
    * 记录占位符，代表果酱处理过某条消息
@@ -46,137 +44,79 @@ class MessagePool {
    * @tparam T 消息类型
    * @return 变更结果（true：成功，false：失败）
    */
-  def recordAPlaceholder[T <: ChatMessage](message: T, content: String): Future[Boolean] = {
-    val result: Future[Int] = message match {
-      case message: PrivateMessage => recordPrivatePlaceholder(message, content)
-      case message: GroupMessage => recordGroupOrDiscussPlaceholder(message, message.groupId, content)
+  def recordAPlaceholder[T <: ChatMessage](message: T, content: String): Task[Boolean] =
+    message match {
+      case message: PrivateMessage => recordPrivatePlaceholder(message, content).map(_ == 1)
+      case message: GroupMessage => recordGroupPlaceholder(message, message.groupId, content).map(_ == 1)
     }
-    result.map(_ == 1)
-  }
 
-  /**
-   * 获取前一条（倒数第二条消息）
-   *
-   * @param context 执行上下文
-   * @return 消息记录（可能不存在）
-   */
-  def previousMessage(implicit context: CommandExecuteContext): Future[Option[MessageRecord]] = this.last(2)
+  def previousMessage(implicit context: CommandExecuteContext): Task[Option[MessageRecord]] =
+    this.last(2)
 
-  /**
-   * 获取前一条（倒数第二条消息）
-   *
-   * @param event 当前消息对象
-   * @return 消息记录（可能不存在）
-   */
-  def previousMessage(event: ChatMessage): Future[Option[MessageRecord]] = this.last(event, 2)
+  def previousMessage(event: ChatMessage): Task[Option[MessageRecord]] =
+    this.last(event, 2)
 
-  /**
-   * 获取倒数第 n 条消息
-   *
-   * @param number  倒数第 n
-   * @param context 执行上下文
-   * @return 消息记录（可能不存在）
-   */
   @throws[ExecutionException]
-  def last(number: Int)(implicit context: CommandExecuteContext): Future[Option[MessageRecord]] =
+  def last(number: Int)(implicit context: CommandExecuteContext): Task[Option[MessageRecord]] =
     this.lasts(1, number).map(_.headOption)
 
-  /**
-   * 获取倒数第 n 条消息
-   *
-   * @param number 倒数第 n
-   * @param event  当前消息对象
-   * @return 消息记录（可能不存在）
-   */
   @throws[ExecutionException]
-  def last(event: ChatMessage, number: Int): Future[Option[MessageRecord]] =
+  def last(event: ChatMessage, number: Int): Task[Option[MessageRecord]] =
     this.lasts(event, 1, number).map(_.headOption)
 
-  /**
-   * 获取倒数 n 条消息
-   *
-   * @param take    取 n 条
-   * @param from    从倒数第 n 开始
-   * @param context 执行上下文
-   * @return 消息记录（可能不存在）
-   */
   @throws[ExecutionException]
-  def lasts(take: Int, from: Int)(implicit context: CommandExecuteContext): Future[Seq[MessageRecord]] =
+  def lasts(take: Int, from: Int)(implicit context: CommandExecuteContext): Task[Seq[MessageRecord]] =
     this.lastMessages(take, from, context.chatInfo)
 
-  /**
-   * 获取倒数 n 条消息
-   *
-   * @param event 当前消息对象
-   * @param take  取 n 条
-   * @param from  从倒数第 n 开始
-   * @return 消息记录（可能不存在）
-   */
   @throws[ExecutionException]
-  def lasts(event: ChatMessage, take: Int, from: Int): Future[Seq[MessageRecord]] =
+  def lasts(event: ChatMessage, take: Int, from: Int): Task[Seq[MessageRecord]] =
     this.lastMessages(take, from, ChatInfo(event))
 
-  /**
-   * 获取倒数 n 条消息
-   *
-   * @param from     从倒数第 n 开始
-   * @param take     取 n 条
-   * @param chatInfo 会话状态
-   * @return 消息记录（可能不存在）
-   */
   @throws[ExecutionException]
-  private def lastMessages(take: Int, from: Int, chatInfo: ChatInfo): Future[Seq[MessageRecord]] = {
-    if (from < 1) throw ExecutionException("倒数条数必须大于或等于1")
-    if (take <= 0) throw ExecutionException("获取消息数量必须大于或等于零")
-    val ChatInfo(chatType, chatId) = chatInfo
-    db.run {
-      (if (MessageType.PRIVATE == chatType) {
-        MessageRecords.filter(row => row.messageType === chatType && row.senderId === chatId)
-      } else {
-        MessageRecords.filter(row => row.messageType === chatType && row.groupId === chatId)
-      }).sortBy(_.id.desc).drop(from - 1).take(take).result
+  private def lastMessages(take: Int, from: Int, chatInfo: ChatInfo): Task[Seq[MessageRecord]] = {
+    if (from < 1) ZIO.fail(ExecutionException("倒数条数必须大于或等于1"))
+    else if (take <= 0) ZIO.fail(ExecutionException("获取消息数量必须大于或等于零"))
+    else {
+      val ChatInfo(chatType, chatId) = chatInfo
+      val offset = from - 1
+      // 分页数字已在上面校验为非负 Int；H2/部分驱动不接受 OFFSET/LIMIT 绑定参数
+      val limitLit = SqlLiteral(take.toString)
+      val offsetLit = SqlLiteral(offset.toString)
+      transactor.connect {
+        if (MessageType.PRIVATE == chatType) {
+          sql"""
+            SELECT * FROM message_records
+            WHERE message_type = $chatType AND sender_id = $chatId
+            ORDER BY id DESC
+            LIMIT $limitLit OFFSET $offsetLit
+          """.query[MessageRecord]
+        } else {
+          sql"""
+            SELECT * FROM message_records
+            WHERE message_type = $chatType AND group_id = $chatId
+            ORDER BY id DESC
+            LIMIT $limitLit OFFSET $offsetLit
+          """.query[MessageRecord]
+        }
+      }.map(_.toSeq)
     }
   }
 
-  /**
-   * 是否当前处于复读状态
-   *
-   * @param context 执行上下文
-   * @return 是否复读
-   */
-  def isRepeat(implicit context: CommandExecuteContext): Future[Boolean] = this.isRepeat(context.eventMessage)
+  def isRepeat(implicit context: CommandExecuteContext): Task[Boolean] =
+    this.isRepeat(context.eventMessage)
 
-  /**
-   * 是否复读一张图片
-   *
-   * @param context 执行上下文
-   * @return 是否复读
-   */
-  def isPictureRepeat(implicit context: CommandExecuteContext): Future[Boolean] = this.isPictureRepeat(context.eventMessage)
+  def isPictureRepeat(implicit context: CommandExecuteContext): Task[Boolean] =
+    this.isPictureRepeat(context.eventMessage)
 
-  /**
-   * 是否当前处于复读状态
-   *
-   * @param event 当前消息对象
-   * @return 是否复读
-   */
-  def isRepeat(event: ChatMessage): Future[Boolean] = {
+  def isRepeat(event: ChatMessage): Task[Boolean] =
     this.lasts(event, 2, 1).map { it =>
       it.sizeIs == 2 && it.head.message == it.last.message
     }
-  }
 
-  /**
-   * 是否复读一张图片
-   *
-   * @param event 当前消息对象
-   * @return 是否复读
-   */
-  def isPictureRepeat(event: ChatMessage): Future[Boolean] = {
+  def isPictureRepeat(event: ChatMessage): Task[Boolean] =
     this.lasts(event, 2, 1).map { it =>
       it.sizeIs == 2 && QQImg.isPicSame(it.head.message, it.last.message)
     }
-  }
 
   /**
    * 清理超过 N 天的消息记录
@@ -184,81 +124,67 @@ class MessagePool {
    * @param days 天数
    * @return 删除的消息数量
    */
-  def cleanUpMessage(days: Int): Future[Int] = {
-    db.run(sqlu"""delete from message_records where timestamp <= date_trunc('day', (current_timestamp - interval '#$days' day));""")
-  }
+  def cleanUpMessage(days: Int): Task[Int] =
+    transactor.connect {
+      // days 来自配置整数；沿用原 PostgreSQL 语义（date_trunc + interval）
+      sql"""
+        DELETE FROM message_records
+        WHERE timestamp <= date_trunc('day', (current_timestamp - ($days * INTERVAL '1 day')))
+      """.update
+    }
 
-  /**
-   * 记录私聊消息
-   *
-   * @param msg 消息对象
-   * @return 变更结果
-   */
-  private def recordPrivateMessage(msg: PrivateMessage): Future[Int] = {
-    db.run {
-      MessageRecords
-        .map(row =>
-          (row.message, row.messageId, row.messageType, row.messageSubType, row.postType,
-            row.rawMessage, row.selfId, row.senderId, row.font)
-        ) += (msg.message, msg.messageId, msg.messageType, msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL), msg.postType,
-        msg.rawMessage, msg.selfId, msg.senderId, msg.font)
+  private def recordPrivateMessage(msg: PrivateMessage): Task[Int] = {
+    val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, font)
+        VALUES
+          (${msg.message}, ${msg.messageId}, ${msg.messageType}, $sub, ${msg.postType},
+           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, ${msg.font})
+      """.update
     }
   }
 
-  /**
-   * 记录群聊消息
-   *
-   * @param msg     消息对象
-   * @param groupId 群号
-   * @return 变更结果
-   */
-  private def recordGroupOrDiscussMessage(msg: ChatMessage, groupId: Long): Future[Int] = {
-    db.run {
-      MessageRecords
-        .map(row =>
-          (row.message, row.messageId, row.messageType, row.messageSubType, row.postType,
-            row.rawMessage, row.selfId, row.senderId, row.groupId, row.font)
-        ) += (msg.message, msg.messageId, msg.messageType, MessageType.SUB_TYPE_NORMAL, msg.postType,
-        msg.rawMessage, msg.selfId, msg.senderId, groupId, msg.font)
+  private def recordGroupMessage(msg: ChatMessage, groupId: Long): Task[Int] =
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, group_id, font)
+        VALUES
+          (${msg.message}, ${msg.messageId}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${msg.postType},
+           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, $groupId, ${msg.font})
+      """.update
     }
-  }
 
-  /**
-   * 记录私聊占位符
-   *
-   * @param msg     消息对象
-   * @param content 消息类型
-   * @return 变更结果
-   */
-  private def recordPrivatePlaceholder(msg: PrivateMessage, content: String): Future[Int] = {
+  private def recordPrivatePlaceholder(msg: PrivateMessage, content: String): Task[Int] = {
     val placeholderMessage = s"$content ${UUID.randomUUID().toString}"
-    db.run {
-      MessageRecords
-        .map(row =>
-          (row.message, row.messageId, row.messageType, row.messageSubType, row.postType,
-            row.rawMessage, row.selfId, row.senderId, row.font)
-        ) += (placeholderMessage, -1, msg.messageType, msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL), "placeholder",
-        placeholderMessage, msg.selfId, msg.selfId, msg.font)
+    val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, font)
+        VALUES
+          ($placeholderMessage, ${-1L}, ${msg.messageType}, $sub, ${"placeholder"},
+           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, ${msg.font})
+      """.update
     }
   }
 
-  /**
-   * 记录群聊占位符
-   *
-   * @param msg     消息对象
-   * @param groupId 群号
-   * @param content 消息类型
-   * @return 变更结果
-   */
-  private def recordGroupOrDiscussPlaceholder(msg: ChatMessage, groupId: Long, content: String): Future[Int] = {
+  private def recordGroupPlaceholder(msg: ChatMessage, groupId: Long, content: String): Task[Int] = {
     val placeholderMessage = s"$content ${UUID.randomUUID().toString}"
-    db.run {
-      MessageRecords
-        .map(row =>
-          (row.message, row.messageId, row.messageType, row.messageSubType, row.postType,
-            row.rawMessage, row.selfId, row.senderId, row.groupId, row.font)
-        ) += (placeholderMessage, -1, msg.messageType, MessageType.SUB_TYPE_NORMAL, "placeholder",
-        placeholderMessage, msg.selfId, msg.selfId, groupId, msg.font)
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, group_id, font)
+        VALUES
+          ($placeholderMessage, ${-1L}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${"placeholder"},
+           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, $groupId, ${msg.font})
+      """.update
     }
   }
 }
