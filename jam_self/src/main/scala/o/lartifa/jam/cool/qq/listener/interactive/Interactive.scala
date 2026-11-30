@@ -2,14 +2,8 @@ package o.lartifa.jam.cool.qq.listener.interactive
 
 import org.apache.pekko.actor.ActorRef
 import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
-import o.lartifa.jam.common.exception.ExecutionException
-import o.lartifa.jam.common.util.ExtraActor
-import o.lartifa.jam.cool.qq.listener.interactive.Interactive.logger
 import o.lartifa.jam.cool.qq.listener.interactive.InteractiveSessionProtocol.Manage
-import o.lartifa.jam.model.behaviors.ActorCreator
 import o.lartifa.jam.model.{CommandExecuteContext, SpecificSender}
-import o.lartifa.jam.pool.JamContext
 
 import scala.concurrent.{Future, Promise}
 
@@ -29,18 +23,7 @@ trait Interactive {
    */
   def interact(msgSender: SpecificSender)(f: InteractiveFunction): Future[ActorRef] = {
     val promise: Promise[ActorRef] = Promise()
-    ActorCreator.actorOf(ExtraActor(
-      ctx => manager ! Manage.Register(msgSender, f, ctx.self),
-      _ => {
-        case Manage.Registered(ref) =>
-          promise.success(ref)
-        case other =>
-          logger.warning(s"在创建交互式会话过程中接收到无法处理的消息内容：$other，类型：${other.getClass.getName}，$msgSender")
-          promise.failure(ExecutionException(
-            s"在创建交互式会话过程中接收到无法处理的消息内容：$other，类型：${other.getClass.getName}，$msgSender"
-          ))
-      }
-    ))
+    manager ! Manage.Register(msgSender, f, promise)
     promise.future
   }
 
@@ -57,8 +40,6 @@ trait Interactive {
 }
 
 object Interactive extends Interactive {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(this.getClass)
-
   /**
    * 为消息对象创建并开启交互模式
    */
