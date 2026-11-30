@@ -12,7 +12,6 @@ import scala.jdk.CollectionConverters.*
  * 2021/10/25 00:08
  */
 object PluginConfig extends Reloadable {
-  case class DreamAI(mobile: String)
   case class PicBot(pixivProxy: String, apiBatchSize: Int)
   case class FlipRepeatPicture(useFFMpeg: Boolean, ffmpegPath: String, useRandomFilter: Boolean)
   case class SourcePush
@@ -48,7 +47,6 @@ object PluginConfig extends Reloadable {
     val config: Config = DynamicConfigLoader.config.getConfig("plugin")
     this._config = Some(
       PluginConfig(
-        dreamAI = DreamAI(mobile = config.getString("dream_ai.mobile")),
         picBot = PicBot(
           pixivProxy = config.getStringOrElse("picbot.pixiv_proxy", "i.pixiv.re"),
           apiBatchSize = config.getIntOrElse("picbot.api_batch_size", 100)
@@ -85,7 +83,6 @@ import o.lartifa.jam.common.config.PluginConfig.*
 
 case class PluginConfig
 (
-  dreamAI: DreamAI,
   picBot: PicBot,
   preHandle: PreHandle,
   postHandle: PostHandle,

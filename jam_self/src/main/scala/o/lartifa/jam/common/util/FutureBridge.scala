@@ -11,9 +11,9 @@ import scala.concurrent.Future
  * 退役清单（#43）：MessagePool / DBVarPool / 推送·图库·插件表 已改 Blocks SQL；
  * StepPool.goto 已改 Task（Executable 叶仍 Future，池内桥）；
  * InteractiveSession 已改 Queue+Fiber；
- * 仍桥：Executable 指令树、彩云小梦 ExtraActor、Groovy ScriptRunner、
- * Story Slick（挂退役小梦 ticket）。
+ * 仍桥：Executable 指令树、Groovy ScriptRunner、Story Slick。
  * Future 边缘 EC 统一走 [[ZioRuntime.executionContext]]，已去掉 ThreadPools 分池。
+ * 彩云小梦 / ExtraActor 已退役。
  *
  * Author: sinar
  * 2026/11/28

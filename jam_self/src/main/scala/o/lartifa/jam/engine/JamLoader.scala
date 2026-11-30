@@ -18,7 +18,6 @@ import o.lartifa.jam.model.patterns.{ContentMatcher, MatcherParseGroup}
 import o.lartifa.jam.model.tasks.SimpleTask
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Step}
 import o.lartifa.jam.plugins.JamPluginLoader
-import o.lartifa.jam.plugins.caiyunai.dream.KeepAliveDreamingActor
 import o.lartifa.jam.plugins.lambda.runner.ScriptRunner
 import o.lartifa.jam.plugins.push.scanner.SourceScanTask
 import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
@@ -79,7 +78,6 @@ object JamLoader {
       runBootTasks()
       o.lartifa.jam.onebot.OneBotInbound.resetMessageHandler()
       o.lartifa.jam.cool.qq.command.MasterCommandShell.register(MasterCommands.commands)
-      KeepAliveDreamingActor.showBootMessage()
       Runtime.getRuntime.addShutdownHook(shutdownHookThread)
     }
 

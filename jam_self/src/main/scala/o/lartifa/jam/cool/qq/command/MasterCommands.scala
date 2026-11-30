@@ -2,22 +2,18 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.config.JamConfig
-import o.lartifa.jam.common.protocol.CommonProtocol.{Done, Exit, Fail}
-import o.lartifa.jam.common.util.{ExtraActor, FutureBridge, GlobalConstant}
+import o.lartifa.jam.common.util.{FutureBridge, GlobalConstant}
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.cool.qq.listener.BanList
 import o.lartifa.jam.engine.JamLoader
-import o.lartifa.jam.model.behaviors.ActorCreator
 import o.lartifa.jam.model.tasks.{GoASleep, WakeUp}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import o.lartifa.jam.plugins.JamPluginLoader
-import o.lartifa.jam.plugins.caiyunai.dream.DreamingActorProtocol.Login
-import o.lartifa.jam.plugins.caiyunai.dream.KeepAliveDreamingActor
 import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future, Promise}
+import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success, Try}
 
 /**
@@ -35,7 +31,7 @@ object MasterCommands {
     ListVariable, ClearVariableInChat, SetVariable, RemoveVariable,
     ListPlugins, EnablePlugin, DisablePlugin, UninstallPlugin,
     WakeUpNow, GoASleepNow, ShowRawMessage, BanChat, AllowChat, ShowBanList,
-    DreamClientLogin, EnableNXJL, DisableNXJL
+    EnableNXJL, DisableNXJL
   ) ++ JamPluginLoader.loadedComponents.masterCommands
 
   private object Ping extends MasterEverywhereCommand("ping", "在吗") {
@@ -284,32 +280,6 @@ object MasterCommands {
             s"""已屏蔽的用户：
                |${BanList.user.sliding(3, 3).map(_.mkString(" ")).mkString("\n")}""".stripMargin
           }
-        }
-    }
-
-  private object DreamClientLogin extends MasterEverywhereCommand("dream_login", "小梦登录") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      Future.unit.flatMap { _ =>
-              val promise = Promise[Boolean]()
-              ActorCreator.actorOf(ExtraActor(
-                ctx => KeepAliveDreamingActor.instance ! Exit(ctx.self),
-                _ => {
-                  case Done => promise.success(true)
-                }
-              ))
-              promise.future
-            }.map { _ =>
-              ActorCreator.actorOf(ExtraActor(
-                ctx => KeepAliveDreamingActor.instance ! Login(ctx.self, chat),
-                _ => {
-                  case Done => // 什么也不做
-                  case Fail(errMsg) => chat.respond(errMsg)
-                  case _ => chat.respond("进入登录流程失败")
-                }
-              ))
-              NO_RESPONSE
-            }
         }
     }
 
