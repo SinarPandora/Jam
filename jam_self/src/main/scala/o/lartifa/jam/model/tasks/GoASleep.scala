@@ -3,6 +3,7 @@ package o.lartifa.jam.model.tasks
 import better.files.File
 import o.lartifa.jam.common.config.{JamConfig, SystemConfig}
 import o.lartifa.jam.common.util.{BotMode, MasterUtil}
+import o.lartifa.jam.llm.LlmDreamService
 import o.lartifa.jam.model.tasks.GoASleep.goASleep
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.pool.JamContext
@@ -37,6 +38,9 @@ class GoASleep(name: String) extends JamCronTask(name) {
       ZIO.logInfo("缓存文件夹清理完成...") *>
       ZIO.foreachParDiscard(JamPluginLoader.loadedComponents.afterSleepTasks) { task =>
         ZIO.attempt(task.apply())
+      } *>
+      LlmDreamService.shared.runNightly().catchAll { err =>
+        ZIO.logWarning(s"夜间做梦整理失败：${err.getMessage}")
       }
   }
 }
