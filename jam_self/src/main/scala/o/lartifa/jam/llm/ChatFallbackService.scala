@@ -80,13 +80,8 @@ class ChatFallbackService(
     }
   }
 
-  private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean = {
-    val isPrivate = event.isInstanceOf[PrivateMessage]
-    val msg = Option(event.message).getOrElse("")
-    val atBot = msg.contains(Cq.At(event.selfId).toCq)
-    val nameHit = ChatFallbackService.mentionsCharacterName(msg, JamConfig.config.name)
-    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && (atBot || nameHit))
-  }
+  private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
+    ChatFallbackService.isImmediateTrigger(event, c)
 
   private def passFrequency(frequency: Int): Boolean =
     frequency >= 100 || (frequency > 0 && random.nextInt(100) < frequency)
@@ -275,5 +270,21 @@ object ChatFallbackService {
     val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
     if (name.isEmpty) false
     else Option(message).exists(_.contains(name))
+  }
+
+  /**
+   * 私聊 / @机器人 / 点名 → 应跳过抽签并尽快回。
+   * SXDL 软命中无参考文案时，调用方可用此判断是否回落 LLM 兜底，避免点名静默。
+   */
+  def isImmediateTrigger(
+    event: ChatMessage,
+    c: LlmChatConfig = LlmChatConfig.config,
+    characterName: String = JamConfig.config.name,
+  ): Boolean = {
+    val isPrivate = event.isInstanceOf[PrivateMessage]
+    val msg = Option(event.message).getOrElse("")
+    val atBot = msg.contains(Cq.At(event.selfId).toCq)
+    val nameHit = mentionsCharacterName(msg, characterName)
+    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && (atBot || nameHit))
   }
 }
