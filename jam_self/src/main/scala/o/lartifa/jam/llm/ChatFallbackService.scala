@@ -64,6 +64,7 @@ class ChatFallbackService(
   ): Task[Unit] = {
     val triggerText = Option(event.message).getOrElse("")
     for {
+      _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       prompt = FocusCoplan.buildPrompt(
         persona = c.persona,
@@ -86,6 +87,7 @@ class ChatFallbackService(
     val chat = ChatInfo(event)
     val currentText = Option(event.message).getOrElse("")
     for {
+      _ <- maybeLearnJargon(chat, currentText, c)
       history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
       hist = history.filterNot(_.messageId == event.messageId)
@@ -119,6 +121,19 @@ class ChatFallbackService(
             JamContext.messagePool.recordAPlaceholder(event, "LLM闲聊兜底").unit
     } yield ()
   }
+
+  private def maybeLearnJargon(chat: ChatInfo, text: String, c: LlmChatConfig): Task[Unit] =
+    if (!c.autoLearnJargon || !c.useJargon) ZIO.unit
+    else
+      JargonAutoLearn.extract(text) match {
+        case None => ZIO.unit
+        case Some(learned) =>
+          ExpressionJargonPool.shared
+            .addJargon(chat, learned.term, learned.meaning)
+            .catchAll { err =>
+              ZIO.succeed(logger.debug(s"黑话自学习失败：${err.getMessage}"))
+            }
+      }
 
   private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
     if (!c.useExpression) ZIO.succeed("")

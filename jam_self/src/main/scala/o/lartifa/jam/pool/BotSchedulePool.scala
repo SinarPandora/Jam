@@ -38,6 +38,19 @@ class BotSchedulePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
         }
   }
 
+  def listPending(chat: ChatInfo, limit: Int = 20): Task[Seq[BotScheduleRecord]] = {
+    val lim = SqlLiteral(math.max(1, limit).toString)
+    transactor.connect {
+      sql"""
+        SELECT * FROM bot_schedules
+        WHERE status = ${"pending"}
+          AND chat_type = ${chat.chatType} AND chat_id = ${chat.chatId}
+        ORDER BY due_at ASC
+        LIMIT $lim
+      """.query[BotScheduleRecord]
+    }.map(_.toSeq)
+  }
+
   def duePending(now: LocalDateTime = LocalDateTime.now(), limit: Int = 50): Task[Seq[BotScheduleRecord]] = {
     val lim = SqlLiteral(math.max(1, limit).toString)
     transactor.connect {

@@ -31,6 +31,7 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
+      autoLearnJargon = true,
     ),
   )
 

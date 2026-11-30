@@ -31,7 +31,7 @@ object MasterCommands {
     ListPlugins, EnablePlugin, DisablePlugin, UninstallPlugin,
     WakeUpNow, GoASleepNow, ShowRawMessage, BanChat, AllowChat, ShowBanList,
     EnableNXJL, DisableNXJL
-  ) ++ JamPluginLoader.loadedComponents.masterCommands
+  ) ++ LlmMasterCommands.commands ++ JamPluginLoader.loadedComponents.masterCommands
 
   private object Ping extends MasterEverywhereCommand("ping", "在吗") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =

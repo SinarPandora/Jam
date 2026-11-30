@@ -56,6 +56,8 @@ case class LlmChatConfig(
    * 余弦相似度下限（0～1）。pgvector `<=>` 为距离，内部用 `1 - score` 作上限。
    */
   vectorMinScore: Double,
+  /** 从短定义句自动写入黑话（如「xx就是yy」） */
+  autoLearnJargon: Boolean,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -98,6 +100,7 @@ object LlmChatConfig extends Reloadable {
         useVectorExpression = conf.getBooleanOrElse("use_vector_expression", default = false),
         useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),
         vectorMinScore = math.max(0.0, math.min(1.0, conf.getDoubleOrElse("vector_min_score", 0.35))),
+        autoLearnJargon = conf.getBooleanOrElse("auto_learn_jargon", default = true),
       ),
     )
   }
