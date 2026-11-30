@@ -4,9 +4,11 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.cool.qq.listener.asking.{Answerer, Result}
 import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import o.lartifa.jam.pool.JamContext
+import zio.Task
 import org.json4s.JValue
 import org.json4s.jackson.JsonMethods.{parse => jParse}
 import org.json4s.{jvalue2extractable, jvalue2monadic}
@@ -42,31 +44,36 @@ object WhatTheWeather extends WhatTheWeather {
    * @param exec    异步上下文
    * @return 异步返回执行结果
    */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = Future {
-    reply("想查哪里的天气呀（输入退出结束查询）")
-    Answerer.sender ? { ctx =>
-      ctx.event.message match {
-        case "退出" => Future.successful(Result.Complete)
-        case city =>
-          Try {
-            val resp = jParse {
-              requests.get(s"http://wthrcdn.etouch.cn/weather_mini?city=$city").text()
-            }
-            if ((resp \ "status").extract[Int] != 1000) {
-              reply(s"找不到${city}的天气信息")
-              Future.successful(Result.Complete)
-            } else {
-              val json: JValue = resp \ "data"
-              showToday(json)
-              startAsking(json)
-              Future.successful(Result.Complete)
-            }
-          }.recover {
-            case exception =>
-              logger.error("天气API调用失败", exception)
-              reply("查询失败 :/")
-              Future.successful(Result.Complete)
-          }.get
+  override def execute()(implicit context: CommandExecuteContext): Task[Unit] = {
+    implicit val exec: scala.concurrent.ExecutionContext = context.executionContext
+    FutureBridge {
+      Future {
+        reply("想查哪里的天气呀（输入退出结束查询）")
+        Answerer.sender ? { ctx =>
+          ctx.event.message match {
+            case "退出" => Future.successful(Result.Complete)
+            case city =>
+              Try {
+                val resp = jParse {
+                  requests.get(s"http://wthrcdn.etouch.cn/weather_mini?city=$city").text()
+                }
+                if ((resp \ "status").extract[Int] != 1000) {
+                  reply(s"找不到${city}的天气信息")
+                  Future.successful(Result.Complete)
+                } else {
+                  val json: JValue = resp \ "data"
+                  showToday(json)
+                  startAsking(json)
+                  Future.successful(Result.Complete)
+                }
+              }.recover {
+                case exception =>
+                  logger.error("天气API调用失败", exception)
+                  reply("查询失败 :/")
+                  Future.successful(Result.Complete)
+              }.get
+          }
+        }
       }
     }
   }

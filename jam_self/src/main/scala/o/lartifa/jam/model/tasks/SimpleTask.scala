@@ -4,7 +4,6 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.BotConfig
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.cool.qq.listener.BanList
 import o.lartifa.jam.model.tasks.SimpleTask.{logger, unsafeMockContext}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Executable}
@@ -24,15 +23,8 @@ import scala.concurrent.ExecutionContext
  * 2021/1/3 13:18
  */
 class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo, executable: Executable[?])
-  extends JamCronTask(id = id.toString, name = name, chatInfo = chatInfo, onlyOnce = false) {
-  /**
-   * 执行定时任务内容
-   * 模拟执行上下文并执行任务
-   *
-   * @return 并发占位符
-   */
-  override def run(): Task[Unit] = {
-    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
+    extends JamCronTask(id = id.toString, name = name, chatInfo = chatInfo, onlyOnce = false) {
+  override def run(): Task[Unit] =
     if (chatInfo.chatId == -1) {
       lazy val friends = JamContext.bot.get().friendIds
         .diff(BanList.user)
@@ -42,23 +34,21 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
         .map(qId => chatInfo.copy(chatId = qId))
       val qIDs: List[ChatInfo] = (chatInfo.chatType match {
         case MessageType.PRIVATE => friends
-        case MessageType.GROUP => groups
-        case MessageType.NONE => friends ++ groups
-        case _ => throw ExecutionException("不支持的消息类型")
+        case MessageType.GROUP   => groups
+        case MessageType.NONE    => friends ++ groups
+        case _                   => throw ExecutionException("不支持的消息类型")
       }).toList
       ZIO.foreach(qIDs) { it =>
         ZIO.sleep(Duration.fromScala(scala.concurrent.duration.Duration(2, TimeUnit.SECONDS))) *>
-          FutureBridge(
-            executable.execute()(unsafeMockContext(it), exec).recover { err =>
-              logger.error(err)
-              err
-            }
-          )
+          executable
+            .execute()(unsafeMockContext(it))
+            .tapError(err => ZIO.succeed(logger.error(err)))
+            .either
+            .unit
       }.unit
     } else {
-      FutureBridge(executable.execute()(unsafeMockContext(chatInfo), exec).map(_ => ()))
+      executable.execute()(unsafeMockContext(chatInfo)).unit
     }
-  }
 }
 
 object SimpleTask {
@@ -68,10 +58,10 @@ object SimpleTask {
    * 【不安全】创建 mocked 指令执行上下文
    *
    * @param chatInfo 会话信息
-   * @param exec     异步执行上下文
    * @return mocked 指令执行上下文
    */
-  private def unsafeMockContext(chatInfo: ChatInfo)(implicit exec: ExecutionContext): CommandExecuteContext = {
+  private def unsafeMockContext(chatInfo: ChatInfo): CommandExecuteContext = {
+    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
     val outbound = JamContext.outbound.get()
     if (outbound == null) throw ExecutionException("出站网关尚未就绪")
     val message = "STDL定时任务自动触发"
@@ -116,7 +106,7 @@ object SimpleTask {
       JamContext.messagePool,
       JamContext.stepPool.get(),
       exec,
-      Timestamp.from(Instant.now)
+      Timestamp.from(Instant.now),
     )
   }
 

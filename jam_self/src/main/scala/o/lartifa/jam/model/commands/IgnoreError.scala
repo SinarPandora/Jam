@@ -5,8 +5,7 @@ import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.model.commands.IgnoreError.logger
 import o.lartifa.jam.model.{CommandExecuteContext, Executable}
 import o.lartifa.jam.pool.JamContext
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
  * 忽略错误
@@ -16,21 +15,14 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2020/11/1 12:05
  */
 case class IgnoreError(command: Executable[_]) extends Command[Any] {
-  /**
-   * 执行
-   *
-   * @param context 执行上下文
-   * @param exec    异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Any] = {
-    command.execute().recover {
+  override def execute()(implicit context: CommandExecuteContext): Task[Any] =
+    command.execute().catchSome {
       case e: ExecutionException =>
-        logger.error(e)
-        "出现错误"
-      case e: Throwable => throw e
+        ZIO.succeed {
+          logger.error(e)
+          "出现错误"
+        }
     }
-  }
 }
 
 object IgnoreError {

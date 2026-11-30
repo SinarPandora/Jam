@@ -18,28 +18,16 @@ case class VarCondition(varKey: VarKey, op: Op, template: RenderStrTemplate) ext
 
   import VarCondition._
 
-  /**
-   * 是否匹配该种情况
-   *
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 匹配结果
-   */
   override def isMatched(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] =
     for {
       queried <- varKey.query
       paramValue = queried.getOrElse(throw VarNotFoundException(varKey))
-      comparedValue <- template.execute()
+      comparedValue <- o.lartifa.jam.pool.StepPool.taskToFuture(template.execute())
     } yield VarCondition.compare(op, paramValue, comparedValue)
 }
 
 object VarCondition {
 
-  /**
-   * 按运算符比较两个值（纯逻辑，无副作用）
-   *
-   * @throws ExecutionException 数值比较时有一侧不是数字
-   */
   private[jam] def compare(op: Op, paramValue: String, comparedValue: String): Boolean =
     if (op != eqOp && op != neOp) {
       val a = Try(BigDecimal(paramValue)).getOrElse(throw ExecutionException("执行数值比较的左侧必须为数字"))

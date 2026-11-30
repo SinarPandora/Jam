@@ -88,7 +88,7 @@ object QEventListener {
           val handleCost = new StopWatch()
           handleCost.start()
           val run: Task[Unit] =
-            JamContext.stepPool.get().goto(stepId)(context, ZioRuntime.executionContext).catchAll {
+            JamContext.stepPool.get().goto(stepId)(context).catchAll {
               case break: Break =>
                 ZIO.succeed(logger.log(s"事件捕获被打断，退出码为：${break.exitCode}"))
               case exception =>

@@ -2,8 +2,7 @@ package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.cq.Cq
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 发送视频
@@ -12,14 +11,6 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2020/12/27 02:48
  */
 case class SendVideo(file: RenderStrTemplate) extends Command[Unit] {
-  /**
-   * 执行
-   *
-   * @param context 执行上下文
-   * @param exec    异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = {
-    file.execute().map(file => reply(Cq.Video(file)))
-  }
+  override def execute()(implicit context: CommandExecuteContext): Task[Unit] =
+    file.execute().map(path => reply(Cq.Video(path))).unit
 }

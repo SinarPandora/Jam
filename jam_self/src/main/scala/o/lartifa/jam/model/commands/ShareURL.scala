@@ -2,8 +2,7 @@ package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.cq.Cq
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 分享链接
@@ -11,18 +10,13 @@ import scala.concurrent.{ExecutionContext, Future}
  * Author: sinar
  * 2020/12/27 02:03
  */
-case class ShareURL(url: RenderStrTemplate, title: RenderStrTemplate, content: RenderStrTemplate, image: RenderStrTemplate) extends Command[Unit] {
-  /**
-   * 执行
-   *
-   * @param context 执行上下文
-   * @param exec    异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] =
-    Future.sequence(Seq(url, title, content, image).map(_.execute())).map(params => {
-      val Seq(url, title, content, image) = params
-      reply(Cq.Share(url, title, content, image))
-    })
-
+case class ShareURL(url: RenderStrTemplate, title: RenderStrTemplate, content: RenderStrTemplate, image: RenderStrTemplate)
+    extends Command[Unit] {
+  override def execute()(implicit context: CommandExecuteContext): Task[Unit] =
+    for {
+      u <- url.execute()
+      t <- title.execute()
+      c <- content.execute()
+      i <- image.execute()
+    } yield reply(Cq.Share(u, t, c, i))
 }
