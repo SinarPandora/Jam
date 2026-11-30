@@ -16,6 +16,10 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       temperature = 0.5,
       timeoutMs = 1000,
       maxTokens = 64,
+      debounceMs = 0,
+      replyFrequency = 100,
+      immediateOnAt = true,
+      immediateOnPrivate = true,
     ),
   )
 
