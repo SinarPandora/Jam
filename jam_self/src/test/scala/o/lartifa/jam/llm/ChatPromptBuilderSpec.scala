@@ -1,0 +1,73 @@
+package o.lartifa.jam.llm
+
+import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
+import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import java.time.LocalDateTime
+
+class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
+
+  private val noopOutbound: OutboundGateway = new OutboundGateway {
+    def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L
+    def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long = -1L
+    def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit = ()
+    def setGroupAddRequest(
+      flag: String,
+      requestType: String,
+      approve: Boolean,
+      reason: String = "",
+    ): Unit = ()
+  }
+
+  private def record(id: Long, sender: Long, text: String): MessageRecord =
+    MessageRecord(
+      id = id,
+      message = text,
+      messageId = id,
+      messageType = MessageType.PRIVATE,
+      senderId = sender,
+      selfId = 90001L,
+      timestamp = LocalDateTime.now(),
+    )
+
+  private def current(text: String): PrivateMessage =
+    PrivateMessage(
+      postType = "message",
+      messageType = MessageType.PRIVATE,
+      messageId = 99L,
+      senderId = 10001L,
+      selfId = 90001L,
+      time = 1L,
+      message = text,
+      rawMessage = text,
+      font = 0L,
+      subType = Some(MessageType.SUB_TYPE_FRIEND),
+      sender = SenderInfo(10001L),
+      outbound = noopOutbound,
+    )
+
+  "ChatPromptBuilder" should "mark bot lines as 你 and inject person note" in {
+    val history = Seq(
+      record(2, 90001L, "嗨"),
+      record(1, 10001L, "在吗"),
+    )
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = history,
+      current = current("吃了吗"),
+      botSelfId = 90001L,
+      personNote = Some("喜欢猫"),
+    )
+    built.system should include("人设A")
+    built.system should include("喜欢猫")
+    built.system should include("1～2 句")
+    built.user should include("你：嗨")
+    built.user should include("用户10001：在吗")
+    built.user should include("对方刚说：吃了吗")
+    built.user should include("现在，你说：")
+  }
+}

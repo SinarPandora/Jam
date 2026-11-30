@@ -3,7 +3,7 @@ package o.lartifa.jam.cool.qq.listener
 import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.common.config.PluginConfig
-import o.lartifa.jam.cool.qq.listener.posthandle.{NvXingJiaoLiuSensitiveWordKiller, PostHandleTask}
+import o.lartifa.jam.cool.qq.listener.posthandle.{LlmChatFallbackTask, NvXingJiaoLiuSensitiveWordKiller, PostHandleTask}
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.pool.JamContext
 
@@ -26,6 +26,7 @@ object PostHandleTaskInitializer {
   def tasks: List[PostHandleTask] = {
     val allTasks = Map(
       "女性♂交流" -> NvXingJiaoLiuSensitiveWordKiller,
+      "LLM闲聊" -> LlmChatFallbackTask,
     ) ++ JamPluginLoader.loadedComponents.postHandleTasks.map(it => it.name -> it)
     val tasks = enableTasks.flatMap(allTasks.get)
     if (enableTasks.sizeIs == tasks.size) {
