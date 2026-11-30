@@ -33,6 +33,8 @@ case class LlmChatConfig(
   useJargon: Boolean,
   /** 每次采样几条表达习惯 */
   expressionSampleSize: Int,
+  /** 回复后按关键词附带表情 */
+  appendEmoji: Boolean,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -67,6 +69,7 @@ object LlmChatConfig extends Reloadable {
         useExpression = conf.getBooleanOrElse("use_expression", default = true),
         useJargon = conf.getBooleanOrElse("use_jargon", default = true),
         expressionSampleSize = math.max(0, conf.getIntOrElse("expression_sample_size", 3)),
+        appendEmoji = conf.getBooleanOrElse("append_emoji", default = false),
       ),
     )
   }
