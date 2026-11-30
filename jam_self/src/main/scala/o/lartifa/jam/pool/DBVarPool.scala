@@ -1,26 +1,30 @@
 package o.lartifa.jam.pool
 
-import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.TimeUtil
-import o.lartifa.jam.database.Memory.database.db
 import o.lartifa.jam.database.schema.Tables
-import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.database.{BlocksSql, VariableRecord}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
-import o.lartifa.jam.pool.DBVarPool.logger
+import o.lartifa.jam.onebot.domain.ChatMessage
+import zio.blocks.sql.zio.TransactorZIO
 
+import java.time.LocalDateTime
 import scala.concurrent.{ExecutionContext, Future}
+// sql.* 必须放最后：否则会把根包名 zio 盖成 zio.blocks.sql.zio
+import zio.blocks.sql.*
+import _root_.zio.{Runtime, Task, Unsafe}
 
 /**
- * 变量池
+ * 变量池（#43：Blocks SQL 窄竖切——存储硬切，对外仍 Future）。
+ *
+ * Docs: https://zioblocks.com/guides/sql-from-zio.md
  *
  * Author: sinar
  * 2020/1/3 23:58
  */
-class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
-
-  import o.lartifa.jam.database.Memory.database.profile.api.*
+class DBVarPool(
+  transactor: TransactorZIO = BlocksSql.sharedTransactor,
+)(implicit exec: ExecutionContext) extends VariablePool {
 
   /**
    * 更新变量，不存在时报错
@@ -32,12 +36,19 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    */
   override def update(name: String, value: String)(implicit context: CommandExecuteContext = null): Future[String] = {
     val ChatInfo(chatType, chatId) = if (context == null) ChatInfo.None else context.chatInfo
-    logger.debug(s"变量更新：名称：$name，值：$value，聊天类型：$chatType，会话 ID：$chatId")
-    val task = Variables
-      .filter(row => row.chatId === chatId && row.chatType === chatType && row.name === name)
-      .map(row => (row.name, row.value, row.chatType, row.chatId, row.lastUpdateDate))
-      .update((name, value, chatType, chatId, TimeUtil.currentTimeStamp))
-    db.run(task) map (count => if (count != 1) throw ExecutionException(s"变量更新失败，其可能不存在！变量名为：$name") else value)
+    val now = nowLocal
+    toFuture {
+      transactor.connect {
+        sql"""
+          UPDATE variables
+          SET value = $value, last_update_date = $now
+          WHERE chat_id = $chatId AND chat_type = $chatType AND name = $name
+        """.update
+      }.map { count =>
+        if (count != 1) throw ExecutionException(s"变量更新失败，其可能不存在！变量名为：$name")
+        else value
+      }
+    }
   }
 
   /**
@@ -48,12 +59,11 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    * @param context 执行上下文
    * @return 执行结果
    */
-  override def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext = null): Future[String] = {
+  override def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext = null): Future[String] =
     get(name).flatMap {
       case Some(_) => update(name, value)
       case None => add(name, value).map(_ => value)
     }
-  }
 
   /**
    * 更新变量，若变量不存在，则使用默认值（不更新）
@@ -76,11 +86,20 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    */
   private def add(name: String, value: String)(implicit context: CommandExecuteContext = null): Future[Boolean] = {
     val ChatInfo(chatType, chatId) = if (context == null) ChatInfo.None else context.chatInfo
-    logger.debug(s"变量添加：名称：$name，值：$value，聊天类型：$chatType，会话 ID：$chatId")
-    val task = Variables
-      .map(row => (row.name, row.value, row.chatType, row.chatId, row.lastUpdateDate)) +=
-      ((name, value, chatType, chatId, TimeUtil.currentTimeStamp))
-    db.run(task) map (count => if (count != 1) throw ExecutionException(s"变量更新失败！变量名为：$name") else true)
+    val now = nowLocal
+    val textType = "TEXT"
+    toFuture {
+      transactor.connect {
+        // 列名与 Flyway V2 一致（PG 下 type/value 可作标识符；H2 测库用 NON_KEYWORDS）
+        sql"""
+          INSERT INTO variables (name, chat_type, chat_id, value, type, last_update_date)
+          VALUES ($name, $chatType, $chatId, $value, $textType, $now)
+        """.update
+      }.map { count =>
+        if (count != 1) throw ExecutionException(s"变量更新失败！变量名为：$name")
+        else true
+      }
+    }
   }
 
   /**
@@ -92,12 +111,14 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    */
   override def get(name: String)(implicit context: CommandExecuteContext = null): Future[Option[String]] = {
     val ChatInfo(chatType, chatId) = if (context == null) ChatInfo.None else context.chatInfo
-    db.run {
-      Variables
-        .filter(row => row.chatId === chatId && row.chatType === chatType && row.name === name)
-        .map(row => row.value)
-        .result
-    } map (result => result.headOption)
+    toFuture {
+      transactor.connect {
+        sql"""
+          SELECT value FROM variables
+          WHERE chat_id = $chatId AND chat_type = $chatType AND name = $name
+        """.query[String]
+      }.map(_.headOption)
+    }
   }
 
   /**
@@ -123,10 +144,14 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    */
   override def delete(name: String)(implicit context: CommandExecuteContext = null): Future[Boolean] = {
     val ChatInfo(chatType, chatId) = if (context == null) ChatInfo.None else context.chatInfo
-    logger.debug(s"变量移除：名称：$name，聊天类型：$chatType，会话 ID：$chatId")
-    db.run {
-      Variables.filter(row => row.chatId === chatId && row.chatType === chatType && row.name === name).delete
-    }.map(_ => true)
+    toFuture {
+      transactor.connect {
+        sql"""
+          DELETE FROM variables
+          WHERE chat_id = $chatId AND chat_type = $chatType AND name = $name
+        """.update
+      }.as(true)
+    }
   }
 
   /**
@@ -137,9 +162,14 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    */
   override def cleanAllInChat(eventMessage: ChatMessage): Future[Boolean] = {
     val ChatInfo(chatType, chatId) = ChatInfo(eventMessage)
-    db.run {
-      Variables.filter(row => row.chatId === chatId && row.chatType === chatType).delete
-    }.map(_ => true)
+    toFuture {
+      transactor.connect {
+        sql"""
+          DELETE FROM variables
+          WHERE chat_id = $chatId AND chat_type = $chatType
+        """.update
+      }.as(true)
+    }
   }
 
   /**
@@ -148,7 +178,11 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    * @return true：删除成功
    */
   override def cleanAll(): Future[Boolean] =
-    db.run(Variables.delete).map(_ => true)
+    toFuture {
+      transactor.connect {
+        sql"""DELETE FROM variables""".update
+      }.as(true)
+    }
 
   /**
    * 列出全部变量
@@ -156,22 +190,40 @@ class DBVarPool(implicit exec: ExecutionContext) extends VariablePool {
    * @return 全部变量
    */
   override def listAll(): Future[Seq[Tables.VariablesRow]] =
-    db.run(Variables.result)
+    toFuture {
+      transactor.connect {
+        sql"""SELECT * FROM variables""".query[VariableRecord]
+      }.map(_.map(VariableRecord.toVariablesRow).toSeq)
+    }
 
   /**
-   * 列出全部变量
+   * 列出当前会话中的变量
    *
    * @param eventMessage 消息事件
    * @return 全部变量
    */
   override def listAllInChart(eventMessage: ChatMessage): Future[Seq[Tables.VariablesRow]] = {
     val ChatInfo(chatType, chatId) = ChatInfo(eventMessage)
-    db.run(Variables.filter(row => row.chatType === chatType && row.chatId === chatId).result)
+    toFuture {
+      transactor.connect {
+        sql"""
+          SELECT * FROM variables
+          WHERE chat_type = $chatType AND chat_id = $chatId
+        """.query[VariableRecord]
+      }.map(_.map(VariableRecord.toVariablesRow).toSeq)
+    }
   }
+
+  private def nowLocal: LocalDateTime =
+    TimeUtil.currentTimeStamp.toLocalDateTime
+
+  private def toFuture[A](task: Task[A]): Future[A] =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.runToFuture(task)
+    }
 }
 
 object DBVarPool {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(DBVarPool.getClass)
   private implicit val executionContext: ExecutionContext = ThreadPools.DB
 
   def apply(): DBVarPool = new DBVarPool()
@@ -179,9 +231,9 @@ object DBVarPool {
   /**
    * 变量存在时更新，不存在时直接使用默认值（纯 Future 逻辑，不依赖数据库）
    *
-   * @param lookup  查询变量是否存在
+   * @param lookup   查询变量是否存在
    * @param doUpdate 变量存在时执行的更新
-   * @param default 变量不存在时的默认值
+   * @param default  变量不存在时的默认值
    */
   private[jam] def updateOrElseUse(lookup: => Future[Option[String]], doUpdate: => Future[String], default: String)
                                   (exec: ExecutionContext): Future[String] =
