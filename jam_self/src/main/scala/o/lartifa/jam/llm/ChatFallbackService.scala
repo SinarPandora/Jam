@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
@@ -81,8 +82,10 @@ class ChatFallbackService(
 
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean = {
     val isPrivate = event.isInstanceOf[PrivateMessage]
-    val atBot = event.message != null && event.message.contains(Cq.At(event.selfId).toCq)
-    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && atBot)
+    val msg = Option(event.message).getOrElse("")
+    val atBot = msg.contains(Cq.At(event.selfId).toCq)
+    val nameHit = ChatFallbackService.mentionsCharacterName(msg, JamConfig.config.name)
+    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && (atBot || nameHit))
   }
 
   private def passFrequency(frequency: Int): Boolean =
@@ -263,4 +266,14 @@ object ChatFallbackService {
   val shared: ChatFallbackService = new ChatFallbackService(
     personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
   )
+
+  /**
+   * 消息里点到角色名（character.name）时，与 @机器人 一样视为点名。
+   * 空名不命中；子串匹配（「艾尔菲斯你看」也算）。
+   */
+  def mentionsCharacterName(message: String, characterName: String): Boolean = {
+    val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    if (name.isEmpty) false
+    else Option(message).exists(_.contains(name))
+  }
 }
