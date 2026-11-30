@@ -8,7 +8,7 @@ import scala.concurrent.{ExecutionContext, Future}
  * 跳转执行指令
  *
  * Author: sinar
- * 2020/1/4 15:59 
+ * 2020/1/4 15:59
  */
 case class GoTo(stepId: Long) extends Command[Unit] {
   /**
@@ -20,6 +20,6 @@ case class GoTo(stepId: Long) extends Command[Unit] {
    */
   override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = {
     val pool = context.stepPool
-    pool.goto(stepId)
+    pool.gotoFuture(stepId)
   }
 }

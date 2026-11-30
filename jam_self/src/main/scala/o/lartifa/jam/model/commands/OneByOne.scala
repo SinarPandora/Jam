@@ -23,10 +23,10 @@ case class OneByOne(stepIds: List[Long], inOrder: Boolean = true) extends Comman
     val pool = context.stepPool
     if (inOrder) {
       for (id <- stepIds) {
-        Await.result(pool.goto(id), Duration.Inf)
+        Await.result(pool.gotoFuture(id), Duration.Inf)
       }
     } else {
-      val futures = stepIds.map(id => pool.goto(id))
+      val futures = stepIds.map(id => pool.gotoFuture(id))
       Await.result(Future.sequence(futures), Duration.Inf)
       ()
     }

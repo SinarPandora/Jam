@@ -1,5 +1,6 @@
 package o.lartifa.jam.cool.qq.command
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.protocol.CommonProtocol.{Done, Exit, Fail}
 import o.lartifa.jam.common.util.{ExtraActor, FutureBridge, GlobalConstant}
@@ -13,7 +14,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.plugins.caiyunai.dream.DreamingActorProtocol.Login
 import o.lartifa.jam.plugins.caiyunai.dream.KeepAliveDreamingActor
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 import scala.concurrent.{ExecutionContext, Future, Promise}
@@ -27,7 +28,7 @@ import scala.util.{Failure, Success, Try}
  */
 object MasterCommands {
 
-  private implicit val exec: ExecutionContext = ThreadPools.DEFAULT
+  private implicit val exec: ExecutionContext = ZioRuntime.executionContext
 
   def commands: List[MasterEverywhereCommand] = List(
     Ping, SessionInfo, Refresh, ReloadSSDL,

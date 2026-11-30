@@ -1,11 +1,10 @@
 package o.lartifa.jam.plugins.push.command
 
-import o.lartifa.jam.database.Memory.database.*
-import o.lartifa.jam.database.Memory.database.profile.api.*
-import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.onebot.ZioRuntime
+import o.lartifa.jam.database.BlocksSqlFutures
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
-import o.lartifa.jam.pool.ThreadPools
+import zio.blocks.sql.*
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -24,7 +23,7 @@ object PauseOrResumeSubscription extends Command[Unit] {
    * @return 异步返回执行结果
    */
   override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] =
-    run(context)(ThreadPools.DB)
+    run(context)(ZioRuntime.executionContext)
 
   private def run(context: CommandExecuteContext)(implicit exec: ExecutionContext): Future[Unit] = {
     implicit val ctx: CommandExecuteContext = context
@@ -37,12 +36,14 @@ object PauseOrResumeSubscription extends Command[Unit] {
           getSubscriber(sourceType, sourceIdentity, context.chatInfo).flatMap {
             case Some(subscriber) =>
               val isPaused = isPausedStr.toBoolean
-              db.run {
-                SourceSubscriber.filter(_.id === subscriber.id)
-                  .map(_.isPaused)
-                  .update(isPaused)
-              }.map { _ =>
-                reply(if (isPaused) "已暂停订阅⏸" else "已恢复订阅▶️")
+              BlocksSqlFutures.toFuture {
+                BlocksSqlFutures.transactor.connect {
+                  sql"""
+                    UPDATE source_subscriber SET is_paused = $isPaused WHERE id = ${subscriber.id}
+                  """.update
+                }.map { _ =>
+                  reply(if (isPaused) "已暂停订阅⏸" else "已恢复订阅▶️")
+                }
               }
             case None =>
               reply(Prompts.SubscriptionNotExist)

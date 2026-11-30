@@ -7,9 +7,9 @@ import o.lartifa.jam.common.util.{MasterUtil, TimeUtil}
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.cool.qq.listener.posthandle.PostHandleTask
 import o.lartifa.jam.cool.qq.listener.prehandle.PreHandleTask
-import o.lartifa.jam.database.Memory.database.db
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.database.schema.Tables.*
+import o.lartifa.jam.database.{BlocksSqlFutures, PluginRecord}
 import o.lartifa.jam.engine.JamLoader
 import o.lartifa.jam.engine.ssdl.parser.SSDLCommandParser
 import o.lartifa.jam.engine.ssdl.parser.SSDLCommandParser.*
@@ -19,6 +19,7 @@ import o.lartifa.jam.plugins.api.JamPluginInstaller
 import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.JamContext
 import org.reflections.Reflections
+import zio.blocks.sql.*
 
 import scala.collection.mutable.ListBuffer
 import scala.concurrent.{ExecutionContext, Future}
@@ -34,8 +35,6 @@ import scala.util.{Failure, Success, Try}
 object JamPluginLoader {
 
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamPluginLoader.getClass)
-
-  import o.lartifa.jam.database.Memory.database.profile.api.*
 
   case class LoadedComponents
   (
@@ -71,7 +70,7 @@ object JamPluginLoader {
    */
   def initJamPluginSystems()(implicit exec: ExecutionContext): Future[Unit] =
     // 对比存在的插件和数据库表
-    db.run(Plugins.result).map(_.map(it => it.`package` -> it).toMap[String, Tables.PluginsRow]).flatMap { installedPlugins =>
+    listPlugin().map(_.map(it => it.`package` -> it).toMap[String, Tables.PluginsRow]).flatMap { installedPlugins =>
     if (installers.nonEmpty || installedPlugins.nonEmpty) {
       // 若表中存在而插件未找到，提示警告
       val missingPlugins = installedPlugins.view.filterKeys(it => !installers.keySet.contains(it)).map {
@@ -119,16 +118,21 @@ object JamPluginLoader {
         (it.pluginName, it.keywords.mkString(","), it.author, packageName, JamPluginConfig.autoEnablePlugins, it.version)
       }.toList
 
-    db.run {
-      Plugins.map(row => (row.name, row.keywords, row.author, row.`package`, row.isEnabled, row.version)) ++= needInsert
-    }.map { inserted =>
-      val insertSuccess = needInsert.sizeIs == inserted.getOrElse(0)
-
+    Future.sequence(needInsert.map { case (name, keywords, author, packageName, isEnabled, version) =>
+      BlocksSqlFutures.toFuture {
+        BlocksSqlFutures.transactor.connect {
+          sql"""
+            INSERT INTO plugins (name, keywords, author, "package", is_enabled, version)
+            VALUES ($name, $keywords, $author, $packageName, $isEnabled, $version)
+          """.update
+        }
+      }
+    }).map { counts =>
+      val insertSuccess = needInsert.sizeIs == counts.sum
       if (!insertSuccess) {
         MasterUtil.notifyAndLog(s"插件安装数量与预期不符，这很可能是一个 bug，若${JamConfig.config.name}无法正常运作，请联系作者",
           LogLevel.WARNING)
       }
-
       installResult
     }
   }
@@ -151,17 +155,24 @@ object JamPluginLoader {
       }.map { case (packageName, oldVersion, installer) => tryUpgradePlugin(packageName, oldVersion, installer) }
     }.flatMap { upgrade =>
       val upgradeResult = upgrade.filter(_._2.isSuccess).map(it => it._1 -> it._2.get)
-
-      db.run {
-        DBIO.sequence(
-          upgradeResult.map {
-            case (packageName, plugin) =>
-              Plugins.filter(_.`package` === packageName)
-                .map(row => (row.name, row.author, row.keywords, row.version, row.installDate))
-                .update(plugin.pluginName, plugin.author, plugin.keywords.mkString(","), plugin.version, TimeUtil.currentTimeStamp)
+      val now = TimeUtil.currentTimeStamp.toLocalDateTime
+      Future.sequence(upgradeResult.map {
+        case (packageName, plugin) =>
+          val name = plugin.pluginName
+          val author = plugin.author
+          val keywords = plugin.keywords.mkString(",")
+          val version = plugin.version
+          BlocksSqlFutures.toFuture {
+            BlocksSqlFutures.transactor.connect {
+              sql"""
+                UPDATE plugins
+                SET name = $name, author = $author, keywords = $keywords,
+                    version = $version, install_date = $now
+                WHERE "package" = $packageName
+              """.update
+            }
           }
-        )
-      }.map(_ => ())
+      }).map(_ => ())
     }
 
   /**
@@ -274,7 +285,16 @@ object JamPluginLoader {
    * @return 全部插件记录
    */
   def listPlugin()(implicit exec: ExecutionContext): Future[Seq[PluginsRow]] =
-    db.run(Plugins.sortBy(_.id.asc).result)
+    BlocksSqlFutures.toFuture {
+      BlocksSqlFutures.transactor.connect {
+        sql"""
+          SELECT id, name, keywords, author, "package" AS package_name,
+                 install_date, is_enabled, version
+          FROM plugins
+          ORDER BY id ASC
+        """.query[PluginRecord]
+      }.map(_.map(PluginRecord.toPluginsRow).toSeq)
+    }
 
   /**
    * 启用插件
@@ -314,7 +334,11 @@ object JamPluginLoader {
           chat.respond(s"插件已经${if (isEnabled) "启用" else "禁用"}了")
           Future.unit
         } else {
-          db.run(Plugins.filter(_.id === id).map(_.isEnabled).update(isEnabled)).flatMap { result =>
+          BlocksSqlFutures.toFuture {
+            BlocksSqlFutures.transactor.connect {
+              sql"""UPDATE plugins SET is_enabled = $isEnabled WHERE id = $id""".update
+            }
+          }.flatMap { result =>
             if (result != 1) {
               logger.error("更新插件状态失败，请检查数据库连接！")
               chat.respond("更新插件状态失败，请检查数据库连接！")
@@ -356,7 +380,11 @@ object JamPluginLoader {
               chat.respond(s"未能成功卸载，请联系插件的作者：${installer.author}")
               Future.unit
             case Success(_) =>
-              db.run(Plugins.filter(_.id === id).delete).map { result =>
+              BlocksSqlFutures.toFuture {
+                BlocksSqlFutures.transactor.connect {
+                  sql"""DELETE FROM plugins WHERE id = $id""".update
+                }
+              }.map { result =>
                 if (result != 1) {
                   logger.error("插件记录删除失败，请检查数据库连接！")
                   chat.respond("插件记录删除失败，请检查数据库连接！")
@@ -380,6 +408,16 @@ object JamPluginLoader {
    * @return 查询结果
    */
   private def getPluginById(id: Long)(implicit exec: ExecutionContext): Future[Option[(PluginsRow, JamPluginInstaller)]] =
-    db.run(Plugins.filter(_.id === id).result.headOption)
-      .map(_.flatMap(it => installers.get(it.`package`).map(it -> _)))
+    BlocksSqlFutures.toFuture {
+      BlocksSqlFutures.transactor.connect {
+        sql"""
+          SELECT id, name, keywords, author, "package" AS package_name,
+                 install_date, is_enabled, version
+          FROM plugins
+          WHERE id = $id
+          LIMIT 1
+        """.query[PluginRecord]
+      }.map(_.headOption.map(PluginRecord.toPluginsRow))
+    }.map(_.flatMap(it => installers.get(it.`package`).map(it -> _)))
 }
+

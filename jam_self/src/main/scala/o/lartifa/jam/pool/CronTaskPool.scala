@@ -1,5 +1,6 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.MasterUtil
@@ -204,7 +205,7 @@ object CronTaskPool {
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(CronTaskPool.getClass)
 
   // 用于定时任务的转换操作
-  implicit val cronTaskWaitingPool: ExecutionContext = ThreadPools.SCHEDULE_TASK
+  implicit val cronTaskWaitingPool: ExecutionContext = ZioRuntime.executionContext
 
   def apply(): CronTaskPool = new CronTaskPool()
 

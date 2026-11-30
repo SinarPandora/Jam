@@ -1,11 +1,11 @@
 package o.lartifa.jam.plugins.push.source.bilibili
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.util.{MasterUtil, ResUtil}
 import o.lartifa.jam.plugins.push.scanner.SourceScanner
 import o.lartifa.jam.plugins.push.source.SourceIdentity
 import o.lartifa.jam.plugins.push.source.bilibili.BiliClient.Dynamic.EmojiInfo
 import o.lartifa.jam.plugins.push.template.{SourceContent, TemplateRender}
-import o.lartifa.jam.pool.ThreadPools
 
 import java.time.format.DateTimeFormatter
 import java.util
@@ -70,10 +70,10 @@ object BiliDynamicSourceScanner extends SourceScanner {
    *
    * @return 图片数据
    */
-  def pullImages(imageUrls: Seq[String])(implicit ec: ExecutionContext = ThreadPools.SCHEDULE_TASK): Future[Seq[String]] = {
+  def pullImages(imageUrls: Seq[String])(implicit ec: ExecutionContext = ZioRuntime.executionContext): Future[Seq[String]] = {
     val tasks = Future.sequence(imageUrls.map(url => Future {
       ResUtil.downloadPicToHTMLBase64(url)
-    }(ThreadPools.NETWORK)))
+    }(ZioRuntime.executionContext)))
     tasks.map(_.map(_.base64))
   }
 
@@ -84,7 +84,7 @@ object BiliDynamicSourceScanner extends SourceScanner {
    * @param emojiInfo emoji 信息
    * @param ec        异步上下文
    */
-  def convertImageInContent(content: String, emojiInfo: EmojiInfo)(implicit ec: ExecutionContext = ThreadPools.SCHEDULE_TASK): Future[String] = {
+  def convertImageInContent(content: String, emojiInfo: EmojiInfo)(implicit ec: ExecutionContext = ZioRuntime.executionContext): Future[String] = {
     val emojiURL = ListBuffer[String]()
     val rawMap: Map[String, Int] = emojiInfo.zipWithIndex.map {
       case ((k, v), i) =>

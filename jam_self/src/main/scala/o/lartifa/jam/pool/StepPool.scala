@@ -4,15 +4,18 @@ import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.exception.ExecutionException
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Step}
 import o.lartifa.jam.pool.StepPool.logger
+import zio.Task
 
 import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future}
+import zio.{Runtime, Unsafe}
 
 /**
- * 步骤池
+ * 步骤池（#43：goto 对外 Task；Executable 叶仍 Future，池内桥一次）
  *
  * Author: sinar
  * 2020/1/4 01:18
@@ -24,10 +27,17 @@ class StepPool(private val steps: Map[Long, Step], private val names: Map[String
    *
    * @param stepId 步骤 id
    * @param exec   异步执行上下文
-   * @return 异步执行结果钩子
+   * @return 异步执行结果
    */
   @throws[ExecutionException]
-  def goto(stepId: Long)(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = {
+  def goto(stepId: Long)(implicit context: CommandExecuteContext, exec: ExecutionContext): Task[Unit] =
+    FutureBridge(gotoFuture(stepId))
+
+  /**
+   * Executable 指令树仍要 Future 时用（GoTo / OneByOne）
+   */
+  @throws[ExecutionException]
+  def gotoFuture(stepId: Long)(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = {
     val cost = new StopWatch()
     cost.start()
     this.getById(stepId).getOrElse({
@@ -94,7 +104,7 @@ object StepPool {
       // 步骤映射
       steps.map {
         case (id, (_, _, step)) => id -> step
-      },{
+      }, {
         // 步骤名映射
         val names = mutable.Map[String, mutable.Map[ChatInfo, Long]]()
         steps.foreach {
@@ -111,4 +121,10 @@ object StepPool {
       }
     )
   }
+
+  /** Task → Future，给仍走 Executable 的调用方 */
+  private[jam] def taskToFuture[A](task: Task[A]): Future[A] =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.runToFuture(task)
+    }
 }

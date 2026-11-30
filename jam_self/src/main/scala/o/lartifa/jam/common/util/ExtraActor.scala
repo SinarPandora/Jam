@@ -1,9 +1,9 @@
 package o.lartifa.jam.common.util
 
+import o.lartifa.jam.onebot.ZioRuntime
 import org.apache.pekko.actor.Actor.Receive
 import org.apache.pekko.actor.{Actor, ActorContext, Props}
 import org.apache.pekko.util.Timeout
-import o.lartifa.jam.pool.ThreadPools
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -24,7 +24,7 @@ class ExtraActor(onStart: ActorContext => Unit, handle: ActorContext => Receive,
     timeout.foreach(timeout => {
       context.system.scheduler.scheduleOnce(timeout) {
         self ! Timeout(timeout)
-      }(ThreadPools.DEFAULT)
+      }(ZioRuntime.executionContext)
     })
     onStart(context)
   }

@@ -1,20 +1,21 @@
 package o.lartifa.jam.cool.qq.listener
 
+import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
-import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
+import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.cool.qq.listener.event.*
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.*
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.ExecutionContext
 import scala.util.Random
 
 /**
@@ -86,19 +87,22 @@ object QEventListener {
         case Some(ContentMatcher(stepId, _, _, _)) =>
           val handleCost = new StopWatch()
           handleCost.start()
-          val fut: Future[Unit] = JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
-            case break: Break =>
-              logger.log(s"事件捕获被打断，退出码为：${break.exitCode}")
-            case exception =>
-              logger.error(exception)
-              MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-          }.map { _ =>
-            handleCost.stop()
-            val cost = handleCost.getTotalTimeSeconds
-            if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
-            else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
-          }
-          ZIO.logInfo(s"已捕获${event.name}事件，开始处理") *> FutureBridge(fut)
+          val run: Task[Unit] =
+            JamContext.stepPool.get().goto(stepId)(context, ZioRuntime.executionContext).catchAll {
+              case break: Break =>
+                ZIO.succeed(logger.log(s"事件捕获被打断，退出码为：${break.exitCode}"))
+              case exception =>
+                ZIO.succeed {
+                  logger.error(exception)
+                  MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
+                }
+            }.map { _ =>
+              handleCost.stop()
+              val cost = handleCost.getTotalTimeSeconds
+              if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
+              else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
+            }
+          ZIO.logInfo(s"已捕获${event.name}事件，开始处理") *> run
         case None => ZIO.unit
       }
     }

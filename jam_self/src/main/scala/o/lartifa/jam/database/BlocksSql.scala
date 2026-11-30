@@ -9,7 +9,7 @@ import zio.blocks.sql.SqlDialect
 
 /**
  * #43 Blocks SQL 共用 Slick Hikari 连接池（同 url/user/password）。
- * MessagePool / DBVarPool 共用；Flyway 仍独立建连，本对象不替代迁移。
+ * MessagePool / DBVarPool / 推送·图库·插件 共用；Flyway 仍独立建连，本对象不替代迁移。
  *
  * Docs: https://zioblocks.com/guides/connect-to-postgresql-with-a-connection-pool.md
  *       https://zioblocks.com/guides/sql-from-zio.md
