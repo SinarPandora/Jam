@@ -1,6 +1,6 @@
 package o.lartifa.jam.pool
 
-import o.lartifa.jam.database.{BlocksSql, EmojiSemanticRecord}
+import o.lartifa.jam.database.{BlocksSql, EmojiSemanticRecord, EmojiVectorHit}
 import o.lartifa.jam.onebot.cq.Cq
 import zio.blocks.sql.zio.TransactorZIO
 import zio.{Task, ZIO}
@@ -9,7 +9,7 @@ import java.security.SecureRandom
 import zio.blocks.sql.*
 
 /**
- * 按关键词语义挑选表情（自写轻量版，非 MaiBot 向量表情）。
+ * 表情语义挑选：关键词命中，或 pgvector 余弦召回（Flyway V19）。
  * payload 可为 CQ 原文，或图片 URL / 本地路径（自动包成 Image CQ）。
  */
 class SemanticEmojiPool(
@@ -17,18 +17,33 @@ class SemanticEmojiPool(
   random: SecureRandom = new SecureRandom(),
 ) {
 
-  def add(keyword: String, payload: String, weight: Int = 1): Task[Unit] = {
+  def add(
+    keyword: String,
+    payload: String,
+    weight: Int = 1,
+    embeddingLiteral: Option[String] = None,
+  ): Task[Unit] = {
     val k = keyword.trim.take(40)
     val p = payload.trim.take(500)
     val w = math.max(1, weight)
     if (k.isEmpty || p.isEmpty) ZIO.unit
     else
-      transactor.connect {
-        sql"""
-          INSERT INTO emoji_semantics (keyword, payload, weight)
-          VALUES ($k, $p, $w)
-        """.update
-      }.unit
+      embeddingLiteral.filter(_.nonEmpty) match {
+        case Some(vec) =>
+          transactor.connect {
+            sql"""
+              INSERT INTO emoji_semantics (keyword, payload, weight, embedding)
+              VALUES ($k, $p, $w, $vec::vector)
+            """.update
+          }.unit
+        case None =>
+          transactor.connect {
+            sql"""
+              INSERT INTO emoji_semantics (keyword, payload, weight)
+              VALUES ($k, $p, $w)
+            """.update
+          }.unit
+      }
   }
 
   def pickForText(text: String): Task[Option[String]] = {
@@ -50,9 +65,31 @@ class SemanticEmojiPool(
       }
   }
 
+  /**
+   * pgvector 余弦召回最近的一条表情；无命中返回 None。
+   * @param queryLiteral `[0.1,0.2,...]`
+   * @param maxDistance `1 - minScore`
+   */
+  def pickByVector(queryLiteral: String, maxDistance: Double): Task[Option[String]] = {
+    if (queryLiteral.isBlank) ZIO.succeed(None)
+    else
+      transactor
+        .connect {
+          sql"""
+            SELECT payload, (embedding <=> $queryLiteral::vector) AS distance
+            FROM emoji_semantics
+            WHERE embedding IS NOT NULL
+              AND (embedding <=> $queryLiteral::vector) <= $maxDistance
+            ORDER BY embedding <=> $queryLiteral::vector ASC, weight DESC
+            LIMIT 1
+          """.query[EmojiVectorHit]
+        }
+        .map(_.headOption.map(h => toCq(h.payload)))
+  }
+
   private def listAll(): Task[Seq[EmojiSemanticRecord]] =
     transactor.connect {
-      sql"""SELECT * FROM emoji_semantics""".query[EmojiSemanticRecord]
+      sql"""SELECT id, keyword, payload, weight FROM emoji_semantics""".query[EmojiSemanticRecord]
     }.map(_.toSeq)
 
   private def toCq(payload: String): String = {

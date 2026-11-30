@@ -41,6 +41,16 @@ case class LlmChatConfig(
   focusGroups: List[List[String]],
   /** Focus 每个兄弟会话取几条近期消息 */
   focusContextSize: Int,
+  /** OpenAI 兼容 embedding 模型名；空则关闭向量召回 */
+  embeddingModel: String,
+  /** 表达习惯走 pgvector 余弦召回（需 embedding_model + 库内向量） */
+  useVectorExpression: Boolean,
+  /** 表情走 pgvector 余弦召回 */
+  useVectorEmoji: Boolean,
+  /**
+   * 余弦相似度下限（0～1）。pgvector `<=>` 为距离，内部用 `1 - score` 作上限。
+   */
+  vectorMinScore: Double,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -78,6 +88,10 @@ object LlmChatConfig extends Reloadable {
         appendEmoji = conf.getBooleanOrElse("append_emoji", default = false),
         focusGroups = readFocusGroups(conf),
         focusContextSize = math.max(0, conf.getIntOrElse("focus_context_size", 6)),
+        embeddingModel = conf.getStringOrElse("embedding_model", ""),
+        useVectorExpression = conf.getBooleanOrElse("use_vector_expression", default = false),
+        useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),
+        vectorMinScore = math.max(0.0, math.min(1.0, conf.getDoubleOrElse("vector_min_score", 0.35))),
       ),
     )
   }
