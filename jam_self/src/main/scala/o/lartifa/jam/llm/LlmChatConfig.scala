@@ -5,6 +5,8 @@ import o.lartifa.jam.common.config.{DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 
+import scala.util.Try
+
 /**
  * SXDL 未命中时的 LLM 闲聊兜底配置（JAM-59）。
  * 默认关闭，避免无密钥时影响现网。
@@ -35,6 +37,10 @@ case class LlmChatConfig(
   expressionSampleSize: Int,
   /** 回复后按关键词附带表情 */
   appendEmoji: Boolean,
+  /** Focus 会话组：每组为 ChatInfo.serialize 键列表 */
+  focusGroups: List[List[String]],
+  /** Focus 每个兄弟会话取几条近期消息 */
+  focusContextSize: Int,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -70,7 +76,25 @@ object LlmChatConfig extends Reloadable {
         useJargon = conf.getBooleanOrElse("use_jargon", default = true),
         expressionSampleSize = math.max(0, conf.getIntOrElse("expression_sample_size", 3)),
         appendEmoji = conf.getBooleanOrElse("append_emoji", default = false),
+        focusGroups = readFocusGroups(conf),
+        focusContextSize = math.max(0, conf.getIntOrElse("focus_context_size", 6)),
       ),
     )
+  }
+
+  private def readFocusGroups(conf: Config): List[List[String]] = {
+    import scala.jdk.CollectionConverters.*
+    if (!conf.hasPath("focus_groups")) Nil
+    else
+      conf
+        .getList("focus_groups")
+        .asScala
+        .toList
+        .flatMap { v =>
+          Try(v.unwrapped()).toOption.collect { case list: java.util.List[?] =>
+            list.asScala.toList.map(_.toString.trim).filter(_.nonEmpty)
+          }
+        }
+        .filter(_.sizeIs >= 2)
   }
 }
