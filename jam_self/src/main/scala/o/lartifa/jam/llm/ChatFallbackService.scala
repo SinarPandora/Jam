@@ -10,7 +10,7 @@ import zio.{Task, ZIO}
 import java.security.SecureRandom
 
 /**
- * SXDL 未命中后的 LLM 闲聊兜底（含防抖 / 专用频率 / Focus 共规划）。
+ * LLM 闲聊：未命中兜底 + SXDL 软命中改写（含防抖 / Focus 共规划）。
  */
 class ChatFallbackService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -45,10 +45,35 @@ class ChatFallbackService(
           val delay = if (immediate) 0L else c.debounceMs.toLong
           val work =
             (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
-             else runReply(event, c)).catchAll { err =>
+             else runReply(event, c, sxdlReference = "")).catchAll { err =>
               ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
             }
           debouncer.schedule(debounceKey, delay)(work)
+        }
+      }
+    }
+  }
+
+  /**
+   * SXDL 软命中改写：不过 reply_frequency，仍防抖；参考为空时由调用方静默。
+   */
+  def maybeRewriteFromSxdl(event: ChatMessage, references: List[String]): Task[Unit] = {
+    val ref = references.map(_.trim).filter(_.nonEmpty).mkString("\n")
+    if (ref.isEmpty) ZIO.unit
+    else {
+      val c = cfg()
+      if (!c.enabled || c.apiKey.isBlank) ZIO.unit
+      else {
+        val chat = ChatInfo(event)
+        if (!LlmChatSessionGate.isAllowed(chat)) ZIO.unit
+        else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+          ZIO.succeed(logger.debug("看图已关，跳过带图消息的 SXDL 改写"))
+        } else {
+          val delay = if (shouldReplyImmediately(event, c)) 0L else c.debounceMs.toLong
+          val work = runReply(event, c, sxdlReference = ref).catchAll { err =>
+            ZIO.succeed(logger.warning(s"SXDL→LLM 改写失败：${err.getMessage}"))
+          }
+          debouncer.schedule(chat.serialize, delay)(work)
         }
       }
     }
@@ -106,9 +131,10 @@ class ChatFallbackService(
     } yield ()
   }
 
-  private def runReply(event: ChatMessage, c: LlmChatConfig): Task[Unit] = {
+  private def runReply(event: ChatMessage, c: LlmChatConfig, sxdlReference: String): Task[Unit] = {
     val chat = ChatInfo(event)
     val currentText = Option(event.message).getOrElse("")
+    val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
     for {
       _ <- maybeLearnJargon(chat, currentText, c)
       history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
@@ -150,6 +176,7 @@ class ChatFallbackService(
         webSearch = searchOn,
         vision = hasVision,
         currentTextOverride = Some(justSaid),
+        sxdlReference = sxdlReference,
       )
       reply <- client.complete(
         prompt.system,
@@ -165,7 +192,7 @@ class ChatFallbackService(
         if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
         else
           ZIO.attempt(event.respond(outbound)).unit *>
-            JamContext.messagePool.recordAPlaceholder(event, "LLM闲聊兜底").unit
+            JamContext.messagePool.recordAPlaceholder(event, placeholder).unit
     } yield ()
   }
 

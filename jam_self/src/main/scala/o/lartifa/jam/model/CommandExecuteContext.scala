@@ -12,6 +12,7 @@ import o.lartifa.jam.pool.*
 
 import java.sql.Timestamp
 import java.time.Instant
+import scala.collection.mutable
 import scala.concurrent.ExecutionContext
 
 /**
@@ -37,6 +38,14 @@ case class CommandExecuteContext(var eventMessage: ChatMessage, vars: DBVarPool,
    * 当前聊天的发送者
    */
   val msgSender: SpecificSender = SpecificSender(this.chatInfo, eventMessage.senderId)
+
+  /**
+   * SXDL→LLM 改写：为 true 时「回复」文案不外发，写入 [[mutedTexts]]。
+   */
+  var muteTextReply: Boolean = false
+
+  /** 静音收集到的发话文案（软命中参考） */
+  val mutedTexts: mutable.ListBuffer[String] = mutable.ListBuffer.empty
 }
 
 object CommandExecuteContext {

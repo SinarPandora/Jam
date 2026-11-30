@@ -9,15 +9,16 @@ import o.lartifa.jam.cool.qq.listener.MsgMatchers
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.cool.qq.listener.fsm.FSMModeRouter
 import o.lartifa.jam.cool.qq.listener.listenerCommonPool
+import o.lartifa.jam.llm.{ChatFallbackService, LlmChatConfig, LlmChatSessionGate, SsdlRewriteClassify}
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.pool.{JamContext, StepPool}
 import zio.{Task, ZIO}
 
 import scala.annotation.tailrec
 import scala.concurrent.ExecutionContext
-import scala.util.Random
+import scala.util.{Random, Try}
 
 /**
  * 全局消息解析器
@@ -47,8 +48,11 @@ object SSDLRuleRunner {
           findMatchedStep(eventMessage.message, scanList) match {
             case Some(matcher) =>
               val stepId = matcher.stepId
+              val pool = JamContext.stepPool.get()
+              val softRewrite = shouldSoftRewrite(eventMessage, stepId, pool)
+              if (softRewrite) context.muteTextReply = true
               val runStep: Task[Unit] =
-                JamContext.stepPool.get().goto(stepId)(context).catchAll {
+                pool.goto(stepId)(context).catchAll {
                   case break: Break =>
                     ZIO.succeed(logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}"))
                   case exception =>
@@ -57,13 +61,23 @@ object SSDLRuleRunner {
                       MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
                     }
                 } *> JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL").unit
+              val afterRewrite: Task[Unit] =
+                if (!softRewrite) ZIO.unit
+                else {
+                  val refs = context.mutedTexts.toList
+                  if (refs.isEmpty) {
+                    ZIO.succeed(logger.debug(s"软命中步骤$stepId 无参考文案，静默"))
+                  } else {
+                    ChatFallbackService.shared.maybeRewriteFromSxdl(eventMessage, refs)
+                  }
+                }
               matchCost.stop()
               val cost = matchCost.getTotalTimeSeconds
               val captureLog =
                 if (cost < 1) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：小于1s")
                 else if (cost < 4) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：${cost}s")
                 else ZIO.logWarning(s"成功捕获但耗时较长，请考虑对捕获条件进行优化。步骤ID：$stepId，耗时：${cost}s")
-              captureLog *> runStep.as(Some(context))
+              captureLog *> runStep *> afterRewrite.as(Some(context))
             case None =>
               matchCost.stop()
               ZIO.succeed(None)
@@ -71,6 +85,16 @@ object SSDLRuleRunner {
         } else ZIO.succeed(None)
       }
     }
+
+  /** 总开关开 + 本会话开闲聊 + 步骤为软命中 → 静音改写 */
+  private def shouldSoftRewrite(event: ChatMessage, stepId: Long, pool: StepPool): Boolean = {
+    val llmOn =
+      Try(LlmChatConfig.config).toOption.exists(c => c.enabled && c.apiKey.nonEmpty) &&
+        LlmChatSessionGate.isAllowed(ChatInfo(event))
+    if (!llmOn) false
+    else
+      pool.getById(stepId).exists(SsdlRewriteClassify.isSoftRewrite(_, pool))
+  }
 
   @tailrec private def findMatchedStep(message: String, matchers: List[ContentMatcher])(implicit context: CommandExecuteContext): Option[ContentMatcher] = {
     matchers match {

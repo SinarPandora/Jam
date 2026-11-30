@@ -30,7 +30,13 @@ case class SendMessage(`type`: Type, template: RenderStrTemplate) extends Comman
 
   private def sendTextMessage()(implicit context: CommandExecuteContext): Task[Boolean] =
     template.execute().map { message =>
-      Try(reply(message)).map(_ => true).getOrElse(false)
+      if (context.muteTextReply) {
+        val text = Option(message).map(_.trim).filter(_.nonEmpty)
+        text.foreach(context.mutedTexts += _)
+        true
+      } else {
+        Try(reply(message)).map(_ => true).getOrElse(false)
+      }
     }
 
   private def sendPic()(implicit context: CommandExecuteContext): Task[Boolean] =

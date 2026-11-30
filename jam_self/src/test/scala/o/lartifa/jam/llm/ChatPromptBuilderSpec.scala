@@ -101,4 +101,17 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should include("对方刚说：[图片]看看")
     built.user should not include "CQ:image"
   }
+
+  it should "inject SXDL reference and rewrite rule" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("早"),
+      botSelfId = 90001L,
+      sxdlReference = "早上好呀～",
+    )
+    built.system should include("脚本参考")
+    built.system should include("早上好呀～")
+    built.system should include("不要照抄")
+  }
 }

@@ -22,11 +22,13 @@ object ChatPromptBuilder {
     webSearch: Boolean = false,
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
+    sxdlReference: String = "",
   ): BuiltPrompt = {
     val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
+    val refBlock = optionalBlock("脚本参考（请改写成你的口吻，不要照抄）：", sxdlReference)
     val searchRule =
       if (webSearch)
         "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
@@ -35,14 +37,18 @@ object ChatPromptBuilder {
       if (vision)
         "\n- 本条附带的图片请结合内容短评；看不清就当没看到，不要编细节"
       else ""
+    val rewriteRule =
+      if (sxdlReference.trim.nonEmpty)
+        "\n- 下面「脚本参考」是预设说法，请用你自己的口吻改写成 1～2 句短回复，不要照抄，也不要提脚本/参考"
+      else ""
     val system =
       s"""$persona
-         |$noteBlock$exprBlock$jargonBlock$focusBlock
+         |$noteBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
          |- 用日常口语回复，1～2 句短句即可
          |- 一次只接一个话题
          |- 不要 markdown，不要列表，不要前后缀说明
-         |- 只输出你要说的话$searchRule$visionRule
+         |- 只输出你要说的话$searchRule$visionRule$rewriteRule
          |""".stripMargin.trim
 
     val lines = history.reverseIterator.map(formatRecord(_, botSelfId)).toList
