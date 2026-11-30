@@ -1,14 +1,10 @@
 package o.lartifa.jam.plugins.push.command
 
-import o.lartifa.jam.onebot.ZioRuntime
-import o.lartifa.jam.database.BlocksSqlFutures
+import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.CommandExecuteContext
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.commands.Command
 import zio.{Task, ZIO}
 import zio.blocks.sql.*
-
-import scala.concurrent.{ExecutionContext, Future}
 
 /**
  * 创建订阅
@@ -28,38 +24,30 @@ object CreateSubscription extends Command[Unit] {
       _ <- (sourceTypeOpt, sourceIdentityOpt) match {
         case (Some(sourceType), Some(sourceIdentity)) =>
           for {
-            obsId <- ZIO.fromFuture(_ => getOrCreateObserver(sourceType, sourceIdentity)(ZioRuntime.executionContext))
-            exist <- FutureBridge {
-              BlocksSqlFutures.toFuture {
-                BlocksSqlFutures.transactor.connect {
-                  sql"""
-                    SELECT COUNT(*) FROM source_subscriber
-                    WHERE source_id = $obsId
-                      AND chat_id = ${context.chatInfo.chatId}
-                      AND chat_type = ${context.chatInfo.chatType}
-                  """.query[Long]
-                }.map(_.headOption.exists(_ > 0))
-              }
-            }
+            obsId <- getOrCreateObserver(sourceType, sourceIdentity)
+            exist <- BlocksSql.sharedTransactor.connect {
+              sql"""
+                SELECT COUNT(*) FROM source_subscriber
+                WHERE source_id = $obsId
+                  AND chat_id = ${context.chatInfo.chatId}
+                  AND chat_type = ${context.chatInfo.chatType}
+              """.query[Long]
+            }.map(_.headOption.exists(_ > 0))
             _ <-
               if (exist) {
                 ZIO.succeed(reply("源已被订阅🤔"))
               } else {
-                FutureBridge {
-                  BlocksSqlFutures.toFuture {
-                    BlocksSqlFutures.transactor.connect {
-                      sql"""
-                        INSERT INTO source_subscriber (source_id, chat_id, chat_type)
-                        VALUES ($obsId, ${context.chatInfo.chatId}, ${context.chatInfo.chatType})
-                      """.update
-                    }.map { _ =>
-                      reply(
-                        """订阅成功！🎉（消息将在稍后开始推送）
-                          |----------------------
-                          |你可以发送 .订阅 列表
-                          |来查看当前聊天的订阅信息""".stripMargin)
-                    }
-                  }
+                BlocksSql.sharedTransactor.connect {
+                  sql"""
+                    INSERT INTO source_subscriber (source_id, chat_id, chat_type)
+                    VALUES ($obsId, ${context.chatInfo.chatId}, ${context.chatInfo.chatType})
+                  """.update
+                }.map { _ =>
+                  reply(
+                    """订阅成功！🎉（消息将在稍后开始推送）
+                      |----------------------
+                      |你可以发送 .订阅 列表
+                      |来查看当前聊天的订阅信息""".stripMargin)
                 }
               }
           } yield ()
@@ -75,18 +63,16 @@ object CreateSubscription extends Command[Unit] {
    * @param sourceIdentity 源标识
    * @return 观察者 ID
    */
-  def getOrCreateObserver(sourceType: String, sourceIdentity: String)(implicit exec: ExecutionContext): Future[Long] =
+  def getOrCreateObserver(sourceType: String, sourceIdentity: String): Task[Long] =
     getObserver(sourceType, sourceIdentity).flatMap {
-      case Some(observer) => Future.successful(observer.id)
+      case Some(observer) => ZIO.succeed(observer.id)
       case None =>
-        BlocksSqlFutures.toFuture {
-          BlocksSqlFutures.transactor.connect {
-            sql"""
-              INSERT INTO source_observer (source_type, source_identity)
-              VALUES ($sourceType, $sourceIdentity)
-              RETURNING id
-            """.query[Long]
-          }.map(_.head)
-        }
+        BlocksSql.sharedTransactor.connect {
+          sql"""
+            INSERT INTO source_observer (source_type, source_identity)
+            VALUES ($sourceType, $sourceIdentity)
+            RETURNING id
+          """.query[Long]
+        }.map(_.head)
     }
 }

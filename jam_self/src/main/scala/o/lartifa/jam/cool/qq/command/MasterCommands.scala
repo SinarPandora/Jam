@@ -93,60 +93,40 @@ object MasterCommands {
 
   private object ListPlugins extends MasterEverywhereCommand("列出已安装插件", "列出插件") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      JamPluginLoader.listPlugin().map(_.map(it => {
-              s"${it.id}：[${if (it.isEnabled) "启用" else "禁用"}]${it.name}，" +
-                s"包名：${it.`package`}，作者：${it.author}"
-            })).map { plugins =>
-              if (plugins.isEmpty) "当前没有安装任何插件"
-              else "当前已安装的插件列表如下：\n" + plugins.mkString("\n")
-            }
-        }
+      JamPluginLoader.listPlugin().map { rows =>
+        val plugins = rows.map(it =>
+          s"${it.id}：[${if (it.isEnabled) "启用" else "禁用"}]${it.name}，" +
+            s"包名：${it.`package`}，作者：${it.author}")
+        if (plugins.isEmpty) "当前没有安装任何插件"
+        else "当前已安装的插件列表如下：\n" + plugins.mkString("\n")
+      }
     }
 
   private object EnablePlugin extends MasterEverywhereCommand("启用插件") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            if (args.isEmpty) {
-              Future.successful("请指定要禁用的插件编号")
-            } else {
-              Future.sequence {
-                argsToIds(chat, args, "插件")
-                  .map(id => JamPluginLoader.enablePlugin(chat, id))
-              }.map(_ => NO_RESPONSE)
-            }
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) {
+        ZIO.succeed("请指定要禁用的插件编号")
+      } else {
+        ZIO.foreachDiscard(argsToIds(chat, args, "插件"))(id => JamPluginLoader.enablePlugin(chat, id)).as(NO_RESPONSE)
+      }
     }
 
   private object DisablePlugin extends MasterEverywhereCommand("禁用插件") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            if (args.isEmpty) {
-              Future.successful("请指定要启用用的插件编号")
-            } else {
-              Future.sequence {
-                argsToIds(chat, args, "插件")
-                  .map(id => JamPluginLoader.disablePlugin(chat, id))
-              }.map(_ => NO_RESPONSE)
-            }
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) {
+        ZIO.succeed("请指定要启用用的插件编号")
+      } else {
+        ZIO.foreachDiscard(argsToIds(chat, args, "插件"))(id => JamPluginLoader.disablePlugin(chat, id)).as(NO_RESPONSE)
+      }
     }
 
   private object UninstallPlugin extends MasterEverywhereCommand("卸载插件") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            if (args.isEmpty) {
-              Future.successful("请指定要启用用的插件编号")
-            } else {
-              Future.sequence {
-                argsToIds(chat, args, "插件")
-                  .map(id => JamPluginLoader.uninstallPlugin(chat, id))
-              }.map(_ => NO_RESPONSE)
-            }
-          }
-        }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) {
+        ZIO.succeed("请指定要启用用的插件编号")
+      } else {
+        ZIO.foreachDiscard(argsToIds(chat, args, "插件"))(id => JamPluginLoader.uninstallPlugin(chat, id)).as(NO_RESPONSE)
+      }
     }
 
   private object WakeUpNow extends MasterEverywhereCommand("唤醒", "嗅盐治晕倒") {

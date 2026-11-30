@@ -4,15 +4,15 @@ import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.exception.ParseFailException
-import o.lartifa.jam.common.util.{FutureBridge, TimeUtil}
-import o.lartifa.jam.database.BlocksSqlFutures
+import o.lartifa.jam.common.util.TimeUtil
+import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.push.scanner.SourceScanTask.{Subscriber, logger}
 import o.lartifa.jam.plugins.push.source.SourceIdentity
 import o.lartifa.jam.plugins.push.template.{RenderResult, SourceContent}
 import o.lartifa.jam.pool.{CronTaskPool, JamContext}
-import zio.Task
+import zio.{Runtime, Task, Unsafe, ZIO}
 import zio.blocks.schema.Schema
 import zio.blocks.sql.*
 
@@ -45,17 +45,15 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
    */
   override def run(): Task[Unit] = {
     implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
-    FutureBridge {
-      BlocksSqlFutures.toFuture {
-        BlocksSqlFutures.transactor.connect {
-          sql"""
-            SELECT obs.source_type, obs.source_identity, sub.id, sub.chat_type, sub.chat_id, sub.last_key
-            FROM source_observer obs
-            JOIN source_subscriber sub ON obs.id = sub.source_id
-            WHERE NOT obs.is_paused AND NOT sub.is_paused
-          """.query[ActiveSubRow]
-        }
-      }.map { rows =>
+    BlocksSql.sharedTransactor.connect {
+      sql"""
+        SELECT obs.source_type, obs.source_identity, sub.id, sub.chat_type, sub.chat_id, sub.last_key
+        FROM source_observer obs
+        JOIN source_subscriber sub ON obs.id = sub.source_id
+        WHERE NOT obs.is_paused AND NOT sub.is_paused
+      """.query[ActiveSubRow]
+    }.flatMap { rows =>
+      ZIO.fromFuture { _ =>
         val sourceInfo: Map[SourceIdentity, Seq[Subscriber]] = rows
           .map { row =>
             val identity = SourceIdentity(row.sourceType, row.sourceIdentity)
@@ -78,6 +76,7 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
                 }
             }
         }
+        Future.unit
       }
     }
   }
@@ -94,47 +93,49 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
   def createPushTask(content: SourceContent, subscriber: Subscriber)(implicit ec: ExecutionContext = ZioRuntime.executionContext): Unit = {
     val SourceContent(messageKey, RenderResult(message)) = content
     val Subscriber(id, chatInfo, lastKey, identity) = subscriber
-    val pushF: Future[Boolean] =
-      if (messageKey != lastKey) {
-        BlocksSqlFutures.toFuture {
-          BlocksSqlFutures.transactor.connect {
-            sql"""
-              SELECT COUNT(*) FROM source_push_history
-              WHERE subscriber_id = $id AND message_key = $messageKey
-            """.query[Long]
-          }.map(_.headOption.exists(_ > 0))
-        }.flatMap { pushed =>
-          if (!pushed) {
+    val pushTask: Task[Boolean] =
+    if (messageKey == lastKey) ZIO.succeed(false)
+    else
+      for {
+        pushed <- BlocksSql.sharedTransactor.connect {
+          sql"""
+            SELECT COUNT(*) FROM source_push_history
+            WHERE subscriber_id = $id AND message_key = $messageKey
+          """.query[Long]
+        }.map(_.headOption.exists(_ > 0))
+        result <-
+          if (pushed) ZIO.succeed(false)
+          else {
             val now = TimeUtil.currentTimeStamp.toLocalDateTime
-            BlocksSqlFutures.toFuture {
-              for {
-                _ <- BlocksSqlFutures.transactor.connect {
-                  sql"""
-                    UPDATE source_subscriber
-                    SET last_key = $messageKey, last_update_time = $now
-                    WHERE id = $id
-                  """.update
-                }
-                _ <- BlocksSqlFutures.transactor.connect {
-                  sql"""
-                    INSERT INTO source_push_history (subscriber_id, message_key)
-                    VALUES ($id, $messageKey)
-                  """.update
-                }
-              } yield {
-                import ChatInfo.ChatInfoReply
-                Try(chatInfo.sendMsg(message)).recover(logger.error(_))
-                true
+            for {
+              _ <- BlocksSql.sharedTransactor.connect {
+                sql"""
+                  UPDATE source_subscriber
+                  SET last_key = $messageKey, last_update_time = $now
+                  WHERE id = $id
+                """.update
               }
+              _ <- BlocksSql.sharedTransactor.connect {
+                sql"""
+                  INSERT INTO source_push_history (subscriber_id, message_key)
+                  VALUES ($id, $messageKey)
+                """.update
+              }
+            } yield {
+              import ChatInfo.ChatInfoReply
+              Try(chatInfo.sendMsg(message)).recover(logger.error(_))
+              true
             }
-          } else Future.successful(false)
-        }
-      } else Future.successful(false)
-    pushF.onComplete {
-      case Failure(exception) =>
-        logger.error(s"推送出现错误，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo", exception)
-      case Success(isPushed) =>
-        if (isPushed) logger.debug(s"消息成功推送，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo")
+          }
+      } yield result
+
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.runToFuture(pushTask).onComplete {
+        case Failure(exception) =>
+          logger.error(s"推送出现错误，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo", exception)
+        case Success(isPushed) =>
+          if (isPushed) logger.debug(s"消息成功推送，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo")
+      }
     }
   }
 }

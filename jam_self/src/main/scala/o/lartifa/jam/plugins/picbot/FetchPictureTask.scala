@@ -5,14 +5,14 @@ import cn.hutool.core.text.CharSequenceUtil
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.database.BlocksSqlFutures
+import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.picbot.APIResponse.*
 import o.lartifa.jam.plugins.picbot.FetchPictureTask.logger
 import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.pool.{CronTaskPool, JamContext}
 import org.json4s.jackson.Serialization.read
-import zio.Task
+import zio.{Runtime, Task, Unsafe}
 import zio.blocks.sql.*
 
 import java.util.Base64
@@ -128,22 +128,24 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
       val width = data.width
       val height = data.height
       val tags = data.tags.mkString("，")
-      BlocksSqlFutures.toFuture {
-        BlocksSqlFutures.transactor.connect {
-          sql"""
-            INSERT INTO web_pictures (pid, uid, title, author, url, is_r18, width, height, tags, base64_data)
-            VALUES ($pid, $uid, $title, $author, $url, $isR18, $width, $height, $tags, $base64Data)
-            ON CONFLICT (pid) DO UPDATE SET
-              uid = EXCLUDED.uid,
-              title = EXCLUDED.title,
-              author = EXCLUDED.author,
-              url = EXCLUDED.url,
-              is_r18 = EXCLUDED.is_r18,
-              width = EXCLUDED.width,
-              height = EXCLUDED.height,
-              tags = EXCLUDED.tags,
-              base64_data = EXCLUDED.base64_data
-          """.update
+      Unsafe.unsafe { implicit u =>
+        Runtime.default.unsafe.runToFuture {
+          BlocksSql.sharedTransactor.connect {
+            sql"""
+              INSERT INTO web_pictures (pid, uid, title, author, url, is_r18, width, height, tags, base64_data)
+              VALUES ($pid, $uid, $title, $author, $url, $isR18, $width, $height, $tags, $base64Data)
+              ON CONFLICT (pid) DO UPDATE SET
+                uid = EXCLUDED.uid,
+                title = EXCLUDED.title,
+                author = EXCLUDED.author,
+                url = EXCLUDED.url,
+                is_r18 = EXCLUDED.is_r18,
+                width = EXCLUDED.width,
+                height = EXCLUDED.height,
+                tags = EXCLUDED.tags,
+                base64_data = EXCLUDED.base64_data
+            """.update
+          }
         }
       }
   }

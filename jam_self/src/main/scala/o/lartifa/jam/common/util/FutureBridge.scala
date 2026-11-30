@@ -12,7 +12,7 @@ import scala.concurrent.Future
  * 推送·图库·插件表 已改 Blocks SQL 或 Task；
  * StepPool.goto / Executable·Command 指令树 已改 Task；
  * InteractiveSession 已改 Queue+Fiber；
- * 仍桥：Groovy ScriptRunner、Blocks SQL Future 边缘、遗留 Future API。
+ * 仍桥：Groovy ScriptRunner、cool_apis / 遗留 Future API。
  * Future 边缘 EC 统一走 [[ZioRuntime.executionContext]]，已去掉 ThreadPools 分池。
  * 彩云小梦 / ExtraActor / Story 跑团 / Pekko ActorSystem 已退役。
  *
