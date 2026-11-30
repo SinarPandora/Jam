@@ -150,8 +150,6 @@ lazy val jam_self = (project in file("jam_self"))
     // Unrolled: `.value` cannot sit inside a dynamic map over project ids
     Universal / mappings ++= {
       val jars = Seq(
-        (LocalProject("meme_maker") / Compile / packageBin).value,
-        (LocalProject("meme_maker_v1") / Compile / packageBin).value,
         (LocalProject("cool_apis") / Compile / packageBin).value,
         (LocalProject("poket_memo") / Compile / packageBin).value,
       )
@@ -180,8 +178,6 @@ def jamPlugin(id: String): Project =
       Test / sources := (Test / sources).value.filterNot(_.getName == "Playground.scala"),
     )
 
-lazy val meme_maker = jamPlugin("meme_maker")
-lazy val meme_maker_v1 = jamPlugin("meme_maker_v1")
 lazy val cool_apis = jamPlugin("cool_apis")
 lazy val poket_memo = jamPlugin("poket_memo")
 
@@ -191,8 +187,6 @@ lazy val root = (project in file("."))
     jam_utils,
     one_bot_runtime,
     jam_self,
-    meme_maker,
-    meme_maker_v1,
     cool_apis,
     poket_memo,
   )
