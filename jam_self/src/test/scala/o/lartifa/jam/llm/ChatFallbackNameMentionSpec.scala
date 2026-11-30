@@ -16,4 +16,87 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.mentionsCharacterName("艾尔菲斯", "   ") shouldBe false
     ChatFallbackService.mentionsCharacterName(null, "果酱") shouldBe false
   }
+
+  "ChatFallbackService.isImmediateTrigger" should "treat CQ at as immediate when immediate_on_at" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("[CQ:at,qq=90001] 在吗", selfId = 90001L)
+    ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe true
+  }
+
+  it should "treat character name as immediate when immediate_on_at" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("艾尔菲斯你看", selfId = 90001L)
+    ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe true
+  }
+
+  it should "not treat plain group-like text as immediate without at/name" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    // PrivateMessage + immediateOnPrivate=false：仅测 at/name 分支
+    val ev = stubPrivate("今天吃啥", selfId = 90001L)
+    ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe false
+  }
+
+  private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
+    LlmChatConfig(
+      enabled = true,
+      baseUrl = "http://localhost",
+      apiKey = "x",
+      model = "m",
+      persona = "p",
+      contextSize = 8,
+      temperature = 0.5,
+      timeoutMs = 1000,
+      maxTokens = 64,
+      debounceMs = 0,
+      replyFrequency = 30,
+      immediateOnAt = immediateOnAt,
+      immediateOnPrivate = immediateOnPrivate,
+      useExpression = false,
+      useJargon = false,
+      expressionSampleSize = 0,
+      appendEmoji = false,
+      focusGroups = Nil,
+      focusContextSize = 0,
+      focusCoplan = false,
+      embeddingModel = "",
+      useVectorExpression = false,
+      useVectorEmoji = false,
+      vectorMinScore = 0.35,
+      autoLearnJargon = false,
+      visionMaxBytes = 0,
+      visionMaxSide = 0,
+      visionMaxCount = 0,
+      visionDetail = "low",
+    )
+
+  private def stubPrivate(text: String, selfId: Long): o.lartifa.jam.onebot.domain.PrivateMessage = {
+    import o.lartifa.jam.common.util.GlobalConstant.MessageType
+    import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
+    import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+    val noop = new OutboundGateway {
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long = -1L
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String = ""): Unit = ()
+      def setGroupAddRequest(
+        flag: String,
+        requestType: String,
+        approve: Boolean,
+        reason: String = "",
+      ): Unit = ()
+    }
+    PrivateMessage(
+      postType = "message",
+      messageType = MessageType.PRIVATE,
+      messageId = 1L,
+      senderId = 2L,
+      selfId = selfId,
+      time = 1L,
+      message = text,
+      rawMessage = text,
+      font = 0L,
+      subType = Some(MessageType.SUB_TYPE_FRIEND),
+      sender = SenderInfo(2L),
+      outbound = noop,
+    )
+  }
 }

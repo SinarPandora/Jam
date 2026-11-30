@@ -65,10 +65,15 @@ object SSDLRuleRunner {
                 if (!softRewrite) ZIO.unit
                 else {
                   val refs = context.mutedTexts.toList
-                  if (refs.isEmpty) {
-                    ZIO.succeed(logger.debug(s"软命中步骤$stepId 无参考文案，静默"))
-                  } else {
+                  if (refs.nonEmpty) {
                     ChatFallbackService.shared.maybeRewriteFromSxdl(eventMessage, refs)
+                  } else if (ChatFallbackService.isImmediateTrigger(eventMessage)) {
+                    // 软命中但没收集到「回复」文案（如概率未中）：点名/@/私聊仍走 LLM 兜底，避免静默
+                    ZIO.succeed(
+                      logger.debug(s"软命中步骤$stepId 无参考且为点名触发，回落 LLM 兜底"),
+                    ) *> ChatFallbackService.shared.maybeReply(eventMessage)
+                  } else {
+                    ZIO.succeed(logger.debug(s"软命中步骤$stepId 无参考文案，静默"))
                   }
                 }
               matchCost.stop()
