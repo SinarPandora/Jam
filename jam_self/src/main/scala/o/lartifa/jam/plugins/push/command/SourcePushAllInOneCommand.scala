@@ -1,10 +1,9 @@
 package o.lartifa.jam.plugins.push.command
 
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.ShellLikeCommand
-import o.lartifa.jam.pool.StepPool
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
  * 源推送综合指令
@@ -13,33 +12,33 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2022/6/10 01:06
  */
 object SourcePushAllInOneCommand extends ShellLikeCommand(".订阅", "。订阅") {
-  override def execute(args: List[String])(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] =
+  override def execute(args: List[String])(implicit context: CommandExecuteContext): Task[Unit] =
     args match {
       case Nil =>
-        StepPool.taskToFuture(ListSubscriptionsInChat.execute()).map(_ => ())
+        ListSubscriptionsInChat.execute().unit
       case "列表" :: _ =>
-        StepPool.taskToFuture(ListSubscriptionsInChat.execute()).map(_ => ())
+        ListSubscriptionsInChat.execute().unit
       case cmd :: sourceType :: sourceIdentity :: _ =>
         for {
-          _ <- context.tempVars.updateOrElseSet("sourceType", sourceType)
-          _ <- context.tempVars.updateOrElseSet("sourceIdentity", sourceIdentity)
+          _ <- FutureBridge(context.tempVars.updateOrElseSet("sourceType", sourceType))
+          _ <- FutureBridge(context.tempVars.updateOrElseSet("sourceIdentity", sourceIdentity))
           _ <- cmd match {
-            case "添加" => StepPool.taskToFuture(CreateSubscription.execute())
-            case "删除" => StepPool.taskToFuture(DeleteSubscription.execute())
+            case "添加" => CreateSubscription.execute()
+            case "删除" => DeleteSubscription.execute()
             case "暂停" | "恢复" =>
-              context.tempVars.updateOrElseSet("isPaused", (cmd == "暂停").toString).flatMap { _ =>
-                StepPool.taskToFuture(PauseOrResumeSubscription.execute())
-              }
+              FutureBridge(context.tempVars.updateOrElseSet("isPaused", (cmd == "暂停").toString)) *>
+                PauseOrResumeSubscription.execute()
             case _ =>
-              Future.successful(reply("指令不正确，请发送 .订阅 帮助 查看操作提示"))
+              ZIO.succeed(reply("指令不正确，请发送 .订阅 帮助 查看操作提示"))
           }
         } yield ()
       case _ =>
-        reply("指令格式不正确，请发送 .订阅 帮助 查看操作提示")
-        Future.unit
+        ZIO.succeed {
+          reply("指令格式不正确，请发送 .订阅 帮助 查看操作提示")
+        }
     }
 
-  override def help()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] = Future {
+  override def help()(implicit context: CommandExecuteContext): Task[Unit] = ZIO.succeed {
     reply(
       """[帮助] 源订阅指令
         |添加订阅源（如 B站动态，微博）
