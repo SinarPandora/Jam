@@ -15,3 +15,5 @@
 - Scala 3.9 + `zio-blocks-next-*`：❌ 仍用 ThisBuild `-source:3.0-migration` 且不加 `-experimental` → `given`/`derives` 与 `@experimental` 引用失败 → ✅ 新模块去掉 migration、加 `-experimental`；依赖该模块的 `jam_self` 同样加 `-experimental`
 - jam_self 在 `-source:3.0-migration` 下：❌ 写 `given Conversion[A, B] = ...` 报 `expression expected but '[' found` → ✅ 用 `implicit def a2b(a: A): B` 并加 `import scala.language.implicitConversions`
 - HyLogger 初始化：❌ `ConsoleColoredEnv` 依赖旧 jansi 原生库，Apple Silicon 上 `UnsatisfiedLinkError` → ✅ 用 `ConsoleEnv`
+- `zio.blocks.sql.*`：❌ 写在 `import zio.*` 之前或之后用 `zio.Task` 会解析成 `zio.blocks.sql.zio` → ✅ `import zio.blocks.sql.*` 放最后，Task/Runtime 用 `_root_.zio` 或未限定名；Schema 在 jam_self migration 下用 `implicit val` 不用 `given`
+- Blocks SQL + H2 单测：❌ `OFFSET $n LIMIT $m` 绑定参数报语法错 / `fromUrl` 偶发找不到驱动 → ✅ 分页用已校验的 `SqlLiteral`；`HikariDataSource` + `TransactorZIO.fromDataSource`（对齐生产）

@@ -15,7 +15,7 @@ import o.lartifa.jam.pool.{JamContext, ThreadPools}
 import zio.{Task, ZIO}
 
 import scala.annotation.tailrec
-import scala.concurrent.{ExecutionContext, Future}
+import scala.concurrent.ExecutionContext
 import scala.util.Random
 
 /**
@@ -46,20 +46,23 @@ object SSDLRuleRunner {
           findMatchedStep(eventMessage.message, scanList) match {
             case Some(matcher) =>
               val stepId = matcher.stepId
-              val ssdlTask: Future[Unit] = JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
-                case break: Break =>
-                  logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}")
-                case exception =>
-                  logger.error(exception)
-                  MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-              }.flatMap(_ => JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL")).map(_ => ())
+              val runStep: Task[Unit] =
+                FutureBridge(
+                  JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).recover {
+                    case break: Break =>
+                      logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}")
+                    case exception =>
+                      logger.error(exception)
+                      MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
+                  },
+                ) *> JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL").unit
               matchCost.stop()
               val cost = matchCost.getTotalTimeSeconds
               val captureLog =
                 if (cost < 1) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：小于1s")
                 else if (cost < 4) ZIO.logInfo(s"成功捕获！步骤ID：$stepId，耗时：${cost}s")
                 else ZIO.logWarning(s"成功捕获但耗时较长，请考虑对捕获条件进行优化。步骤ID：$stepId，耗时：${cost}s")
-              captureLog *> FutureBridge(ssdlTask).as(Some(context))
+              captureLog *> runStep.as(Some(context))
             case None =>
               matchCost.stop()
               ZIO.succeed(None)

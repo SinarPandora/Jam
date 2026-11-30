@@ -1,6 +1,5 @@
 package o.lartifa.jam.cool.qq.listener.prehandle
 
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
@@ -30,7 +29,7 @@ object FuckOffMiniApp extends PreHandleTask("替换小程序跳转") {
         true
       }
       if (found) {
-        FutureBridge(JamContext.messagePool.recordAPlaceholder(event, "小程序地址解析并发送")).as(true)
+        JamContext.messagePool.recordAPlaceholder(event, "小程序地址解析并发送").as(true)
       } else {
         ZIO.succeed(true)
       }

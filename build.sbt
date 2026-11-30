@@ -104,6 +104,8 @@ lazy val jam_self = (project in file("jam_self"))
       "com.typesafe.slick" %% "slick" % slickVersion,
       "com.typesafe.slick" %% "slick-codegen" % slickVersion,
       "com.typesafe.slick" %% "slick-hikaricp" % slickVersion,
+      "dev.zio" %% "zio-blocks-next-sql" % zioBlocksVersion,
+      "dev.zio" %% "zio-blocks-next-sql-zio" % zioBlocksVersion,
       "com.h2database" % "h2" % "2.1.212",
       "org.postgresql" % "postgresql" % "42.3.7",
       "org.flywaydb" % "flyway-core" % flywayVersion,

@@ -28,7 +28,7 @@ class GoASleep(name: String) extends JamCronTask(name) {
     val cleanup: Task[Unit] =
       if (period != -1) {
         ZIO.logInfo(s"正在清理超过${period}天的消息记录...") *>
-          FutureBridge(JamContext.messagePool.cleanUpMessage(period)).flatMap { count =>
+          JamContext.messagePool.cleanUpMessage(period).flatMap { count =>
             ZIO.logInfo(s"${count}条消息记录已清理")
           }
       } else ZIO.unit
