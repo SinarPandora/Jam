@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.pool.{JamContext, PersonNotesPool}
 import zio.{Task, ZIO}
 
 import java.security.SecureRandom
@@ -85,5 +85,7 @@ class ChatFallbackService(
 }
 
 object ChatFallbackService {
-  val shared: ChatFallbackService = new ChatFallbackService()
+  val shared: ChatFallbackService = new ChatFallbackService(
+    personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
+  )
 }
