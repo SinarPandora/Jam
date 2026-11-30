@@ -12,7 +12,6 @@ ThisBuild / resolvers += "jitpack" at "https://jitpack.io"
 ThisBuild / Compile / packageDoc / publishArtifact := false
 Global / excludeLintKeys += packageDoc / publishArtifact
 
-val pekkoVersion = "1.1.3"
 val slickVersion = "3.5.2"
 val groovyVersion = "3.0.25"
 val scalatestVersion = "3.2.19"
@@ -100,7 +99,6 @@ lazy val jam_self = (project in file("jam_self"))
     libraryDependencies ++= Seq(
       "org.reflections" % "reflections" % "0.10.2",
       "net.redhogs.cronparser" % "cron-parser-core" % "3.5",
-      "org.apache.pekko" %% "pekko-actor" % pekkoVersion,
       "com.typesafe.slick" %% "slick" % slickVersion,
       "com.typesafe.slick" %% "slick-codegen" % slickVersion,
       "com.typesafe.slick" %% "slick-hikaricp" % slickVersion,
@@ -117,7 +115,6 @@ lazy val jam_self = (project in file("jam_self"))
       "org.freemarker" % "freemarker" % "2.3.31",
       "com.lihaoyi" %% "requests" % "0.9.0",
       "org.json4s" %% "json4s-jackson" % "4.0.7",
-      "com.bladecoder.ink" % "blade-ink" % "1.0.0",
       "com.sksamuel.scrimage" % "scrimage-core" % "4.0.30",
       "com.sksamuel.scrimage" % "scrimage-filters" % "4.0.31",
       "com.github.kokorin.jaffree" % "jaffree" % "0.11.0",
@@ -157,7 +154,6 @@ lazy val jam_self = (project in file("jam_self"))
         (LocalProject("meme_maker_v1") / Compile / packageBin).value,
         (LocalProject("cool_apis") / Compile / packageBin).value,
         (LocalProject("poket_memo") / Compile / packageBin).value,
-        (LocalProject("story_runner") / Compile / packageBin).value,
       )
       jars.map(j => j -> s"plugins/${j.name}")
     },
@@ -188,7 +184,6 @@ lazy val meme_maker = jamPlugin("meme_maker")
 lazy val meme_maker_v1 = jamPlugin("meme_maker_v1")
 lazy val cool_apis = jamPlugin("cool_apis")
 lazy val poket_memo = jamPlugin("poket_memo")
-lazy val story_runner = jamPlugin("story_runner")
 
 lazy val root = (project in file("."))
   .aggregate(
@@ -200,7 +195,6 @@ lazy val root = (project in file("."))
     meme_maker_v1,
     cool_apis,
     poket_memo,
-    story_runner,
   )
   .settings(
     name := "Jam",

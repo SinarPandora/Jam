@@ -14,10 +14,6 @@ trait Tables
     with VariablesTable
     with WebPicturesTable
     with PluginsTable
-    with StoryTable
-    with StoryInstanceTable
-    with StorySaveFileTable
-    with StorySaveInheritTable
     with BwyGroupTable
     with BwyGroupMemberTable
     with BwyNotificationTable
