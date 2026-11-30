@@ -1,5 +1,7 @@
 package o.lartifa.jam.onebot.protocol.api
 
+import o.lartifa.jam.onebot.cq.ForwardExpand
+
 /**
  * 领域出站 Bot API（#38 + #48）：消息 + 群管 + 查询 + NapCat 会实现的旧 `$api` 余面。
  * 不含 cookies/csrf/restart/录音/匿名/VIP。Lambda `$api` 与 `JamContext.apiClient` 均绑此表面。
@@ -14,6 +16,11 @@ trait BotApi {
   def sendGroupMsg(groupId: Long, message: String, autoEscape: Boolean = false): Long
   def deleteMsg(messageId: Long): Unit
   def getMsg(messageId: Long): Option[StoredMessage]
+  /**
+   * 展开合并转发（NapCat / OneBot `get_forward_msg`）。
+   * @param id CQ:forward 的 id（部分实现也接受 message_id）
+   */
+  def getForwardMsg(id: String): List[ForwardExpand.Node]
   def sendLike(userId: Long, times: Long = 1L): Unit
 
   // --- 群管 ---
