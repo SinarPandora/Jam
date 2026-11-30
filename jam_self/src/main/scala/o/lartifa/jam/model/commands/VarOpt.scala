@@ -1,7 +1,6 @@
 package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.common.exception.{ExecutionException, VarNotFoundException}
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.commands.VarOpt.Operation
 import o.lartifa.jam.model.{CommandExecuteContext, VarKey}
 import zio.Task
@@ -27,13 +26,13 @@ case class VarOpt(varKey: VarKey, opt: Operation, template: RenderStrTemplate) e
   override def execute()(implicit context: CommandExecuteContext): Task[String] =
     template.execute().flatMap { value =>
       if (opt == VarOpt.SET) {
-        FutureBridge(varKey.updateOrElseSet(value)).as(value)
+        varKey.updateOrElseSet(value).as(value)
       } else {
         Try(BigDecimal(value)).getOrElse(throw ExecutionException("试图使用非数字进行加减乘除"))
-        FutureBridge(varKey.query).flatMap { queried =>
+        varKey.query.flatMap { queried =>
           val originValue = queried.getOrElse(throw VarNotFoundException(varKey.name))
           Try(BigDecimal(originValue)).getOrElse(throw ExecutionException("变量的原始值不为数字"))
-          FutureBridge(varKey.update(operate(originValue, value))).as(value)
+          varKey.update(operate(originValue, value)).as(value)
         }
       }
     }

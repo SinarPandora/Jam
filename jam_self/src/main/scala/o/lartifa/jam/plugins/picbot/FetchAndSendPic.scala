@@ -2,16 +2,15 @@ package o.lartifa.jam.plugins.picbot
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.EventMessageHelper.*
-import o.lartifa.jam.common.util.{FutureBridge, MasterUtil}
+import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.plugins.picbot.FetchAndSendPic.logger
 import o.lartifa.jam.pool.JamContext
-import zio.Task
+import zio.{Task, ZIO}
 
-import scala.concurrent.Future
 import scala.util.{Failure, Try}
 
 /**
@@ -22,33 +21,30 @@ import scala.util.{Failure, Try}
  */
 case class FetchAndSendPic(amount: Int) extends Command[Unit] {
 
-  override def execute()(implicit context: CommandExecuteContext): Task[Unit] = {
-    implicit val exec: scala.concurrent.ExecutionContext = context.executionContext
-    FutureBridge {
-      for {
-        lastId <- CONFIG_ID.queryOrElseUpdate("0").map(_.toInt)
-        result <- PictureUtil.getPictureById(lastId, amount)
-        _ <- result match {
-          case Nil =>
+  override def execute()(implicit context: CommandExecuteContext): Task[Unit] =
+    for {
+      lastId <- CONFIG_ID.queryOrElseUpdate("0").map(_.toInt)
+      result <- PictureUtil.getPictureById(lastId, amount)
+      _ <- result match {
+        case Nil =>
+          ZIO.attempt {
             context.eventMessage.respond("色图用光光啦~")
             val name = context.eventMessage.senderNickName
             MasterUtil.notifyMaster(s"%s，${name}已经把色图用光了，太强了。。（${context.eventMessage.senderId}）")
-            Future.unit
-          case head :: Nil =>
-            CONFIG_ID.update((lastId + 1).toString).map { _ =>
-              sendPic(head)
+          }
+        case head :: Nil =>
+          CONFIG_ID.update((lastId + 1).toString).map { _ =>
+            sendPic(head)
+          }
+        case list =>
+          CONFIG_ID.update((lastId + amount).toString).map { _ =>
+            list.foreach { record =>
+              sendPic(record)
+              Thread.sleep(1000)
             }
-          case list =>
-            CONFIG_ID.update((lastId + amount).toString).map { _ =>
-              list.foreach { record =>
-                sendPic(record)
-                Thread.sleep(1000)
-              }
-            }
-        }
-      } yield ()
-    }
-  }
+          }
+      }
+    } yield ()
 
   def sendPic(record: Tables.WebPicturesRow)(implicit context: CommandExecuteContext): Unit =
     record.base64Data match {

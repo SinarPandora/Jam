@@ -1,6 +1,5 @@
 package o.lartifa.jam.plugins.push.command
 
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.ShellLikeCommand
 import zio.{Task, ZIO}
@@ -20,13 +19,13 @@ object SourcePushAllInOneCommand extends ShellLikeCommand(".订阅", "。订阅"
         ListSubscriptionsInChat.execute().unit
       case cmd :: sourceType :: sourceIdentity :: _ =>
         for {
-          _ <- FutureBridge(context.tempVars.updateOrElseSet("sourceType", sourceType))
-          _ <- FutureBridge(context.tempVars.updateOrElseSet("sourceIdentity", sourceIdentity))
+          _ <- context.tempVars.updateOrElseSet("sourceType", sourceType)
+          _ <- context.tempVars.updateOrElseSet("sourceIdentity", sourceIdentity)
           _ <- cmd match {
             case "添加" => CreateSubscription.execute()
             case "删除" => DeleteSubscription.execute()
             case "暂停" | "恢复" =>
-              FutureBridge(context.tempVars.updateOrElseSet("isPaused", (cmd == "暂停").toString)) *>
+              context.tempVars.updateOrElseSet("isPaused", (cmd == "暂停").toString).unit *>
                 PauseOrResumeSubscription.execute()
             case _ =>
               ZIO.succeed(reply("指令不正确，请发送 .订阅 帮助 查看操作提示"))

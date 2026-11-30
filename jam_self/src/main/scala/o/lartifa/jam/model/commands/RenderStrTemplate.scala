@@ -1,7 +1,6 @@
 package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.common.exception.VarNotFoundException
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.{CommandExecuteContext, VarKey}
 import zio.{Task, ZIO}
 
@@ -13,7 +12,7 @@ case class RenderStrTemplate(template: String, varKeys: Seq[VarKey] = Seq()) ext
   override def execute()(implicit context: CommandExecuteContext): Task[String] =
     if (isPlainString) ZIO.succeed(template)
     else {
-      ZIO.foreach(varKeys)(k => FutureBridge(k.query).map(k -> _)).map { pairs =>
+      ZIO.foreach(varKeys)(k => k.query.map(k -> _)).map { pairs =>
         val vars: Seq[String] = pairs.map { case (name, opt) => opt.getOrElse(throw VarNotFoundException(name)) }
         template.format(vars*)
       }

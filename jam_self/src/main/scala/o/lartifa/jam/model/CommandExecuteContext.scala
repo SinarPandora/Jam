@@ -26,7 +26,7 @@ case class CommandExecuteContext(var eventMessage: ChatMessage, vars: DBVarPool,
                                  var lastResult: Option[String] = None,
                                  var exitCode: ExitCode = ExitCodes.Finish) {
   // 懒加载的临时变量池
-  lazy val tempVars: TempVarPool = new TempVarPool(eventMessage, startTime)(executionContext)
+  lazy val tempVars: TempVarPool = new TempVarPool(eventMessage, startTime)
 
   /**
    * 当前聊天会话的信息

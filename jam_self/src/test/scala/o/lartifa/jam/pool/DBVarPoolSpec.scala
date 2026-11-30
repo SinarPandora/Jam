@@ -9,6 +9,7 @@ import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
+import zio.{Task, Unsafe}
 
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -17,7 +18,7 @@ import scala.concurrent.{Await, ExecutionContext, Future}
 import zio.blocks.sql.SqlDialect
 
 /**
- * #43：DBVarPool 窄竖切——Blocks SQL 存储，对外仍 Future（H2 + Hikari）。
+ * #43：DBVarPool 窄竖切——Blocks SQL 存储 + Task 接口（H2 + Hikari）。
  *
  * Docs: https://zioblocks.com/guides/sql-from-zio.md
  */
@@ -38,7 +39,10 @@ class DBVarPoolSpec extends AnyFlatSpec with Matchers {
     ): Unit = ()
   }
 
-  private def await[A](f: Future[A]): A = Await.result(f, 10.seconds)
+  private def await[A](task: Task[A]): A =
+  Unsafe.unsafe { implicit u =>
+    zio.Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
+  }
 
   private def privateMsg(senderId: Long = 10001L): PrivateMessage =
     PrivateMessage(

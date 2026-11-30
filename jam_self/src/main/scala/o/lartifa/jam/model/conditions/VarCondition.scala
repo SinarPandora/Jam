@@ -4,8 +4,8 @@ import o.lartifa.jam.common.exception.{ExecutionException, VarNotFoundException}
 import o.lartifa.jam.model.commands.RenderStrTemplate
 import o.lartifa.jam.model.conditions.VarCondition.Op
 import o.lartifa.jam.model.{CommandExecuteContext, VarKey}
+import zio.Task
 
-import scala.concurrent.{ExecutionContext, Future}
 import scala.util.Try
 
 /**
@@ -18,11 +18,11 @@ case class VarCondition(varKey: VarKey, op: Op, template: RenderStrTemplate) ext
 
   import VarCondition._
 
-  override def isMatched(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] =
+  override def isMatched(implicit context: CommandExecuteContext): Task[Boolean] =
     for {
       queried <- varKey.query
       paramValue = queried.getOrElse(throw VarNotFoundException(varKey))
-      comparedValue <- o.lartifa.jam.pool.StepPool.taskToFuture(template.execute())
+      comparedValue <- template.execute()
     } yield VarCondition.compare(op, paramValue, comparedValue)
 }
 
