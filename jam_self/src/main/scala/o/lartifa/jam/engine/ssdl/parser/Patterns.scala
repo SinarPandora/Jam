@@ -156,10 +156,6 @@ object Patterns {
     val breakDirectly: String = "立刻打断"
     // 视为未捕获指令
     val breakAsUnMatched: String = "打断视为未捕获"
-    // 列出可用模型指令
-    val listAIModels: String = "列出可用模型"
-    // 坠梦指令
-    val dropInDream: Regex = """(坠入梦境|联想回复)%\{(?<dream>.+?)}%""".r
     // 运行 Lambda 指令
     val runLambda: Regex = """([Ll]ambda|λ|=>)<(?<scriptPath>.+?)>(?<args>[(（].+?[)）])?""".r
     // Lambda 参数

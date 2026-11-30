@@ -16,7 +16,7 @@ class InteractivePromiseAskSpec extends AnyFlatSpec with Matchers {
     def apply(session: InteractiveSession, event: ChatMessage): Unit = ()
   }
 
-  "InteractiveSessionHub.register" should "return a live session without ExtraActor" in {
+  "InteractiveSessionHub.register" should "return a live session" in {
     val sender = SpecificSender.privateOf(20001L)
     val session = InteractiveSessionHub.register(sender, noopFn)
     InteractiveSessionHub.search(sender) shouldBe Some(session)
