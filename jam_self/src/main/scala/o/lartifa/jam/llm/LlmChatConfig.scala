@@ -75,7 +75,12 @@ object LlmChatConfig extends Reloadable {
       LlmChatConfig(
         enabled = conf.getBooleanOrElse("enabled", default = false),
         baseUrl = conf.getStringOrElse("base_url", "https://api.openai.com/v1").stripSuffix("/"),
-        apiKey = conf.getStringOrElse("api_key", ""),
+        // 生产可用环境变量 JAM_LLM_API_KEY / OPENAI_API_KEY，避免密钥进 SXDL 仓库
+        apiKey = sys.env
+          .get("JAM_LLM_API_KEY")
+          .orElse(sys.env.get("OPENAI_API_KEY"))
+          .filter(_.nonEmpty)
+          .getOrElse(conf.getStringOrElse("api_key", "")),
         model = conf.getStringOrElse("model", "gpt-4o-mini"),
         persona = conf.getStringOrElse(
           "persona",
