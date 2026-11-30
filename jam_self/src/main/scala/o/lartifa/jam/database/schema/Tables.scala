@@ -19,10 +19,7 @@ trait Tables
     with BwyNotificationTable
     with BwyProjectTable
     with BwyGroupProjectTable
-    with BwySessionHistoryTable
-    with SourceObserverTable
-    with SourceSubscriberTable
-    with SourcePushHistoryTable {
+    with BwySessionHistoryTable {
   val profile: slick.jdbc.JdbcProfile
 
   import profile.api.*

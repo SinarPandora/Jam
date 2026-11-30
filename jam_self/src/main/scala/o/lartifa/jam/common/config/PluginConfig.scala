@@ -3,8 +3,6 @@ package o.lartifa.jam.common.config
 import com.typesafe.config.Config
 import o.lartifa.jam.common.exception.ParseFailException
 
-import scala.jdk.CollectionConverters.*
-
 /**
  * 插件配置
  *
@@ -14,14 +12,6 @@ import scala.jdk.CollectionConverters.*
 object PluginConfig extends Reloadable {
   case class PicBot(pixivProxy: String, apiBatchSize: Int)
   case class FlipRepeatPicture(useFFMpeg: Boolean, ffmpegPath: String, useRandomFilter: Boolean)
-  case class SourcePush
-  (
-    templateDir: String,
-    browserPath: String,
-    renderPath: String,
-    scanFrequency: Int,
-    templateMapping: Map[String, String]
-  )
   case class PreHandle
   (
     runTaskAsync: Boolean,
@@ -64,17 +54,6 @@ object PluginConfig extends Reloadable {
           runTaskAsync = config.getBooleanOrElse("post_handle.run_task_async", default = true),
           enabledTasks = config.getStringListOrElse("post_handle.enabled_tasks", List())
         ),
-        sourcePush = SourcePush(
-          templateDir = config.getStringOrElse("source_push.template_dir", "../conf/sxdl/template"),
-          browserPath = config.getStringOrElse("source_push.browser_path", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"),
-          renderPath = config.getStringOrElse("source_push.render_path", "node-html-to-image-cli.cmd"),
-          scanFrequency = config.getIntOrElse("source_push.scan_frequency", 3),
-          templateMapping = config.getConfig("source_push.template_mapping")
-            .entrySet().asScala
-            .map(it => it.getKey.replace("\"", "") ->
-              it.getValue.render().replace("\"", ""))
-            .toMap
-        )
       ))
   }
 }
@@ -86,5 +65,4 @@ case class PluginConfig
   picBot: PicBot,
   preHandle: PreHandle,
   postHandle: PostHandle,
-  sourcePush: SourcePush
 )

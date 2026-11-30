@@ -9,7 +9,6 @@ import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.plugins.lambda.RunLambda
 import o.lartifa.jam.plugins.picbot.*
-import o.lartifa.jam.plugins.push.command.SourcePushAllInOneCommand
 import o.lartifa.jam.pool.JamContext
 
 import java.util.concurrent.TimeUnit
@@ -62,7 +61,7 @@ object CommandParser extends Parser {
         // 包含类模式放在后边
         parseDoNoting _, parseGroupWholeBan _, parseGroupWholeUnBan _, parseShowPicInfo _,
         parseQQDice _, parseQQRPS _, parseShake _, parseBreakDirectly _, parseBreakAsUnMatched _,
-        parseConfigSourcePush _, parseWhatICanDo _) ++
+        parseWhatICanDo _) ++
       contains
   }
 
@@ -680,13 +679,4 @@ object CommandParser extends Parser {
     })
   }
 
-  /**
-   * 配置源订阅
-   *
-   * @param string  待解析字符串
-   * @param context 解析引擎上下文
-   * @return 解析结果
-   */
-  private def parseConfigSourcePush(string: String, context: ParseEngineContext): Option[SourcePushAllInOneCommand.type] =
-    if (string.contains(CommandPattern.configSourcePush)) Some(SourcePushAllInOneCommand) else None
 }

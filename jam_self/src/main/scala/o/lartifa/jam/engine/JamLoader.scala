@@ -19,7 +19,6 @@ import o.lartifa.jam.model.tasks.SimpleTask
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Step}
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.plugins.lambda.runner.ScriptRunner
-import o.lartifa.jam.plugins.push.scanner.SourceScanTask
 import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.{CronTaskPool, JamContext, StepPool}
 import o.lartifa.jam.common.config.JSONConfig.formats
@@ -70,7 +69,6 @@ object JamLoader {
       _ <- JamPluginLoader.initJamPluginSystems()
       _ = JamContext.cronTaskPool.getAndSet(CronTaskPool().autoRefreshTaskDefinition())
       _ <- initSXDL()
-      _ = SourceScanTask.init()
       _ <- BehaviorInitializer.init()
       _ <- BanList.loadBanList()
     } yield {
@@ -98,7 +96,6 @@ object JamLoader {
         JamContext.cronTaskPool.get().autoRefreshTaskDefinition()
         for {
           _ <- BehaviorInitializer.init()
-          _ = SourceScanTask.init()
           _ <- initSXDL()
         } yield {
           runBootTasks()
