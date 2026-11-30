@@ -14,6 +14,7 @@ import java.security.SecureRandom
  */
 class ChatFallbackService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
+  embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   debouncer: ChatDebouncer = ChatDebouncer.shared,
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
@@ -54,19 +55,17 @@ class ChatFallbackService(
 
   private def runReply(event: ChatMessage, c: LlmChatConfig): Task[Unit] = {
     val chat = ChatInfo(event)
+    val currentText = Option(event.message).getOrElse("")
     for {
       history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
       hist = history.filterNot(_.messageId == event.messageId)
-      expr <-
-        if (c.useExpression)
-          ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
-        else ZIO.succeed("")
+      expr <- loadExpressionHabits(chat, currentText, c)
       jargon <-
         if (c.useJargon)
           ExpressionJargonPool.shared.matchJargonHints(
             chat,
-            hist.map(_.message) :+ Option(event.message).getOrElse(""),
+            hist.map(_.message) :+ currentText,
           )
         else ZIO.succeed("")
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
@@ -82,9 +81,7 @@ class ChatFallbackService(
       )
       reply <- client.complete(prompt.system, prompt.user)
       cleaned = sanitizeReply(reply)
-      emoji <-
-        if (cleaned.isEmpty || !c.appendEmoji) ZIO.succeed(None)
-        else SemanticEmojiPool.shared.pickForText(cleaned)
+      emoji <- pickEmoji(cleaned, c)
       outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)
       _ <-
         if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
@@ -93,6 +90,46 @@ class ChatFallbackService(
             JamContext.messagePool.recordAPlaceholder(event, "LLM闲聊兜底").unit
     } yield ()
   }
+
+  private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
+    if (!c.useExpression) ZIO.succeed("")
+    else if (c.useVectorExpression && c.embeddingModel.nonEmpty && queryText.nonEmpty) {
+      embedder
+        .embed(queryText)
+        .flatMap { vec =>
+          val lit = PgVectorLiteral.fromFloats(vec)
+          val maxDist = 1.0 - c.vectorMinScore
+          ExpressionJargonPool.shared
+            .sampleExpressionHabitsByVector(chat, lit, c.expressionSampleSize, maxDist)
+            .flatMap { hit =>
+              if (hit.nonEmpty) ZIO.succeed(hit)
+              else ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
+            }
+        }
+        .catchAll { err =>
+          ZIO.succeed(logger.debug(s"表达向量召回失败，回落采样：${err.getMessage}")) *>
+            ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
+        }
+    } else ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
+
+  private def pickEmoji(cleaned: String, c: LlmChatConfig): Task[Option[String]] =
+    if (cleaned.isEmpty || !c.appendEmoji) ZIO.succeed(None)
+    else if (c.useVectorEmoji && c.embeddingModel.nonEmpty) {
+      embedder
+        .embed(cleaned)
+        .flatMap { vec =>
+          val lit = PgVectorLiteral.fromFloats(vec)
+          val maxDist = 1.0 - c.vectorMinScore
+          SemanticEmojiPool.shared.pickByVector(lit, maxDist).flatMap {
+            case some @ Some(_) => ZIO.succeed(some)
+            case None => SemanticEmojiPool.shared.pickForText(cleaned)
+          }
+        }
+        .catchAll { err =>
+          ZIO.succeed(logger.debug(s"表情向量召回失败，回落关键词：${err.getMessage}")) *>
+            SemanticEmojiPool.shared.pickForText(cleaned)
+        }
+    } else SemanticEmojiPool.shared.pickForText(cleaned)
 
   private def sanitizeReply(raw: String): String =
     raw

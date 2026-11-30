@@ -16,5 +16,6 @@
 - jam_self 在 `-source:3.0-migration` 下：❌ 写 `given Conversion[A, B] = ...` 报 `expression expected but '[' found` → ✅ 用 `implicit def a2b(a: A): B` 并加 `import scala.language.implicitConversions`
 - HyLogger 初始化：❌ `ConsoleColoredEnv` 依赖旧 jansi 原生库，Apple Silicon 上 `UnsatisfiedLinkError` → ✅ 用 `ConsoleEnv`
 - `zio.blocks.sql.*`：❌ 写在 `import zio.*` 之前或之后用 `zio.Task` 会解析成 `zio.blocks.sql.zio` → ✅ `import zio.blocks.sql.*` 放最后，Task/Runtime 用 `_root_.zio` 或未限定名；Schema 在 jam_self migration 下用 `implicit val` 不用 `given`
+- Blocks SQL 查询结果类型：❌ 在已 `import zio.blocks.sql.*` 的同文件写 `Schema.derived` companion → 遮蔽 `zio.blocks` / 与 `DbCodec.derived` 歧义 → ✅ Record/`*Hit` 放到 `database` 包单独文件
 - Blocks SQL + H2 单测：❌ `OFFSET $n LIMIT $m` 绑定参数报语法错 / `fromUrl` 偶发找不到驱动 → ✅ 分页用已校验的 `SqlLiteral`；`HikariDataSource` + `TransactorZIO.fromDataSource`（对齐生产）
 - H2 + `variables` 表：❌ 列名 `value`/`type` 在 MODE=PostgreSQL 下是关键字，且 `sql"""..."type"..."""` 会变成 `""type""` → ✅ JDBC 直跑 DDL；URL 加 `NON_KEYWORDS=VALUE,TYPE`；业务 SQL 与 Flyway 一样不写引号
