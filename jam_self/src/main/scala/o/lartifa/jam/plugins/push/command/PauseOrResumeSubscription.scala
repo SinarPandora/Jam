@@ -1,12 +1,10 @@
 package o.lartifa.jam.plugins.push.command
 
-import o.lartifa.jam.database.BlocksSqlFutures
+import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import zio.{Task, ZIO}
 import zio.blocks.sql.*
-
-import scala.concurrent.Future
 
 /**
  * 暂停或恢复订阅
@@ -26,24 +24,19 @@ object PauseOrResumeSubscription extends Command[Unit] {
       isPausedOpt <- context.tempVars.get("isPaused")
       _ <- (sourceTypeOpt, sourceIdentityOpt, isPausedOpt) match {
         case (Some(sourceType), Some(sourceIdentity), Some(isPausedStr)) =>
-          ZIO.fromFuture(implicit ec =>
-            getSubscriber(sourceType, sourceIdentity, context.chatInfo).flatMap {
-              case Some(subscriber) =>
-                val isPaused = isPausedStr.toBoolean
-                BlocksSqlFutures.toFuture {
-                  BlocksSqlFutures.transactor.connect {
-                    sql"""
-                      UPDATE source_subscriber SET is_paused = $isPaused WHERE id = ${subscriber.id}
-                    """.update
-                  }.map { _ =>
-                    reply(if (isPaused) "已暂停订阅⏸" else "已恢复订阅▶️")
-                  }
-                }
-              case None =>
-                reply(Prompts.SubscriptionNotExist)
-                Future.unit
-            },
-          )
+          getSubscriber(sourceType, sourceIdentity, context.chatInfo).flatMap {
+            case Some(subscriber) =>
+              val isPaused = isPausedStr.toBoolean
+              BlocksSql.sharedTransactor.connect {
+                sql"""
+                  UPDATE source_subscriber SET is_paused = $isPaused WHERE id = ${subscriber.id}
+                """.update
+              }.map { _ =>
+                reply(if (isPaused) "已暂停订阅⏸" else "已恢复订阅▶️")
+              }
+            case None =>
+              ZIO.succeed(reply(Prompts.SubscriptionNotExist))
+          }
         case _ => ZIO.unit
       }
     } yield ()
