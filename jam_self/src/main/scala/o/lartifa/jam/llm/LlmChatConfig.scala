@@ -1,10 +1,12 @@
 package o.lartifa.jam.llm
 
 import com.typesafe.config.Config
-import o.lartifa.jam.common.config.{DynamicConfigLoader, Reloadable}
+import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path, Paths}
 import scala.util.Try
 
 /**
@@ -83,10 +85,7 @@ object LlmChatConfig extends Reloadable {
           .filter(_.nonEmpty)
           .getOrElse(conf.getStringOrElse("api_key", "")),
         model = conf.getStringOrElse("model", "deepseek-flash"),
-        persona = conf.getStringOrElse(
-          "persona",
-          "你是群里的机器人，说话要像真人闲聊：短、口语、一次只接一个话题。不要用 markdown，不要列点，不要长篇大论。",
-        ),
+        persona = resolvePersona(conf),
         contextSize = math.max(1, conf.getIntOrElse("context_size", 12)),
         temperature = conf.getDoubleOrElse("temperature", 0.85),
         timeoutMs = math.max(1000, conf.getIntOrElse("timeout_ms", 20000)),
@@ -109,6 +108,38 @@ object LlmChatConfig extends Reloadable {
         autoLearnJargon = conf.getBooleanOrElse("auto_learn_jargon", default = true),
       ),
     )
+  }
+
+  private val DefaultPersona: String =
+    "你是群里的机器人，说话要像真人闲聊：短、口语、一次只接一个话题。不要用 markdown，不要列点，不要长篇大论。"
+
+  /**
+   * 优先读 `persona_file`（相对 jam_config.conf 所在目录，或绝对路径），
+   * 方便长人设用 markdown 维护，避免 HOCON 多行双引号炸解析。
+   */
+  private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String = {
+    val fileRef = conf.getStringOrElse("persona_file", "").trim
+    if (fileRef.nonEmpty) {
+      val path = resolvePersonaPath(fileRef, jamConfigPath)
+      if (!Files.isRegularFile(path)) {
+        throw ParseFailException(s"llm_chat.persona_file 不存在：$path")
+      }
+      val text = Files.readString(path, StandardCharsets.UTF_8).trim
+      if (text.isEmpty) throw ParseFailException(s"llm_chat.persona_file 为空：$path")
+      text
+    } else {
+      conf.getStringOrElse("persona", DefaultPersona)
+    }
+  }
+
+  private[llm] def resolvePersonaPath(fileRef: String, jamConfigPath: String): Path = {
+    val refPath = Paths.get(fileRef)
+    if (refPath.isAbsolute) refPath.normalize()
+    else {
+      val base = Paths.get(jamConfigPath).toAbsolutePath.getParent
+      if (base == null) refPath.toAbsolutePath.normalize()
+      else base.resolve(fileRef).normalize()
+    }
   }
 
   private def readFocusGroups(conf: Config): List[List[String]] = {
