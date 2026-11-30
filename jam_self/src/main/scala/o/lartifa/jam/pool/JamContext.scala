@@ -1,7 +1,5 @@
 package o.lartifa.jam.pool
 
-import org.apache.pekko.actor.ActorSystem
-import o.lartifa.jam.common.config.botConfigFile
 import o.lartifa.jam.common.util.LoggerFactory
 import o.lartifa.jam.onebot.JamBot
 import o.lartifa.jam.onebot.ZioRuntime
@@ -27,7 +25,6 @@ object JamContext {
   val loggerFactory: AtomicReference[LoggerFactory] = new AtomicReference[LoggerFactory]()
   val messagePool: MessagePool = new MessagePool()
   val outbound: AtomicReference[OutboundGateway] = new AtomicReference[OutboundGateway]()
-  val actorSystem: ActorSystem = ActorSystem("System", config = botConfigFile)
 
   private var httpApi: () => BotApi = _
   private val zioRuntimeInstalled: AtomicBoolean = new AtomicBoolean(false)
