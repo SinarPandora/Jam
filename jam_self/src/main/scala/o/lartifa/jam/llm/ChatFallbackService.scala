@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
-import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool}
+import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
 import zio.{Task, ZIO}
 
 import java.security.SecureRandom
@@ -80,10 +80,14 @@ class ChatFallbackService(
       )
       reply <- client.complete(prompt.system, prompt.user)
       cleaned = sanitizeReply(reply)
+      emoji <-
+        if (cleaned.isEmpty || !c.appendEmoji) ZIO.succeed(None)
+        else SemanticEmojiPool.shared.pickForText(cleaned)
+      outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)
       _ <-
         if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
         else
-          ZIO.attempt(event.respond(cleaned)).unit *>
+          ZIO.attempt(event.respond(outbound)).unit *>
             JamContext.messagePool.recordAPlaceholder(event, "LLM闲聊兜底").unit
     } yield ()
   }
