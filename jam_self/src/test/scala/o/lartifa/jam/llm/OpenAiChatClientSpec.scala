@@ -20,6 +20,9 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       replyFrequency = 100,
       immediateOnAt = true,
       immediateOnPrivate = true,
+      useExpression = true,
+      useJargon = true,
+      expressionSampleSize = 3,
     ),
   )
 
