@@ -72,6 +72,7 @@ object JamLoader {
       _ <- BanList.loadBanList()
     } yield {
       ScriptRunner.init()
+      o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
       runBootTasks()
       o.lartifa.jam.onebot.OneBotInbound.resetMessageHandler()
       o.lartifa.jam.cool.qq.command.MasterCommandShell.register(MasterCommands.commands)
@@ -98,6 +99,7 @@ object JamLoader {
         _ <- BehaviorInitializer.init()
         _ <- initSXDL()
       } yield {
+        o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
         runBootTasks()
         JamContext.initLock.getAndSet(false)
         MasterUtil.notifyAndLog("加载完毕！")
