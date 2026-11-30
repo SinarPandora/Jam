@@ -19,4 +19,17 @@ class FocusGroupsSpec extends AnyFlatSpec with Matchers {
   it should "return empty when chat not in any group" in {
     FocusGroups.peersOf(ChatInfo(MessageType.PRIVATE, 1L), List(List("group_2", "private_3"))) shouldBe Nil
   }
+
+  "FocusGroups.membersOf" should "include self" in {
+    val groups = List(List("group_100", "private_200"))
+    val members = FocusGroups.membersOf(ChatInfo(MessageType.GROUP, 100L), groups)
+    members.map(_.serialize).toSet shouldBe Set("group_100", "private_200")
+  }
+
+  "FocusGroups.scopeKey" should "be stable regardless of member order" in {
+    val a = List(ChatInfo(MessageType.GROUP, 1L), ChatInfo(MessageType.PRIVATE, 2L))
+    val b = List(ChatInfo(MessageType.PRIVATE, 2L), ChatInfo(MessageType.GROUP, 1L))
+    FocusGroups.scopeKey(a) shouldBe FocusGroups.scopeKey(b)
+    FocusGroups.scopeKey(a) should startWith("focus:")
+  }
 }
