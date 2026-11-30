@@ -190,7 +190,12 @@ class ChatFallbackService(
         if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
         else
           ZIO.attempt(event.respond(outbound)).unit *>
-            JamContext.messagePool.recordAPlaceholder(event, placeholder).unit
+            JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
+            PersonMemoryService.shared
+              .observeAfterReply(event, justSaid, cleaned)
+              .catchAll { err =>
+                ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
+              }
     } yield ()
   }
 
