@@ -6,6 +6,8 @@ import o.lartifa.jam.onebot.domain.{GroupMessage, PrivateMessage}
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.JamContext
 
+import zio.{Task, ZIO}
+
 import scala.concurrent.{ExecutionContext, Future}
 import scala.language.implicitConversions
 
@@ -72,15 +74,14 @@ trait ReplyToFriend {
    * 私聊：QQ 昵称
    *
    * @param context 指令上下文
-   * @param exec    执行上下文
    * @return 昵称
    */
-  protected def senderNickName(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[String] =
+  protected def senderNickName(implicit context: CommandExecuteContext): Task[String] =
     context.eventMessage match {
       case _: GroupMessage =>
         context.tempVars.get("对方群昵称").flatMap {
-          case Some(value) => Future.successful(value)
-          case None => context.tempVars.get("对方昵称").map(_.getOrElse("这个人"))
+          case Some(value) => ZIO.succeed(value)
+          case None        => context.tempVars.get("对方昵称").map(_.getOrElse("这个人"))
         }
       case _: PrivateMessage =>
         context.tempVars.get("对方昵称").map(_.getOrElse("你"))

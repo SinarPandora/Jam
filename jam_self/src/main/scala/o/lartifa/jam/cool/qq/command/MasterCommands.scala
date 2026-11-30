@@ -41,50 +41,29 @@ object MasterCommands {
 
   private object ListVariable extends MasterEverywhereCommand("列出变量") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
       JamContext.variablePool.listAll().map { rows =>
-              val result: String = rows.sortBy(_.chatId).map(row => s"ID：${row.chatId}，变量名：${row.name}，值：${row.value}").mkString("\n")
-              if ("" == result) chat.respond("当前会话没有变量哦")
-              result
-            }
-        }
-    }
+        val result: String = rows.sortBy(_.chatId).map(row => s"ID：${row.chatId}，变量名：${row.name}，值：${row.value}").mkString("\n")
+        if ("" == result) chat.respond("当前会话没有变量哦")
+        result
+      }
+  }
 
   private object ClearVariableInChat extends MasterEverywhereCommand("清空变量", "清理变量") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      JamContext.variablePool.cleanAllInChat(chat).map(_ => "我已经把它们忘掉啦！")
-        }
-    }
+      JamContext.variablePool.cleanAllInChat(chat).as("我已经把它们忘掉啦！")
+  }
 
   private object SetVariable extends MasterEverywhereCommand("设置变量") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      Future.unit.flatMap { _ =>
-              if (args.size != 2) {
-                Future.successful("？")
-              } else {
-                val name = args.head
-                val value = args(1)
-                JamContext.variablePool.updateOrElseSet(name, value)(CommandExecuteContext(chat)).map(_ => "变量设置成功！")
-              }
-            }
-        }
-    }
+      if (args.size != 2) ZIO.succeed("？")
+      else JamContext.variablePool.updateOrElseSet(args.head, args(1))(CommandExecuteContext(chat)).as("变量设置成功！")
+  }
 
   private object RemoveVariable extends MasterEverywhereCommand("删除变量") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
-      Future.unit.flatMap { _ =>
-              if (args.isEmpty) {
-                Future.successful("？？")
-              } else {
-                val name = args.head
-                JamContext.variablePool.delete(name)(CommandExecuteContext(chat)).map(_ => "变量删除成功！")
-              }
-            }
-        }
-    }
+      if (args.isEmpty) ZIO.succeed("？？")
+      else JamContext.variablePool.delete(args.head)(CommandExecuteContext(chat)).as("变量删除成功！")
+  }
 
   private object ReloadSSDL extends MasterEverywhereCommand("重新解析", "R") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -198,78 +177,80 @@ object MasterCommands {
     }
 
   private object BanChat extends MasterEverywhereCommand("禁止", "ban") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            if (args.isEmpty) {
-              val chatInfo@ChatInfo(chatType, chatId) = ChatInfo(chat)
-              (if (chatType == GlobalConstant.MessageType.PRIVATE) {
-                BanList.user.add(chatId)
-                JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
-              } else {
-                BanList.group.add(chatId)
-                JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
-              }).map(_ => s"已屏蔽当前会话：$chatInfo")
-            } else if (args.size == 2) {
-              Try(args(1).toLong) match {
-                case Failure(_) =>
-                  Future.successful("请输入正确的QQ号")
-                case Success(value) =>
-                  (if (args.head == "群") {
-                    BanList.group.add(value)
-                    JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
-                  } else {
-                    BanList.user.add(value)
-                    JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
-                  }).map(_ => s"已屏蔽会话：$value")
-              }
-            } else {
-              Future.successful(
-                """请输入正确的指令格式，示例：
-                  |屏蔽当前会话：!ban
-                  |屏蔽指定群聊：!ban 群 12345678
-                  |屏蔽指定用户：!ban 用户 12345678
-                  |列出禁言列表：!ban_list""".stripMargin)
-            }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) {
+        val chatInfo @ ChatInfo(chatType, chatId) = ChatInfo(chat)
+        val persist =
+          if (chatType == GlobalConstant.MessageType.PRIVATE) {
+            BanList.user.add(chatId)
+            JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
+          } else {
+            BanList.group.add(chatId)
+            JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
           }
+        persist.as(s"已屏蔽当前会话：$chatInfo")
+      } else if (args.size == 2) {
+        Try(args(1).toLong) match {
+          case Failure(_) => ZIO.succeed("请输入正确的QQ号")
+          case Success(value) =>
+            val persist =
+              if (args.head == "群") {
+                BanList.group.add(value)
+                JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
+              } else {
+                BanList.user.add(value)
+                JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
+              }
+            persist.as(s"已屏蔽会话：$value")
         }
-    }
+      } else {
+        ZIO.succeed(
+          """请输入正确的指令格式，示例：
+            |屏蔽当前会话：!ban
+            |屏蔽指定群聊：!ban 群 12345678
+            |屏蔽指定用户：!ban 用户 12345678
+            |列出禁言列表：!ban_list""".stripMargin,
+        )
+      }
+  }
 
   private object AllowChat extends MasterEverywhereCommand("解禁", "allow") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
-      {
-            if (args.isEmpty) {
-              val chatInfo@ChatInfo(chatType, chatId) = ChatInfo(chat)
-              (if (chatType == GlobalConstant.MessageType.PRIVATE) {
-                BanList.user.remove(chatId)
-                JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
-              } else {
-                BanList.group.remove(chatId)
-                JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
-              }).map(_ => s"已解禁当前会话：$chatInfo")
-            } else if (args.size == 2) {
-              Try(args(1).toLong) match {
-                case Failure(_) =>
-                  Future.successful("请输入正确的QQ号")
-                case Success(value) =>
-                  (if (args.head == "群") {
-                    BanList.group.remove(value)
-                    JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
-                  } else {
-                    BanList.user.remove(value)
-                    JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
-                  }).map(_ => s"已解禁会话：$value")
-              }
-            } else {
-              Future.successful(
-                """请输入正确的指令格式，示例：
-                  |解禁当前会话：!allow
-                  |解禁指定群聊：!allow 群 12345678
-                  |解禁指定用户：!allow 用户 12345678
-                  |列出禁言列表：!ban_list""".stripMargin)
-            }
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) {
+        val chatInfo @ ChatInfo(chatType, chatId) = ChatInfo(chat)
+        val persist =
+          if (chatType == GlobalConstant.MessageType.PRIVATE) {
+            BanList.user.remove(chatId)
+            JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
+          } else {
+            BanList.group.remove(chatId)
+            JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
           }
+        persist.as(s"已解禁当前会话：$chatInfo")
+      } else if (args.size == 2) {
+        Try(args(1).toLong) match {
+          case Failure(_) => ZIO.succeed("请输入正确的QQ号")
+          case Success(value) =>
+            val persist =
+              if (args.head == "群") {
+                BanList.group.remove(value)
+                JamContext.variablePool.update("Group_Ban_List", BanList.group.mkString(","))
+              } else {
+                BanList.user.remove(value)
+                JamContext.variablePool.update("Private_Ban_List", BanList.user.mkString(","))
+              }
+            persist.as(s"已解禁会话：$value")
         }
-    }
+      } else {
+        ZIO.succeed(
+          """请输入正确的指令格式，示例：
+            |解禁当前会话：!allow
+            |解禁指定群聊：!allow 群 12345678
+            |解禁指定用户：!allow 用户 12345678
+            |列出禁言列表：!ban_list""".stripMargin,
+        )
+      }
+  }
 
   private object ShowBanList extends MasterEverywhereCommand("ban_list", "banList", "禁言列表") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = FutureBridge {
@@ -285,23 +266,23 @@ object MasterCommands {
 
   private object EnableNXJL extends MasterEverywhereCommand("开启女性交流") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
       chat match {
-              case message: GroupMessage =>
-                JamContext.variablePool.updateOrElseSet(s"Group_${message.groupId}_NXJL_Enabled", "true").map(_ => "本群已开启女性交流功能，请注意发言！")
-              case _ => Future.successful("无法为私聊开启该功能")
-            }
-        }
-    }
+        case message: GroupMessage =>
+          JamContext.variablePool
+            .updateOrElseSet(s"Group_${message.groupId}_NXJL_Enabled", "true")
+            .as("本群已开启女性交流功能，请注意发言！")
+        case _ => ZIO.succeed("无法为私聊开启该功能")
+      }
+  }
 
   private object DisableNXJL extends MasterEverywhereCommand("关闭女性交流") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      FutureBridge {
       chat match {
-              case message: GroupMessage =>
-                JamContext.variablePool.updateOrElseSet(s"Group_${message.groupId}_NXJL_Enabled", "false").map(_ => "女性交流已关闭，可以畅所欲言啦")
-              case _ => Future.successful("未开启该功能")
-            }
-        }
-    }
+        case message: GroupMessage =>
+          JamContext.variablePool
+            .updateOrElseSet(s"Group_${message.groupId}_NXJL_Enabled", "false")
+            .as("女性交流已关闭，可以畅所欲言啦")
+        case _ => ZIO.succeed("未开启该功能")
+      }
+  }
 }

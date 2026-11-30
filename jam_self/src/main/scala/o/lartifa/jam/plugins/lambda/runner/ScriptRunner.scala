@@ -53,7 +53,7 @@ object ScriptRunner {
     val binding = new Binding()
     binding.setVariable("$ctx", new LambdaContext(ctx))
     binding.setVariable("$ec", ZioRuntime.executionContext)
-    binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage)(ZioRuntime.executionContext))
+    binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage))
     binding.setVariable("$temp", ctx.tempVars._commandScopeParameters.asJava)
     binding.setVariable("$msg", ctx.eventMessage)
     binding.setVariable("log", logger)

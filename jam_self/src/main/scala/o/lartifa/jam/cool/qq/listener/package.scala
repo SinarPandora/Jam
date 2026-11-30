@@ -5,10 +5,11 @@ import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.patterns.MatcherGroup
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.pool.{JamContext, StepPool}
 
 import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future}
+import zio.ZIO
 
 /**
  * Listener 包对象
@@ -41,25 +42,26 @@ package object listener {
      *
      * @return 加载结果
      */
-    def loadBanList(): Future[Unit] = {
-      JamContext.loggerFactory.get().system.log("开始正在加载屏蔽列表……")
-      Future.sequence {
-        List("Private_Ban_List", "Group_Ban_List")
-          .map {
-            JamContext.variablePool.getOrElseUpdate(_, "")
-              .map(_.split(",").filterNot(_ == "").map(_.toLong).toSeq)
+    def loadBanList(): Future[Unit] =
+      StepPool.taskToFuture {
+        JamContext.loggerFactory.get().system.log("开始正在加载屏蔽列表……")
+        ZIO
+          .foreach(List("Private_Ban_List", "Group_Ban_List")) { key =>
+            JamContext.variablePool.getOrElseUpdate(key, "").map(_.split(",").filterNot(_ == "").map(_.toLong).toSeq)
           }
-      }.flatMap {
-        case priBan :: groupBan :: Nil =>
-          user.addAll(priBan)
-          group.addAll(groupBan)
-          JamContext.loggerFactory.get().system.log("屏蔽列表加载完成！")
-          Future.unit
-        case _ =>
-          JamContext.loggerFactory.get().system.warning("屏蔽列表加载异常！屏蔽功能可能无法正常运行")
-          Future.unit
+          .flatMap {
+            case priBan :: groupBan :: Nil =>
+              ZIO.attempt {
+                user.addAll(priBan)
+                group.addAll(groupBan)
+                JamContext.loggerFactory.get().system.log("屏蔽列表加载完成！")
+              }
+            case _ =>
+              ZIO.attempt {
+                JamContext.loggerFactory.get().system.warning("屏蔽列表加载异常！屏蔽功能可能无法正常运行")
+              }
+          }
       }
-    }
 
     /**
      * 检查消息是否允许处理

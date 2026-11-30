@@ -5,10 +5,10 @@ import o.lartifa.jam.common.exception.{ExecutionException, VarNotFoundException}
 import o.lartifa.jam.common.util.EventMessageHelper.*
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
+import zio.{Task, ZIO}
 
 import java.sql.Timestamp
 import scala.collection.mutable
-import scala.concurrent.{ExecutionContext, Future}
 
 /**
  * 临时变量（指令参数）工具
@@ -16,7 +16,7 @@ import scala.concurrent.{ExecutionContext, Future}
  * Author: sinar
  * 2020/7/17 21:08
  */
-class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implicit exec: ExecutionContext) extends VariablePool {
+class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp) extends VariablePool {
 
   private val PREDEF_VARIABLES: Set[String] = Set("Bot昵称", "自己的昵称", "BotQQ昵称", "自己的QQ昵称", "群号", "群名",
     "发送者昵称", "对方昵称", "发送者群昵称", "对方群昵称", "发送者QQ昵称", "对方QQ昵称", "发送者QQ", "对方QQ", "QQ号",
@@ -32,13 +32,13 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return 更新结果
    */
-  override def update(name: String, value: String)(implicit context: CommandExecuteContext): Future[String] = {
+  override def update(name: String, value: String)(implicit context: CommandExecuteContext): Task[String] = {
     if (checkOverridable(name)) {
       if (_commandScopeParameters.contains(name)) {
         _commandScopeParameters += name -> value
-        Future.successful(value)
-      } else Future.failed(VarNotFoundException(name, "临时变量"))
-    } else Future.failed(ExecutionException(s"临时变量 $name 不可被覆盖！"))
+        ZIO.succeed(value)
+      } else ZIO.fail(VarNotFoundException(name, "临时变量"))
+    } else ZIO.fail(ExecutionException(s"临时变量 $name 不可被覆盖！"))
   }
 
   /**
@@ -49,11 +49,11 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return 执行结果
    */
-  override def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext): Future[String] = {
+  override def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext): Task[String] = {
     if (checkOverridable(name)) {
       _commandScopeParameters += name -> value
-      Future.successful(value)
-    } else Future.failed(ExecutionException(s"临时变量 $name 不可被覆盖！"))
+      ZIO.succeed(value)
+    } else ZIO.fail(ExecutionException(s"临时变量 $name 不可被覆盖！"))
   }
 
   /**
@@ -64,13 +64,13 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return 执行结果
    */
-  override def updateOrElseUse(name: String, value: String)(implicit context: CommandExecuteContext): Future[String] = {
+  override def updateOrElseUse(name: String, value: String)(implicit context: CommandExecuteContext): Task[String] = {
     if (checkOverridable(name)) {
       if (_commandScopeParameters.contains(name)) {
         _commandScopeParameters += name -> value
       }
-      Future.successful(value)
-    } else Future.failed(ExecutionException(s"临时变量 $name 不可被覆盖！"))
+      ZIO.succeed(value)
+    } else ZIO.fail(ExecutionException(s"临时变量 $name 不可被覆盖！"))
   }
 
   /**
@@ -80,9 +80,8 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return 变量值（Optional）
    */
-  override def get(name: String)(implicit context: CommandExecuteContext): Future[Option[String]] = Future {
-    getVar(name)
-  }
+  override def get(name: String)(implicit context: CommandExecuteContext): Task[Option[String]] =
+    ZIO.succeed(getVar(name))
 
   /**
    * 取或更新变量
@@ -92,12 +91,13 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return 变量值
    */
-  override def getOrElseUpdate(name: String, orElse: String)(implicit context: CommandExecuteContext): Future[String] = Future {
-    getVar(name).getOrElse {
-      _commandScopeParameters += name -> orElse
-      orElse
+  override def getOrElseUpdate(name: String, orElse: String)(implicit context: CommandExecuteContext): Task[String] =
+    ZIO.succeed {
+      getVar(name).getOrElse {
+        _commandScopeParameters += name -> orElse
+        orElse
+      }
     }
-  }
 
   /**
    * 删除变量
@@ -106,9 +106,9 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param context 执行上下文
    * @return true：删除成功
    */
-  override def delete(name: String)(implicit context: CommandExecuteContext): Future[Boolean] = {
+  override def delete(name: String)(implicit context: CommandExecuteContext): Task[Boolean] = {
     _commandScopeParameters.remove(name)
-    Future.successful(true)
+    ZIO.succeed(true)
   }
 
   /**
@@ -117,16 +117,16 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param eventMessage 消息事件
    * @return true：删除成功
    */
-  override def cleanAllInChat(eventMessage: ChatMessage): Future[Boolean] = cleanAll()
+  override def cleanAllInChat(eventMessage: ChatMessage): Task[Boolean] = cleanAll()
 
   /**
    * 清除全部变量
    *
    * @return true：删除成功
    */
-  override def cleanAll(): Future[Boolean] = {
+  override def cleanAll(): Task[Boolean] = {
     _commandScopeParameters.clear()
-    Future.successful(true)
+    ZIO.succeed(true)
   }
 
   /**
@@ -134,7 +134,7 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    *
    * @return 全部变量
    */
-  override def listAll(): Future[Seq[Tables.VariablesRow]] = Future {
+  override def listAll(): Task[Seq[Tables.VariablesRow]] = ZIO.succeed {
     val chatInfo = ChatInfo(eventMessage)
     _commandScopeParameters.map {
       case (key, value) => Tables.VariablesRow(-1, key, chatInfo.chatType, chatInfo.chatId, value, "TEXT", commandStartTime)
@@ -147,7 +147,7 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp)(implic
    * @param eventMessage 消息事件
    * @return 全部变量
    */
-  override def listAllInChart(eventMessage: ChatMessage): Future[Seq[Tables.VariablesRow]] = listAll()
+  override def listAllInChart(eventMessage: ChatMessage): Task[Seq[Tables.VariablesRow]] = listAll()
 
   /**
    * 获取临时变量

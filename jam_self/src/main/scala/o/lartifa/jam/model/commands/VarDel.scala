@@ -1,6 +1,5 @@
 package o.lartifa.jam.model.commands
 
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.{CommandExecuteContext, VarKey}
 import zio.Task
 
@@ -12,5 +11,5 @@ import zio.Task
  */
 case class VarDel(varKey: VarKey) extends Command[Boolean] {
   override def execute()(implicit context: CommandExecuteContext): Task[Boolean] =
-    FutureBridge(varKey.delete)
+    varKey.delete
 }

@@ -2,8 +2,7 @@ package o.lartifa.jam.pool
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.model.CommandExecuteContext
-
-import scala.concurrent.Future
+import zio.Task
 
 /**
  * Author: sinar
@@ -19,7 +18,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return 更新结果
    */
-  def update(name: String, value: String)(implicit context: CommandExecuteContext): Future[String]
+  def update(name: String, value: String)(implicit context: CommandExecuteContext): Task[String]
 
   /**
    * 更新变量，若变量不存在，则将其设置默认值
@@ -29,7 +28,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return 执行结果
    */
-  def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext): Future[String]
+  def updateOrElseSet(name: String, value: String)(implicit context: CommandExecuteContext): Task[String]
 
   /**
    * 更新变量，若变量不存在，则使用默认值（不更新）
@@ -39,7 +38,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return 执行结果
    */
-  def updateOrElseUse(name: String, value: String)(implicit context: CommandExecuteContext): Future[String]
+  def updateOrElseUse(name: String, value: String)(implicit context: CommandExecuteContext): Task[String]
 
   /**
    * 获取变量
@@ -48,7 +47,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return 变量值（Optional）
    */
-  def get(name: String)(implicit context: CommandExecuteContext): Future[Option[String]]
+  def get(name: String)(implicit context: CommandExecuteContext): Task[Option[String]]
 
   /**
    * 取或更新变量
@@ -58,7 +57,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return 变量值
    */
-  def getOrElseUpdate(name: String, orElse: String)(implicit context: CommandExecuteContext): Future[String]
+  def getOrElseUpdate(name: String, orElse: String)(implicit context: CommandExecuteContext): Task[String]
 
   /**
    * 删除变量
@@ -67,7 +66,7 @@ trait VariablePool {
    * @param context 执行上下文
    * @return true：删除成功
    */
-  def delete(name: String)(implicit context: CommandExecuteContext): Future[Boolean]
+  def delete(name: String)(implicit context: CommandExecuteContext): Task[Boolean]
 
   /**
    * 清除当前会话中的全部变量
@@ -75,21 +74,21 @@ trait VariablePool {
    * @param eventMessage 消息事件
    * @return true：删除成功
    */
-  def cleanAllInChat(eventMessage: ChatMessage): Future[Boolean]
+  def cleanAllInChat(eventMessage: ChatMessage): Task[Boolean]
 
   /**
    * 清除全部变量
    *
    * @return true：删除成功
    */
-  def cleanAll(): Future[Boolean]
+  def cleanAll(): Task[Boolean]
 
   /**
    * 列出全部变量
    *
    * @return 全部变量
    */
-  def listAll(): Future[Seq[Tables.VariablesRow]]
+  def listAll(): Task[Seq[Tables.VariablesRow]]
 
   /**
    * 列出当前会话中的变量
@@ -97,5 +96,5 @@ trait VariablePool {
    * @param eventMessage 消息事件
    * @return 全部变量
    */
-  def listAllInChart(eventMessage: ChatMessage): Future[Seq[Tables.VariablesRow]]
+  def listAllInChart(eventMessage: ChatMessage): Task[Seq[Tables.VariablesRow]]
 }
