@@ -69,6 +69,7 @@ class ChatFallbackService(
             hist.map(_.message) :+ Option(event.message).getOrElse(""),
           )
         else ZIO.succeed("")
+      focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
         history = hist,
@@ -77,6 +78,7 @@ class ChatFallbackService(
         personNote = note,
         expressionHabits = expr,
         jargonHints = jargon,
+        focusContext = focus,
       )
       reply <- client.complete(prompt.system, prompt.user)
       cleaned = sanitizeReply(reply)

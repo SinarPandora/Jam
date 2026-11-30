@@ -72,6 +72,11 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
   def lasts(event: ChatMessage, take: Int, from: Int): Task[Seq[MessageRecord]] =
     this.lastMessages(take, from, ChatInfo(event))
 
+  /** Focus 等多会话：按 ChatInfo 直接取近期记录 */
+  @throws[ExecutionException]
+  def lastsForChat(chatInfo: ChatInfo, take: Int, from: Int = 1): Task[Seq[MessageRecord]] =
+    this.lastMessages(take, from, chatInfo)
+
   @throws[ExecutionException]
   private def lastMessages(take: Int, from: Int, chatInfo: ChatInfo): Task[Seq[MessageRecord]] = {
     if (from < 1) ZIO.fail(ExecutionException("倒数条数必须大于或等于1"))

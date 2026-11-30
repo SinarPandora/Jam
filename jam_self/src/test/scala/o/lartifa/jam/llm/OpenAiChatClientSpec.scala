@@ -24,6 +24,8 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       useJargon = true,
       expressionSampleSize = 3,
       appendEmoji = false,
+      focusGroups = Nil,
+      focusContextSize = 6,
     ),
   )
 
