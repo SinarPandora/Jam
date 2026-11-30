@@ -4,21 +4,20 @@ import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.exception.ParseFailException
-import o.lartifa.jam.common.util.TimeUtil
+import o.lartifa.jam.common.util.{FutureBridge, TimeUtil}
 import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.push.scanner.SourceScanTask.{Subscriber, logger}
 import o.lartifa.jam.plugins.push.source.SourceIdentity
 import o.lartifa.jam.plugins.push.template.{RenderResult, SourceContent}
-import o.lartifa.jam.pool.{CronTaskPool, JamContext}
-import zio.{Runtime, Task, Unsafe, ZIO}
+import o.lartifa.jam.pool.JamContext
+import zio.{Task, ZIO}
 import zio.blocks.schema.Schema
 import zio.blocks.sql.*
 
-import scala.concurrent.{ExecutionContext, Future}
 import scala.io.AnsiColor
-import scala.util.{Failure, Success, Try}
+import scala.util.Try
 
 /**
  * 源扫描任务
@@ -43,8 +42,7 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
    *
    * @return 并发占位符
    */
-  override def run(): Task[Unit] = {
-    implicit val exec: ExecutionContext = CronTaskPool.cronTaskWaitingPool
+  override def run(): Task[Unit] =
     BlocksSql.sharedTransactor.connect {
       sql"""
         SELECT obs.source_type, obs.source_identity, sub.id, sub.chat_type, sub.chat_id, sub.last_key
@@ -53,89 +51,79 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
         WHERE NOT obs.is_paused AND NOT sub.is_paused
       """.query[ActiveSubRow]
     }.flatMap { rows =>
-      ZIO.fromFuture { _ =>
-        val sourceInfo: Map[SourceIdentity, Seq[Subscriber]] = rows
-          .map { row =>
-            val identity = SourceIdentity(row.sourceType, row.sourceIdentity)
-            identity -> Subscriber(row.id, ChatInfo(row.chatType, row.chatId), row.lastKey, identity)
-          }
-          .groupMap(_._1)(_._2)
-        sourceInfo.foreach {
-          case (identity@SourceIdentity(sourceType, _), subscribers) =>
-            SourceScanner.scanners.get(sourceType).foreach { scanner =>
-              scanner
-                .scan(identity)(ZioRuntime.executionContext)
-                .filter(_.nonEmpty)
-                .map(_.get)
-                .onComplete {
-                  case Failure(exception) => logger.error(exception)
-                  case Success(content) =>
-                    subscribers.foreach { subscriber =>
-                      createPushTask(content, subscriber)
-                    }
-                }
-            }
+      val sourceInfo: Map[SourceIdentity, Seq[Subscriber]] = rows
+        .map { row =>
+          val identity = SourceIdentity(row.sourceType, row.sourceIdentity)
+          identity -> Subscriber(row.id, ChatInfo(row.chatType, row.chatId), row.lastKey, identity)
         }
-        Future.unit
+        .groupMap(_._1)(_._2)
+      ZIO.foreachParDiscard(sourceInfo.toList) {
+        case (identity@SourceIdentity(sourceType, _), subscribers) =>
+          SourceScanner.scanners.get(sourceType) match {
+            case None => ZIO.unit
+            case Some(scanner) =>
+              FutureBridge(scanner.scan(identity)(ZioRuntime.executionContext)).flatMap {
+                case Some(content) =>
+                  ZIO.foreachParDiscard(subscribers)(createPushTask(content, _))
+                case None => ZIO.unit
+              }.catchAll { exception =>
+                ZIO.succeed(logger.error(exception))
+              }
+          }
       }
     }
-  }
-
 
   /**
    * 创建推送任务
    *
    * @param content    源内容
    * @param subscriber 订阅者数据
-   * @param ec         异步上下文
    * @return 推送任务
    */
-  def createPushTask(content: SourceContent, subscriber: Subscriber)(implicit ec: ExecutionContext = ZioRuntime.executionContext): Unit = {
+  def createPushTask(content: SourceContent, subscriber: Subscriber): Task[Unit] = {
     val SourceContent(messageKey, RenderResult(message)) = content
     val Subscriber(id, chatInfo, lastKey, identity) = subscriber
     val pushTask: Task[Boolean] =
-    if (messageKey == lastKey) ZIO.succeed(false)
-    else
-      for {
-        pushed <- BlocksSql.sharedTransactor.connect {
-          sql"""
-            SELECT COUNT(*) FROM source_push_history
-            WHERE subscriber_id = $id AND message_key = $messageKey
-          """.query[Long]
-        }.map(_.headOption.exists(_ > 0))
-        result <-
-          if (pushed) ZIO.succeed(false)
-          else {
-            val now = TimeUtil.currentTimeStamp.toLocalDateTime
-            for {
-              _ <- BlocksSql.sharedTransactor.connect {
-                sql"""
-                  UPDATE source_subscriber
-                  SET last_key = $messageKey, last_update_time = $now
-                  WHERE id = $id
-                """.update
+      if (messageKey == lastKey) ZIO.succeed(false)
+      else
+        for {
+          pushed <- BlocksSql.sharedTransactor.connect {
+            sql"""
+              SELECT COUNT(*) FROM source_push_history
+              WHERE subscriber_id = $id AND message_key = $messageKey
+            """.query[Long]
+          }.map(_.headOption.exists(_ > 0))
+          result <-
+            if (pushed) ZIO.succeed(false)
+            else {
+              val now = TimeUtil.currentTimeStamp.toLocalDateTime
+              for {
+                _ <- BlocksSql.sharedTransactor.connect {
+                  sql"""
+                    UPDATE source_subscriber
+                    SET last_key = $messageKey, last_update_time = $now
+                    WHERE id = $id
+                  """.update
+                }
+                _ <- BlocksSql.sharedTransactor.connect {
+                  sql"""
+                    INSERT INTO source_push_history (subscriber_id, message_key)
+                    VALUES ($id, $messageKey)
+                  """.update
+                }
+              } yield {
+                import ChatInfo.ChatInfoReply
+                Try(chatInfo.sendMsg(message)).recover(logger.error(_))
+                true
               }
-              _ <- BlocksSql.sharedTransactor.connect {
-                sql"""
-                  INSERT INTO source_push_history (subscriber_id, message_key)
-                  VALUES ($id, $messageKey)
-                """.update
-              }
-            } yield {
-              import ChatInfo.ChatInfoReply
-              Try(chatInfo.sendMsg(message)).recover(logger.error(_))
-              true
             }
-          }
-      } yield result
+        } yield result
 
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.runToFuture(pushTask).onComplete {
-        case Failure(exception) =>
-          logger.error(s"推送出现错误，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo", exception)
-        case Success(isPushed) =>
-          if (isPushed) logger.debug(s"消息成功推送，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo")
-      }
+    pushTask.flatMap {
+      case true  => ZIO.succeed(logger.debug(s"消息成功推送，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo"))
+      case false => ZIO.unit
+    }.catchAll { exception =>
+      ZIO.succeed(logger.error(s"推送出现错误，消息标识：$messageKey，消息内容：$message，消息源：$identity，目标聊天：$chatInfo", exception))
     }
   }
 }

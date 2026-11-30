@@ -96,6 +96,9 @@ lazy val jam_self = (project in file("jam_self"))
     Compile / discoveredMainClasses := Seq("o.lartifa.jam.Bootloader"),
     executableScriptName := "jam_self",
     Test / sources := (Test / sources).value.filterNot(_.getName == "Playground.scala"),
+    // JamContext / BlocksSql 经 schema 读 botConfigFile；无 config.file 会 Missing databases
+    Test / fork := true,
+    Test / javaOptions += s"-Dconfig.file=${(baseDirectory.value / "conf" / "bot.conf").getAbsolutePath}",
     libraryDependencies ++= Seq(
       "org.reflections" % "reflections" % "0.10.2",
       "net.redhogs.cronparser" % "cron-parser-core" % "3.5",
