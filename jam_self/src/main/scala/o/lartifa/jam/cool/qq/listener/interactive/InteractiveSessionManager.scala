@@ -27,13 +27,13 @@ object InteractiveSessionManager extends Actor {
   def receive(sessions: Map[SpecificSender, ActorRef]): Receive = {
     case req: InteractiveSessionProtocol.Manage.Request =>
       req match {
-        case Manage.Register(msgSender, f, senderRef) =>
+        case Manage.Register(msgSender, f, reply) =>
           // 注册
           val refOpt = sessions.get(msgSender)
           val ref = context.actorOf(Props(new InteractiveSession(f, msgSender, self)), UUID.fastUUID().toString)
           context.become(receive(sessions.updated(msgSender, ref)))
           logger.debug(s"已注册交互会话：${ref.path.name}，$msgSender")
-          senderRef ! Manage.Registered(ref)
+          reply.success(ref)
           // 如果存在旧的交互实例，在处理完全部逻辑后发送毒丸停止它
           if (refOpt.isDefined) {
             // 因为此处的毒丸信息造成的死信可以忽略
@@ -56,12 +56,9 @@ object InteractiveSessionManager extends Actor {
               senderRef ! Manage.Unregistered(None)
           }
 
-        case Manage.Search(msgSender, senderRef) =>
+        case Manage.Search(msgSender, reply) =>
           // 查找
-          sessions.get(msgSender) match {
-            case Some(ref) => senderRef ! Manage.Found(ref)
-            case None => senderRef ! Manage.NotFound
-          }
+          reply.success(sessions.get(msgSender))
       }
     case other => logger.warning(s"接收到未知消息：$other，类型：${other.getClass.getName}")
   }
