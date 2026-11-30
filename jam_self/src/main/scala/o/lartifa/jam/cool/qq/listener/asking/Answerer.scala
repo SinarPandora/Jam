@@ -5,8 +5,9 @@ import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.cool.qq.listener.asking.Questioner.QuestionContext
 import o.lartifa.jam.model.CommandExecuteContext
 
-import scala.concurrent.Future
-import scala.concurrent.duration.{Duration, _}
+import zio.Task
+
+import scala.concurrent.duration.{Duration, *}
 
 /**
  * 问答者对象
@@ -37,7 +38,7 @@ sealed case class Answerer(qID: Option[Long], groupID: Option[Long]) {
    */
   def ?(options: Set[String] = Set.empty, times: Int = 1,
         timeout: Option[Duration] = Some(2.minutes))
-       (callback: QuestionContext => Future[Result]): Unit =
+       (callback: QuestionContext => Task[Result]): Unit =
     Questioner.ask(this, options, times, timeout)(callback)
 
   /**
@@ -45,7 +46,7 @@ sealed case class Answerer(qID: Option[Long], groupID: Option[Long]) {
    *
    * @param callback 回调（当命中期待回答时执行）
    */
-  def ?(callback: QuestionContext => Future[Result]): Unit =
+  def ?(callback: QuestionContext => Task[Result]): Unit =
     Questioner.ask(this)(callback)
 }
 

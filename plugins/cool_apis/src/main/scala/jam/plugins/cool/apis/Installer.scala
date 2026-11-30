@@ -2,8 +2,8 @@ package jam.plugins.cool.apis
 
 import jam.plugins.cool.apis.commands.{AntiMotivationalQuotes, RainbowFart, WhatTheWeather}
 import o.lartifa.jam.plugins.api.{JamPluginInstaller, MountPoint}
+import zio.{Task, ZIO}
 
-import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Success, Try}
 
 /**
@@ -46,28 +46,25 @@ class Installer extends JamPluginInstaller {
    * 该安装操作插件第一次加载到系统时执行
    * 只执行一次
    *
-   * @param exec 异步上下文
    * @return 安装结果
    */
-  override def install()(implicit exec: ExecutionContext): Future[Try[Unit]] = Future.successful(Success(()))
+  override def install(): Task[Try[Unit]] = ZIO.succeed(Success(()))
 
   /**
    * 卸载
    * 卸载将在挂载内容卸载后执行
    *
-   * @param exec 异步上下文
    * @return 卸载结果
    */
-  override def uninstall()(implicit exec: ExecutionContext): Future[Try[Unit]] = Future.successful(Success(()))
+  override def uninstall(): Task[Try[Unit]] = ZIO.succeed(Success(()))
 
   /**
    * 更新
    * 更新将在版本号变更（增大）时进行
    *
-   * @param exec       异步上下文
    * @param oldVersion 旧版本号
    * @return 安装器本身
    */
-  override def upgrade(oldVersion: BigDecimal)(implicit exec: ExecutionContext): Future[Try[JamPluginInstaller]] =
-    Future.successful(Success(this))
+  override def upgrade(oldVersion: BigDecimal): Task[Try[JamPluginInstaller]] =
+    ZIO.succeed(Success(this))
 }

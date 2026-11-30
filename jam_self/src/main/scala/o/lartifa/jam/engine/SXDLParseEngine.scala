@@ -13,9 +13,9 @@ import java.nio.charset.Charset
 import java.util.concurrent.atomic.AtomicLong
 import scala.annotation.tailrec
 import scala.collection.parallel.CollectionConverters.*
-import scala.concurrent.{ExecutionContext, Future}
 import scala.util.matching.Regex
 import scala.util.{Failure, Success, Try}
+import zio.{Task, ZIO}
 
 /**
  * SSDL 解析引擎
@@ -48,25 +48,25 @@ object SXDLParseEngine extends Parser {
   /**
    * 加载并解析 SSDL
    *
-   * @param exec 异步执行上下文
    * @return 解析结果，键为 false 对应的内容为解析失败的信息
    */
   @throws[ParseFailException]
-  def load()(implicit exec: ExecutionContext): Future[Map[Boolean, Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]]] =
-    Future.unit.flatMap { _ =>
-      val autoIdCounter = new AtomicLong(-1)
-      CommandParser.prepareParsers()
-      val scriptPath: File = File(SystemConfig.sxdlPath).createDirectoryIfNotExists()
-      val fetched: Future[Unit] =
-        if (BotConfig.RemoteEditing.enable) RemoteSXDLClient.fetchRemoteScripts(scriptPath).map(_ => ())
-        else Future.unit
-      fetched.map { _ =>
+  def load(): Task[Map[Boolean, Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]]] = {
+    val autoIdCounter = new AtomicLong(-1)
+    for {
+      _ <- ZIO.attempt(CommandParser.prepareParsers())
+      scriptPath <- ZIO.attempt(File(SystemConfig.sxdlPath).createDirectoryIfNotExists())
+      _ <-
+        if (BotConfig.RemoteEditing.enable) RemoteSXDLClient.fetchRemoteScripts(scriptPath)
+        else ZIO.unit
+      result <- ZIO.attempt {
         DynamicConfigLoader.reload()
         loadFiles(scriptPath).flatMap {
           case (ssdlFiles, chatInfo) => parseFiles(ssdlFiles, chatInfo, autoIdCounter)
         }.groupBy(_.isRight)
       }
-    }
+    } yield result
+  }
 
   /**
    * 加载 SSDL 文件

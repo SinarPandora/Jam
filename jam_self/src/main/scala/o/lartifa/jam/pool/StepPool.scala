@@ -10,8 +10,6 @@ import o.lartifa.jam.pool.StepPool.logger
 import zio.{Task, ZIO}
 
 import scala.collection.mutable
-import scala.concurrent.Future
-import zio.{Runtime, Unsafe}
 
 /**
  * 步骤池（#43：goto 与 Executable 指令树均为 Task）
@@ -60,12 +58,6 @@ class StepPool(private val steps: Map[Long, Step], private val names: Map[String
           )
     }
   }
-
-  /** @deprecated 仅测试/遗留 Future 边缘；请用 [[goto]] */
-  @throws[ExecutionException]
-  @deprecated("Executable 已 Task 化，请用 goto", "m4")
-  def gotoFuture(stepId: Long)(implicit context: CommandExecuteContext): Future[Unit] =
-    StepPool.taskToFuture(goto(stepId))
 
   /**
    * 通过 ID 获取指定步骤
@@ -127,10 +119,4 @@ object StepPool {
       }
     )
   }
-
-  /** Task → Future，给仍走 Future 的调用方 */
-  private[jam] def taskToFuture[A](task: Task[A]): Future[A] =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.runToFuture(task)
-    }
 }

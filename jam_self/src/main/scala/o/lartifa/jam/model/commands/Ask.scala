@@ -4,7 +4,7 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.cool.qq.listener.interactive.{Interactive, InteractiveSession}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Ask.{AnswererType, AnyBody}
-import o.lartifa.jam.pool.StepPool
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 /**
@@ -28,20 +28,18 @@ case class Ask(question: RenderStrTemplate, answererType: AnswererType, askMatch
       }
     }
 
-  private def answer(session: InteractiveSession, event: ChatMessage)(implicit context: CommandExecuteContext): Unit = {
-    implicit val exec: scala.concurrent.ExecutionContext = context.executionContext
+  private def answer(session: InteractiveSession, event: ChatMessage)(implicit context: CommandExecuteContext): Unit =
     askMatchers.find {
       case (key, _) => key.equalsIgnoreCase(event.message.trim)
     } match {
       case Some((_, command)) =>
-        StepPool.taskToFuture(command.execute().unit).foreach(_ => session.release())
+        JamContext.forkDaemonZIO(command.execute().unit *> ZIO.succeed(session.release()))
       case None =>
         defaultCallback.foreach { cmd =>
-          StepPool.taskToFuture(cmd.execute().unit).foreach(_ => session.release())
+          JamContext.forkDaemonZIO(cmd.execute().unit *> ZIO.succeed(session.release()))
         }
         if (defaultCallback.isEmpty) session.release()
     }
-  }
 }
 
 object Ask {

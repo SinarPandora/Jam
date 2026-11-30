@@ -3,8 +3,7 @@ package o.lartifa.jam.bionic
 import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.pool.JamContext
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
  * 仿生行为初始化器
@@ -19,7 +18,7 @@ object BehaviorInitializer {
   /**
    * 初始化
    */
-  def init()(implicit exec: ExecutionContext): Future[Unit] = Future {
+  def init(): Task[Unit] = ZIO.attempt {
     logger.log(s"${AnsiColor.YELLOW}正在调整生物钟")
     BiochronometerParser.parse()
     logger.log(s"${AnsiColor.YELLOW}生物钟调整完毕")
