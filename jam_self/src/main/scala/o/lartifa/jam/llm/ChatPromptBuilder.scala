@@ -20,6 +20,8 @@ object ChatPromptBuilder {
     jargonHints: String = "",
     focusContext: String = "",
     webSearch: Boolean = false,
+    vision: Boolean = false,
+    currentTextOverride: Option[String] = None,
   ): BuiltPrompt = {
     val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
@@ -29,6 +31,10 @@ object ChatPromptBuilder {
       if (webSearch)
         "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
       else ""
+    val visionRule =
+      if (vision)
+        "\n- 本条附带的图片请结合内容短评；看不清就当没看到，不要编细节"
+      else ""
     val system =
       s"""$persona
          |$noteBlock$exprBlock$jargonBlock$focusBlock
@@ -36,18 +42,19 @@ object ChatPromptBuilder {
          |- 用日常口语回复，1～2 句短句即可
          |- 一次只接一个话题
          |- 不要 markdown，不要列表，不要前后缀说明
-         |- 只输出你要说的话$searchRule
+         |- 只输出你要说的话$searchRule$visionRule
          |""".stripMargin.trim
 
     val lines = history.reverseIterator.map(formatRecord(_, botSelfId)).toList
     val dialogue =
       if (lines.isEmpty) "(暂无更早的聊天记录)"
       else lines.mkString("\n")
+    val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
     val user =
       s"""下面是最近的聊天：
          |$dialogue
          |
-         |对方刚说：${current.message}
+         |对方刚说：$justSaid
          |现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }

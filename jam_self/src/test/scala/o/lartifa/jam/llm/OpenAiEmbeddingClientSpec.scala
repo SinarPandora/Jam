@@ -32,6 +32,10 @@ class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
       useVectorEmoji = true,
       vectorMinScore = 0.35,
       autoLearnJargon = true,
+      visionMaxBytes = 2 * 1024 * 1024,
+      visionMaxSide = 2048,
+      visionMaxCount = 3,
+      visionDetail = "low",
     ),
   )
 

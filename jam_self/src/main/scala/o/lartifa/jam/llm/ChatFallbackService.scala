@@ -32,6 +32,9 @@ class ChatFallbackService(
       val chat = ChatInfo(event)
       if (!LlmChatSessionGate.isAllowed(chat)) {
         ZIO.succeed(logger.debug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
+      } else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+        // 关看图时不接带图消息，避免模型对着 CQ 瞎猜
+        ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
       } else {
         val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
         val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
@@ -78,11 +81,22 @@ class ChatFallbackService(
         triggerText = triggerText,
       )
       tokens = math.max(c.maxTokens, 80 * members.size)
+      images =
+        if (LlmVisionGate.isEnabled)
+          ChatCurrentImages.extract(
+            triggerText,
+            c.visionMaxBytes,
+            c.visionMaxSide,
+            c.visionMaxCount,
+          )
+        else Nil
       raw <- client.complete(
         prompt.system,
         prompt.user,
         maxTokensOverride = Some(tokens),
         webSearch = LlmWebSearchGate.isEnabled,
+        images = images.map(_.dataUrl),
+        imageDetail = c.visionDetail,
       )
       actions = FocusCoplan.parsePlan(raw, members, chat)
       _ <-
@@ -110,6 +124,20 @@ class ChatFallbackService(
         else ZIO.succeed("")
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
+      visionOn = LlmVisionGate.isEnabled
+      images =
+        if (visionOn)
+          ChatCurrentImages.extract(
+            currentText,
+            c.visionMaxBytes,
+            c.visionMaxSide,
+            c.visionMaxCount,
+          )
+        else Nil
+      hasVision = images.nonEmpty
+      justSaid =
+        if (hasVision) ChatCurrentImages.redactCqImages(currentText)
+        else currentText
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
         history = hist,
@@ -120,8 +148,16 @@ class ChatFallbackService(
         jargonHints = jargon,
         focusContext = focus,
         webSearch = searchOn,
+        vision = hasVision,
+        currentTextOverride = Some(justSaid),
       )
-      reply <- client.complete(prompt.system, prompt.user, webSearch = searchOn)
+      reply <- client.complete(
+        prompt.system,
+        prompt.user,
+        webSearch = searchOn,
+        images = images.map(_.dataUrl),
+        imageDetail = c.visionDetail,
+      )
       cleaned = sanitizeReply(reply)
       emoji <- pickEmoji(cleaned, c)
       outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)

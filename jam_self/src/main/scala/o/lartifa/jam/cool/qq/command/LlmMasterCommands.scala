@@ -1,7 +1,7 @@
 package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
-import o.lartifa.jam.llm.{LlmChatConfig, LlmChatSessionGate, LlmWebSearchGate, RemindTimeParse}
+import o.lartifa.jam.llm.{LlmChatConfig, LlmChatSessionGate, LlmVisionGate, LlmWebSearchGate, RemindTimeParse}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{BotSchedulePool, ExpressionJargonPool, PersonNotesPool, SemanticEmojiPool}
@@ -21,6 +21,8 @@ object LlmMasterCommands {
     DisableChat,
     EnableWebSearch,
     DisableWebSearch,
+    EnableVision,
+    DisableVision,
     UpsertNote,
     ShowNote,
     DeleteNote,
@@ -51,6 +53,16 @@ object LlmMasterCommands {
   private object DisableWebSearch extends MasterEverywhereCommand("关搜索") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       LlmWebSearchGate.disable().as("已关闭网络搜索")
+  }
+
+  private object EnableVision extends MasterEverywhereCommand("开看图") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmVisionGate.enable().as("已打开看图")
+  }
+
+  private object DisableVision extends MasterEverywhereCommand("关看图") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmVisionGate.disable().as("已关闭看图")
   }
 
   private object UpsertNote extends MasterEverywhereCommand("记笔记") {
@@ -183,6 +195,7 @@ object LlmMasterCommands {
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
+           |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |密钥：$key
            |模型：${c.model}
            |已开会话数：${LlmChatSessionGate.snapshot.size}

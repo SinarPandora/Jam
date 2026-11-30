@@ -8,6 +8,7 @@ import zio.{Task, ZIO}
 /**
  * OpenAI 兼容 Chat Completions 客户端（requests + json4s）。
  * 网络搜索走 DeepSeek 服务端工具 `deepseek_web_search` / `deepseek_read_url`。
+ * 看图走 user content 多段 `image_url`（DeepSeek flash vision）。
  */
 class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
 
@@ -16,6 +17,8 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     user: String,
     maxTokensOverride: Option[Int] = None,
     webSearch: Boolean = false,
+    images: List[String] = Nil,
+    imageDetail: String = "low",
   ): Task[String] =
     ZIO.attemptBlocking {
       val c = cfg()
@@ -24,7 +27,7 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
         if (webSearch) math.max(c.maxTokens, 240) else c.maxTokens
       }
       val timeoutMs = if (webSearch) math.max(c.timeoutMs, 45000) else c.timeoutMs
-      val body = compact(render(buildPayload(c, system, user, tokens, webSearch)))
+      val body = compact(render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail)))
       val resp = requests.post(
         s"${c.baseUrl}/chat/completions",
         data = body,
@@ -42,21 +45,35 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
       extractContent(resp.text())
     }
 
-  /** 组装请求体（单测可直接断言是否带上搜索工具） */
+  /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段） */
   def buildPayload(
     c: LlmChatConfig,
     system: String,
     user: String,
     tokens: Int,
     webSearch: Boolean,
+    images: List[String] = Nil,
+    imageDetail: String = "low",
   ): JValue = {
+    val userContent: JValue =
+      if (images.isEmpty) JString(user)
+      else {
+        val detail = Option(imageDetail).map(_.trim).filter(_.nonEmpty).getOrElse("low")
+        val parts: List[JObject] =
+          (("type" -> "text") ~ ("text" -> user)) ::
+            images.map { url =>
+              ("type" -> "image_url") ~
+                ("image_url" -> (("url" -> url) ~ ("detail" -> detail)))
+            }
+        JArray(parts)
+      }
     val base: JObject =
       ("model" -> c.model) ~
         ("temperature" -> c.temperature) ~
         ("max_tokens" -> tokens) ~
         ("messages" -> List(
           ("role" -> "system") ~ ("content" -> system),
-          ("role" -> "user") ~ ("content" -> user),
+          ("role" -> "user") ~ ("content" -> userContent),
         ))
     if (!webSearch) base
     else
