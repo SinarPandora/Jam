@@ -1,7 +1,7 @@
 package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
-import o.lartifa.jam.llm.{LlmChatConfig, RemindTimeParse}
+import o.lartifa.jam.llm.{LlmChatConfig, LlmChatSessionGate, RemindTimeParse}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{BotSchedulePool, ExpressionJargonPool, PersonNotesPool, SemanticEmojiPool}
@@ -17,6 +17,8 @@ object LlmMasterCommands {
   private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
   def commands: List[MasterEverywhereCommand] = List(
+    EnableChat,
+    DisableChat,
     UpsertNote,
     ShowNote,
     DeleteNote,
@@ -28,6 +30,16 @@ object LlmMasterCommands {
     ListReminds,
     ChatStatus,
   )
+
+  private object EnableChat extends MasterEverywhereCommand("开闲聊") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmChatSessionGate.enable(ChatInfo(chat)).as("已打开本会话闲聊")
+  }
+
+  private object DisableChat extends MasterEverywhereCommand("关闲聊") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmChatSessionGate.disable(ChatInfo(chat)).as("已关闭本会话闲聊")
+  }
 
   private object UpsertNote extends MasterEverywhereCommand("记笔记") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -155,9 +167,12 @@ object LlmMasterCommands {
       ZIO.attempt {
         val c = LlmChatConfig.config
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
-        s"""闲聊：${if (c.enabled) "开" else "关"}
+        val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
+        s"""总开关：${if (c.enabled) "开" else "关"}
+           |本会话：${if (sessionOn) "开" else "关"}
            |密钥：$key
            |模型：${c.model}
+           |已开会话数：${LlmChatSessionGate.snapshot.size}
            |表达：${if (c.useExpression) "开" else "关"} / 黑话：${if (c.useJargon) "开" else "关"}
            |表情附带：${if (c.appendEmoji) "开" else "关"}
            |黑话自学习：${if (c.autoLearnJargon) "开" else "关"}

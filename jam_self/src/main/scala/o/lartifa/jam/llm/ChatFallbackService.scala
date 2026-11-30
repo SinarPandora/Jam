@@ -30,19 +30,23 @@ class ChatFallbackService(
       ZIO.succeed(logger.debug("LLM 闲聊已启用但未配置 api_key，跳过"))
     } else {
       val chat = ChatInfo(event)
-      val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
-      val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
-      val immediate = shouldReplyImmediately(event, c)
-      if (!immediate && !passFrequency(c.replyFrequency)) {
-        ZIO.succeed(logger.debug("LLM 闲聊受 reply_frequency 影响被跳过"))
+      if (!LlmChatSessionGate.isAllowed(chat)) {
+        ZIO.succeed(logger.debug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
       } else {
-        val delay = if (immediate) 0L else c.debounceMs.toLong
-        val work =
-          (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
-           else runReply(event, c)).catchAll { err =>
-            ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
-          }
-        debouncer.schedule(debounceKey, delay)(work)
+        val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
+        val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
+        val immediate = shouldReplyImmediately(event, c)
+        if (!immediate && !passFrequency(c.replyFrequency)) {
+          ZIO.succeed(logger.debug("LLM 闲聊受 reply_frequency 影响被跳过"))
+        } else {
+          val delay = if (immediate) 0L else c.debounceMs.toLong
+          val work =
+            (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
+             else runReply(event, c)).catchAll { err =>
+              ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+            }
+          debouncer.schedule(debounceKey, delay)(work)
+        }
       }
     }
   }
