@@ -1,5 +1,6 @@
 package o.lartifa.jam.cool.qq.listener.handle
 
+import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
@@ -11,7 +12,7 @@ import o.lartifa.jam.cool.qq.listener.listenerCommonPool
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 import scala.annotation.tailrec
@@ -47,7 +48,7 @@ object SSDLRuleRunner {
             case Some(matcher) =>
               val stepId = matcher.stepId
               val runStep: Task[Unit] =
-                JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).catchAll {
+                JamContext.stepPool.get().goto(stepId)(context, ZioRuntime.executionContext).catchAll {
                   case break: Break =>
                     ZIO.succeed(logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}"))
                   case exception =>

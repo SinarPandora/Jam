@@ -1,5 +1,6 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.TimeUtil
 import o.lartifa.jam.database.schema.Tables
@@ -224,7 +225,7 @@ class DBVarPool(
 }
 
 object DBVarPool {
-  private implicit val executionContext: ExecutionContext = ThreadPools.DB
+  private implicit val executionContext: ExecutionContext = ZioRuntime.executionContext
 
   def apply(): DBVarPool = new DBVarPool()
 

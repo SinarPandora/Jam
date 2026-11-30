@@ -1,9 +1,9 @@
 package o.lartifa.jam.plugins.push.command
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.database.BlocksSqlFutures
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
-import o.lartifa.jam.pool.ThreadPools
 import zio.blocks.sql.*
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -23,7 +23,7 @@ object DeleteSubscription extends Command[Unit] {
    * @return 异步返回执行结果
    */
   override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] =
-    run(context)(ThreadPools.DB)
+    run(context)(ZioRuntime.executionContext)
 
   private def run(context: CommandExecuteContext)(implicit exec: ExecutionContext): Future[Unit] = {
     implicit val ctx: CommandExecuteContext = context

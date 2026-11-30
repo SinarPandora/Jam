@@ -1,10 +1,10 @@
 package o.lartifa.jam.plugins.story_runner
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.util.TimeUtil
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.database.schema.Tables.*
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.ThreadPools
 
 import scala.concurrent.{ExecutionContext, Future}
 
@@ -21,7 +21,7 @@ object StoryRepo {
   import o.lartifa.jam.database.Memory.database.db
   import o.lartifa.jam.database.Memory.database.profile.api.*
 
-  private implicit val repoScopedDataTransformEC: ExecutionContext = ThreadPools.DEFAULT
+  private implicit val repoScopedDataTransformEC: ExecutionContext = ZioRuntime.executionContext
 
   /**
    * 列出全部故事

@@ -1,5 +1,6 @@
 package o.lartifa.jam.plugins.lambda.runner
 
+import o.lartifa.jam.onebot.ZioRuntime
 import better.files.*
 import cc.moecraft.logger.HyLogger
 import cn.hutool.core.io.resource.ResourceUtil
@@ -10,7 +11,7 @@ import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.plugins.lambda.context.LambdaContext
 import o.lartifa.jam.plugins.lambda.wrapper.DBVarPoolWrapper
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 
 import java.lang.reflect.Method
 import scala.concurrent.Future
@@ -51,8 +52,8 @@ object ScriptRunner {
     if ((scriptRootPath / scriptPath.stripPrefix("/")).notExists()) throw ExecutionException(s"Lambda 脚本不存在：$scriptPath")
     val binding = new Binding()
     binding.setVariable("$ctx", new LambdaContext(ctx))
-    binding.setVariable("$ec", ThreadPools.LAMBDA)
-    binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage)(ThreadPools.LAMBDA))
+    binding.setVariable("$ec", ZioRuntime.executionContext)
+    binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage)(ZioRuntime.executionContext))
     binding.setVariable("$temp", ctx.tempVars._commandScopeParameters.asJava)
     binding.setVariable("$msg", ctx.eventMessage)
     binding.setVariable("log", logger)
@@ -69,5 +70,5 @@ object ScriptRunner {
         logger.error("执行脚本过程中出错", e)
         throw ExecutionException(s"执行脚本过程中出错：${e.getMessage}")
     }
-  }(ThreadPools.LAMBDA)
+  }(ZioRuntime.executionContext)
 }

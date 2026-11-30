@@ -1,10 +1,11 @@
 package o.lartifa.jam.cool.qq
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.patterns.MatcherGroup
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 
 import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future}
@@ -16,7 +17,7 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2020/9/18 21:26
  */
 package object listener {
-  private[listener] implicit val listenerCommonPool: ExecutionContext = ThreadPools.DEFAULT
+  private[listener] implicit val listenerCommonPool: ExecutionContext = ZioRuntime.executionContext
 
   /**
    * 消息捕获器组

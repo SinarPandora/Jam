@@ -1,5 +1,6 @@
 package o.lartifa.jam.plugins.push.scanner
 
+import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.exception.ParseFailException
@@ -10,7 +11,7 @@ import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.push.scanner.SourceScanTask.{Subscriber, logger}
 import o.lartifa.jam.plugins.push.source.SourceIdentity
 import o.lartifa.jam.plugins.push.template.{RenderResult, SourceContent}
-import o.lartifa.jam.pool.{CronTaskPool, JamContext, ThreadPools}
+import o.lartifa.jam.pool.{CronTaskPool, JamContext}
 import zio.Task
 import zio.blocks.schema.Schema
 import zio.blocks.sql.*
@@ -65,7 +66,7 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
           case (identity@SourceIdentity(sourceType, _), subscribers) =>
             SourceScanner.scanners.get(sourceType).foreach { scanner =>
               scanner
-                .scan(identity)(ThreadPools.NETWORK)
+                .scan(identity)(ZioRuntime.executionContext)
                 .filter(_.nonEmpty)
                 .map(_.get)
                 .onComplete {
@@ -90,7 +91,7 @@ class SourceScanTask(name: String) extends JamCronTask(name) {
    * @param ec         异步上下文
    * @return 推送任务
    */
-  def createPushTask(content: SourceContent, subscriber: Subscriber)(implicit ec: ExecutionContext = ThreadPools.SCHEDULE_TASK): Unit = {
+  def createPushTask(content: SourceContent, subscriber: Subscriber)(implicit ec: ExecutionContext = ZioRuntime.executionContext): Unit = {
     val SourceContent(messageKey, RenderResult(message)) = content
     val Subscriber(id, chatInfo, lastKey, identity) = subscriber
     val pushF: Future[Boolean] =

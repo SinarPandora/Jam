@@ -1,9 +1,9 @@
 package o.lartifa.jam.plugins.push
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.database.{BlocksSqlFutures, SourceObserverRecord, SourceSubscriberRecord}
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.ThreadPools
 import zio.blocks.sql.*
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -41,7 +41,7 @@ package object command {
    * @return 源订阅者（可能存在）
    */
   private[command] def getSubscriber(sourceType: String, sourceIdentity: String, chatInfo: ChatInfo): Future[Option[Tables.SourceSubscriberRow]] = {
-    implicit val exec: ExecutionContext = ThreadPools.DB
+    implicit val exec: ExecutionContext = ZioRuntime.executionContext
     val ChatInfo(chatType, chatId) = chatInfo
     getObserver(sourceType, sourceIdentity).flatMap {
       case Some(observer) =>

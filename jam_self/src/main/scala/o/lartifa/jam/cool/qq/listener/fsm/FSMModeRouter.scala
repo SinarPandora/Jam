@@ -1,9 +1,9 @@
 package o.lartifa.jam.cool.qq.listener.fsm
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
-import o.lartifa.jam.pool.ThreadPools
 import zio.{Task, ZIO}
 
 object FSMModeRouter {
@@ -17,7 +17,7 @@ object FSMModeRouter {
   def forward(event: ChatMessage)(implicit context: CommandExecuteContext): Task[Boolean] = {
     val mode = modes.get(context.chatInfo)
     if (mode != null) {
-      FutureBridge(mode.execute()(context, ThreadPools.DEFAULT)).map {
+      FutureBridge(mode.execute()(context, ZioRuntime.executionContext)).map {
         case Continue => false
         case UnBecome =>
           modes.remove(context.chatInfo)

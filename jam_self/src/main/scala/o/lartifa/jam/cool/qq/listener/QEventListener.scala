@@ -1,5 +1,6 @@
 package o.lartifa.jam.cool.qq.listener
 
+import o.lartifa.jam.onebot.ZioRuntime
 import cc.moecraft.logger.HyLogger
 import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
@@ -11,7 +12,7 @@ import o.lartifa.jam.cool.qq.listener.event.*
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.*
-import o.lartifa.jam.pool.{JamContext, ThreadPools}
+import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 import scala.concurrent.ExecutionContext
@@ -87,7 +88,7 @@ object QEventListener {
           val handleCost = new StopWatch()
           handleCost.start()
           val run: Task[Unit] =
-            JamContext.stepPool.get().goto(stepId)(context, ThreadPools.DEFAULT).catchAll {
+            JamContext.stepPool.get().goto(stepId)(context, ZioRuntime.executionContext).catchAll {
               case break: Break =>
                 ZIO.succeed(logger.log(s"事件捕获被打断，退出码为：${break.exitCode}"))
               case exception =>

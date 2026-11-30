@@ -1,6 +1,6 @@
 package o.lartifa.jam.common.util
 
-import o.lartifa.jam.pool.ThreadPools
+import o.lartifa.jam.onebot.ZioRuntime
 import zio.{Task, ZIO}
 
 import scala.concurrent.Future
@@ -13,12 +13,13 @@ import scala.concurrent.Future
  * InteractiveSession 已改 Queue+Fiber；
  * 仍桥：Executable 指令树、彩云小梦 ExtraActor、Groovy ScriptRunner、
  * Story Slick（挂退役小梦 ticket）。
+ * Future 边缘 EC 统一走 [[ZioRuntime.executionContext]]，已去掉 ThreadPools 分池。
  *
  * Author: sinar
  * 2026/11/28
  */
 object FutureBridge {
-  private implicit val ec: scala.concurrent.ExecutionContext = ThreadPools.DEFAULT
+  private implicit val ec: scala.concurrent.ExecutionContext = ZioRuntime.executionContext
 
   def apply[A](fa: => Future[A]): Task[A] =
     ZIO.fromFuture(_ => fa)

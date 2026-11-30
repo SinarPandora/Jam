@@ -1,10 +1,10 @@
 package o.lartifa.jam.cool.qq.listener.posthandle
 
+import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.common.util.{FutureBridge, TriBoolValue}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
-import o.lartifa.jam.pool.ThreadPools
 import zio.Task
 
 /**
@@ -17,5 +17,5 @@ import zio.Task
 abstract class PostProcessedHandleTask(name: String) extends PostHandleTask(name, TriBoolValue.True)
   with Command[Unit] {
   override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit] =
-    FutureBridge(this.execute()(contextOpt.get, ThreadPools.DEFAULT))
+    FutureBridge(this.execute()(contextOpt.get, ZioRuntime.executionContext))
 }
