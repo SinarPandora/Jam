@@ -10,7 +10,7 @@ import zio.{Task, ZIO}
 import java.security.SecureRandom
 
 /**
- * SXDL 未命中后的 LLM 闲聊兜底（含防抖 / 专用频率）。
+ * SXDL 未命中后的 LLM 闲聊兜底（含防抖 / 专用频率 / Focus 共规划）。
  */
 class ChatFallbackService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -30,16 +30,19 @@ class ChatFallbackService(
       ZIO.succeed(logger.debug("LLM 闲聊已启用但未配置 api_key，跳过"))
     } else {
       val chat = ChatInfo(event)
-      val key = chat.serialize
+      val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
+      val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
       val immediate = shouldReplyImmediately(event, c)
       if (!immediate && !passFrequency(c.replyFrequency)) {
         ZIO.succeed(logger.debug("LLM 闲聊受 reply_frequency 影响被跳过"))
       } else {
         val delay = if (immediate) 0L else c.debounceMs.toLong
-        val work = runReply(event, c).catchAll { err =>
-          ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
-        }
-        debouncer.schedule(key, delay)(work)
+        val work =
+          (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
+           else runReply(event, c)).catchAll { err =>
+            ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+          }
+        debouncer.schedule(debounceKey, delay)(work)
       }
     }
   }
@@ -52,6 +55,32 @@ class ChatFallbackService(
 
   private def passFrequency(frequency: Int): Boolean =
     frequency >= 100 || (frequency > 0 && random.nextInt(100) < frequency)
+
+  private def runFocusCoplan(
+    event: ChatMessage,
+    chat: ChatInfo,
+    members: List[ChatInfo],
+    c: LlmChatConfig,
+  ): Task[Unit] = {
+    val triggerText = Option(event.message).getOrElse("")
+    for {
+      ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
+      prompt = FocusCoplan.buildPrompt(
+        persona = c.persona,
+        members = members,
+        memberContext = ctx,
+        trigger = chat,
+        triggerText = triggerText,
+      )
+      tokens = math.max(c.maxTokens, 80 * members.size)
+      raw <- client.complete(prompt.system, prompt.user, Some(tokens))
+      actions = FocusCoplan.parsePlan(raw, members, chat)
+      _ <-
+        if (actions.isEmpty)
+          ZIO.succeed(logger.debug("Focus 共规划无动作，跳过发送"))
+        else FocusCoplan.deliver(actions, event)
+    } yield ()
+  }
 
   private def runReply(event: ChatMessage, c: LlmChatConfig): Task[Unit] = {
     val chat = ChatInfo(event)

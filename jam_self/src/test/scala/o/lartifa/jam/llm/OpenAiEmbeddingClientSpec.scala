@@ -26,6 +26,7 @@ class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
       appendEmoji = false,
       focusGroups = Nil,
       focusContextSize = 6,
+      focusCoplan = false,
       embeddingModel = "text-embedding-3-small",
       useVectorExpression = true,
       useVectorEmoji = true,

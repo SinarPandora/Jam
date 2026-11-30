@@ -19,9 +19,23 @@ case class ChatInfo(chatType: String, chatId: Long) {
 object ChatInfo {
 
   def apply(serializeStr: String): ChatInfo = {
-    val Array(chatType, chatId) = serializeStr.split("_")
-    new ChatInfo(chatType, chatId.toLong)
+    parseKey(serializeStr).getOrElse {
+      val Array(chatType, chatId) = serializeStr.split("_")
+      new ChatInfo(chatType, chatId.toLong)
+    }
   }
+
+  /** 解析 `private_123` / `group_456`；非法键返回 None */
+  def parseKey(raw: String): Option[ChatInfo] =
+    Option(raw).map(_.trim).filter(_.nonEmpty).flatMap { s =>
+      val idx = s.lastIndexOf('_')
+      if (idx <= 0 || idx >= s.length - 1) Option.empty
+      else {
+        val chatType = s.substring(0, idx)
+        val idStr = s.substring(idx + 1)
+        idStr.toLongOption.map(id => new ChatInfo(chatType, id))
+      }
+    }
 
   def apply(chatType: String, chatId: Long): ChatInfo = new ChatInfo(chatType, chatId)
 

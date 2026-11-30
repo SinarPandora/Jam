@@ -41,6 +41,11 @@ case class LlmChatConfig(
   focusGroups: List[List[String]],
   /** Focus 每个兄弟会话取几条近期消息 */
   focusContextSize: Int,
+  /**
+   * Focus 真共规划：组内合并近况后一次决策、按会话投递。
+   * 开启且当前会话在 focus_groups 内时走共规划，不再单聊兜底。
+   */
+  focusCoplan: Boolean,
   /** OpenAI 兼容 embedding 模型名；空则关闭向量召回 */
   embeddingModel: String,
   /** 表达习惯走 pgvector 余弦召回（需 embedding_model + 库内向量） */
@@ -88,6 +93,7 @@ object LlmChatConfig extends Reloadable {
         appendEmoji = conf.getBooleanOrElse("append_emoji", default = false),
         focusGroups = readFocusGroups(conf),
         focusContextSize = math.max(0, conf.getIntOrElse("focus_context_size", 6)),
+        focusCoplan = conf.getBooleanOrElse("focus_coplan", default = false),
         embeddingModel = conf.getStringOrElse("embedding_model", ""),
         useVectorExpression = conf.getBooleanOrElse("use_vector_expression", default = false),
         useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),

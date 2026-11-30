@@ -26,6 +26,7 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       appendEmoji = false,
       focusGroups = Nil,
       focusContextSize = 6,
+      focusCoplan = false,
       embeddingModel = "",
       useVectorExpression = false,
       useVectorEmoji = false,

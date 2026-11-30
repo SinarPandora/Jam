@@ -1,25 +1,31 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.Task
 
 /**
- * Focus 多会话：配置中的会话组共享近期上下文（照 MaiBot Focus 理念自写）。
+ * Focus 多会话：配置中的会话组（照 MaiBot Focus 理念自写）。
  * 会话键格式与 ChatInfo.serialize 一致：`private_123` / `group_456`。
  */
 object FocusGroups {
 
-  def peersOf(chat: ChatInfo, groups: List[List[String]]): List[ChatInfo] = {
+  def peersOf(chat: ChatInfo, groups: List[List[String]]): List[ChatInfo] =
+    membersOf(chat, groups).filterNot(_ == chat)
+
+  /** 含自身的完整成员列表；不在任何组则 Nil */
+  def membersOf(chat: ChatInfo, groups: List[List[String]]): List[ChatInfo] = {
     val key = chat.serialize
     groups
       .find(_.contains(key))
       .toList
       .flatten
       .distinct
-      .filterNot(_ == key)
-      .flatMap(parseKey)
+      .flatMap(ChatInfo.parseKey)
   }
+
+  /** 组级防抖键：成员排序后拼接 */
+  def scopeKey(members: List[ChatInfo]): String =
+    "focus:" + members.map(_.serialize).sorted.mkString("|")
 
   def siblingContextBlock(
     chat: ChatInfo,
@@ -27,29 +33,7 @@ object FocusGroups {
     perChatLimit: Int,
   ): Task[String] = {
     val peers = peersOf(chat, groups)
-    if (peers.isEmpty || perChatLimit <= 0) ZIO.succeed("")
-    else
-      ZIO
-        .foreach(peers) { peer =>
-          JamContext.messagePool.lastsForChat(peer, perChatLimit, 1).map { rows =>
-            val lines = rows.reverseIterator
-              .map(r => s"用户${r.senderId}：${Option(r.message).getOrElse("").replace('\n', ' ').take(120)}")
-              .mkString("\n")
-            if (lines.isEmpty) None
-            else Some(s"[${peer.serialize}]\n$lines")
-          }
-        }
-        .map(_.flatten.mkString("\n\n"))
+    if (peers.isEmpty || perChatLimit <= 0) zio.ZIO.succeed("")
+    else FocusCoplan.gatherMemberContext(peers, perChatLimit)
   }
-
-  private def parseKey(raw: String): Option[ChatInfo] =
-    Option(raw).map(_.trim).filter(_.nonEmpty).flatMap { s =>
-      val idx = s.lastIndexOf('_')
-      if (idx <= 0 || idx >= s.length - 1) None
-      else {
-        val chatType = s.substring(0, idx)
-        val idStr = s.substring(idx + 1)
-        idStr.toLongOption.map(ChatInfo(chatType, _))
-      }
-    }
 }
