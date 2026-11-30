@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
-import o.lartifa.jam.pool.{JamContext, PersonNotesPool}
+import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool}
 import zio.{Task, ZIO}
 
 import java.security.SecureRandom
@@ -57,12 +57,26 @@ class ChatFallbackService(
     for {
       history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
+      hist = history.filterNot(_.messageId == event.messageId)
+      expr <-
+        if (c.useExpression)
+          ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
+        else ZIO.succeed("")
+      jargon <-
+        if (c.useJargon)
+          ExpressionJargonPool.shared.matchJargonHints(
+            chat,
+            hist.map(_.message) :+ Option(event.message).getOrElse(""),
+          )
+        else ZIO.succeed("")
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
-        history = history.filterNot(_.messageId == event.messageId),
+        history = hist,
         current = event,
         botSelfId = event.selfId,
         personNote = note,
+        expressionHabits = expr,
+        jargonHints = jargon,
       )
       reply <- client.complete(prompt.system, prompt.user)
       cleaned = sanitizeReply(reply)

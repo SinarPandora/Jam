@@ -27,6 +27,12 @@ case class LlmChatConfig(
   immediateOnAt: Boolean,
   /** 私聊跳过防抖与频率抽签 */
   immediateOnPrivate: Boolean,
+  /** 注入表达习惯 */
+  useExpression: Boolean,
+  /** 注入命中的黑话释义 */
+  useJargon: Boolean,
+  /** 每次采样几条表达习惯 */
+  expressionSampleSize: Int,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -58,6 +64,9 @@ object LlmChatConfig extends Reloadable {
         replyFrequency = math.max(0, math.min(100, conf.getIntOrElse("reply_frequency", 100))),
         immediateOnAt = conf.getBooleanOrElse("immediate_on_at", default = true),
         immediateOnPrivate = conf.getBooleanOrElse("immediate_on_private", default = true),
+        useExpression = conf.getBooleanOrElse("use_expression", default = true),
+        useJargon = conf.getBooleanOrElse("use_jargon", default = true),
+        expressionSampleSize = math.max(0, conf.getIntOrElse("expression_sample_size", 3)),
       ),
     )
   }

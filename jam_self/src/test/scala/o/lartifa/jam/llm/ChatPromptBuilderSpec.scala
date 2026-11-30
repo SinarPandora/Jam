@@ -61,9 +61,13 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       current = current("吃了吗"),
       botSelfId = 90001L,
       personNote = Some("喜欢猫"),
+      expressionHabits = "在「打招呼」时可以说成「哈喽呀」",
+      jargonHints = "绝绝子：特别好",
     )
     built.system should include("人设A")
     built.system should include("喜欢猫")
+    built.system should include("哈喽呀")
+    built.system should include("绝绝子")
     built.system should include("1～2 句")
     built.user should include("你：嗨")
     built.user should include("用户10001：在吗")

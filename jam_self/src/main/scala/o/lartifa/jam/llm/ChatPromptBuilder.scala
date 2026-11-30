@@ -16,14 +16,15 @@ object ChatPromptBuilder {
     current: ChatMessage,
     botSelfId: Long,
     personNote: Option[String] = None,
+    expressionHabits: String = "",
+    jargonHints: String = "",
   ): BuiltPrompt = {
-    val noteBlock = personNote.map(_.trim).filter(_.nonEmpty) match {
-      case Some(note) => s"\n关于当前说话的人，你还记得：\n$note\n"
-      case None       => ""
-    }
+    val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
+    val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
+    val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val system =
       s"""$persona
-         |$noteBlock
+         |$noteBlock$exprBlock$jargonBlock
          |规则：
          |- 用日常口语回复，1～2 句短句即可
          |- 一次只接一个话题
@@ -42,6 +43,11 @@ object ChatPromptBuilder {
          |对方刚说：${current.message}
          |现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
+  }
+
+  private def optionalBlock(title: String, body: String): String = {
+    val text = Option(body).map(_.trim).filter(_.nonEmpty)
+    text.map(t => s"\n$title\n$t\n").getOrElse("")
   }
 
   private def formatRecord(record: MessageRecord, botSelfId: Long): String = {
