@@ -58,6 +58,14 @@ case class LlmChatConfig(
   vectorMinScore: Double,
   /** 从短定义句自动写入黑话（如「xx就是yy」） */
   autoLearnJargon: Boolean,
+  /** 看图：单图体积上限（字节）；0=不限。超限跳过该图 */
+  visionMaxBytes: Int,
+  /** 看图：长边像素上限；0=不限。超限跳过该图，省 token */
+  visionMaxSide: Int,
+  /** 看图：本条最多带几张 */
+  visionMaxCount: Int,
+  /** 看图：DeepSeek image_url.detail（low 更省） */
+  visionDetail: String,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -107,6 +115,13 @@ object LlmChatConfig extends Reloadable {
         useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),
         vectorMinScore = math.max(0.0, math.min(1.0, conf.getDoubleOrElse("vector_min_score", 0.35))),
         autoLearnJargon = conf.getBooleanOrElse("auto_learn_jargon", default = true),
+        visionMaxBytes = math.max(0, conf.getIntOrElse("vision_max_bytes", 2 * 1024 * 1024)),
+        visionMaxSide = math.max(0, conf.getIntOrElse("vision_max_side", 2048)),
+        visionMaxCount = math.max(0, conf.getIntOrElse("vision_max_count", 3)),
+        visionDetail = {
+          val d = conf.getStringOrElse("vision_detail", "low").trim.toLowerCase
+          if (Set("low", "high", "original", "auto").contains(d)) d else "low"
+        },
       ),
     )
   }

@@ -72,6 +72,7 @@ object JamLoader {
       _ <- BanList.loadBanList()
       _ <- o.lartifa.jam.llm.LlmChatSessionGate.load()
       _ <- o.lartifa.jam.llm.LlmWebSearchGate.load()
+      _ <- o.lartifa.jam.llm.LlmVisionGate.load()
     } yield {
       ScriptRunner.init()
       o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()

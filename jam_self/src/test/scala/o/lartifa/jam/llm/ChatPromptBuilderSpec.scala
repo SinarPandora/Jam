@@ -87,4 +87,18 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("可以搜索")
     built.system should include("不要贴长链接")
   }
+
+  it should "mention vision rule and allow text override when vision is on" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("[CQ:image,file=a.jpg,url=https://x/a.jpg]看看"),
+      botSelfId = 90001L,
+      vision = true,
+      currentTextOverride = Some("[图片]看看"),
+    )
+    built.system should include("附带的图片")
+    built.user should include("对方刚说：[图片]看看")
+    built.user should not include "CQ:image"
+  }
 }

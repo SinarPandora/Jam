@@ -32,6 +32,10 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       useVectorEmoji = false,
       vectorMinScore = 0.35,
       autoLearnJargon = true,
+      visionMaxBytes = 2 * 1024 * 1024,
+      visionMaxSide = 2048,
+      visionMaxCount = 3,
+      visionDetail = "low",
     ),
   )
 
@@ -70,6 +74,26 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     json should include("safety_check")
   }
 
+  it should "emit image_url content parts when images are provided" in {
+    val cfg = clientCfg
+    val json = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(
+          cfg,
+          "sys",
+          "usr",
+          64,
+          webSearch = false,
+          images = List("data:image/png;base64,aaa"),
+          imageDetail = "low",
+        ),
+      ),
+    )
+    json should include("image_url")
+    json should include("data:image/png;base64,aaa")
+    json should include("\"detail\":\"low\"")
+  }
+
   private def clientCfg: LlmChatConfig =
     LlmChatConfig(
       enabled = true,
@@ -97,5 +121,9 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       useVectorEmoji = false,
       vectorMinScore = 0.35,
       autoLearnJargon = true,
+      visionMaxBytes = 2 * 1024 * 1024,
+      visionMaxSide = 2048,
+      visionMaxCount = 3,
+      visionDetail = "low",
     )
 }
