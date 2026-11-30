@@ -1,0 +1,33 @@
+package o.lartifa.jam.llm
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
+
+  private val client = new OpenAiChatClient(() =>
+    LlmChatConfig(
+      enabled = true,
+      baseUrl = "http://localhost",
+      apiKey = "x",
+      model = "m",
+      persona = "p",
+      contextSize = 8,
+      temperature = 0.5,
+      timeoutMs = 1000,
+      maxTokens = 64,
+    ),
+  )
+
+  "OpenAiChatClient.extractContent" should "read choices[0].message.content" in {
+    val raw =
+      """{"choices":[{"message":{"role":"assistant","content":"  嗯嗯，吃了  "}}]}"""
+    client.extractContent(raw) shouldBe "嗯嗯，吃了"
+  }
+
+  it should "fail when choices missing" in {
+    intercept[IllegalStateException] {
+      client.extractContent("""{"error":"nope"}""")
+    }.getMessage should include("choices")
+  }
+}

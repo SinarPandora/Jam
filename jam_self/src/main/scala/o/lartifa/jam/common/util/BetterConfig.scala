@@ -53,6 +53,16 @@ object BetterConfig {
       if (config.hasPath(path)) config.getBoolean(path) else default
 
     /**
+     * 获取浮点数或使用默认值
+     *
+     * @param path 配置路径
+     * @param default 默认值
+     * @return 浮点数
+     */
+    def getDoubleOrElse(path: String, default: Double): Double =
+      if (config.hasPath(path)) config.getDouble(path) else default
+
+    /**
      * 获取字符串列表或使用默认值
      *
      * @param path 配置路径

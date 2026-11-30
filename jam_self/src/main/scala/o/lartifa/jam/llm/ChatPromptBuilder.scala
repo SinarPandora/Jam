@@ -1,0 +1,55 @@
+package o.lartifa.jam.llm
+
+import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.onebot.domain.ChatMessage
+
+/**
+ * 组装闲聊 prompt（照 MaiBot「短口语、只输出正文」思路自写，不抄其模板）。
+ */
+object ChatPromptBuilder {
+
+  final case class BuiltPrompt(system: String, user: String)
+
+  def build(
+    persona: String,
+    history: Seq[MessageRecord],
+    current: ChatMessage,
+    botSelfId: Long,
+    personNote: Option[String] = None,
+  ): BuiltPrompt = {
+    val noteBlock = personNote.map(_.trim).filter(_.nonEmpty) match {
+      case Some(note) => s"\n关于当前说话的人，你还记得：\n$note\n"
+      case None       => ""
+    }
+    val system =
+      s"""$persona
+         |$noteBlock
+         |规则：
+         |- 用日常口语回复，1～2 句短句即可
+         |- 一次只接一个话题
+         |- 不要 markdown，不要列表，不要前后缀说明
+         |- 只输出你要说的话
+         |""".stripMargin.trim
+
+    val lines = history.reverseIterator.map(formatRecord(_, botSelfId)).toList
+    val dialogue =
+      if (lines.isEmpty) "(暂无更早的聊天记录)"
+      else lines.mkString("\n")
+    val user =
+      s"""下面是最近的聊天：
+         |$dialogue
+         |
+         |对方刚说：${current.message}
+         |现在，你说：""".stripMargin
+    BuiltPrompt(system = system, user = user)
+  }
+
+  private def formatRecord(record: MessageRecord, botSelfId: Long): String = {
+    val who =
+      if (record.senderId == botSelfId) "你"
+      else s"用户${record.senderId}"
+    val text = Option(record.message).getOrElse("").replace('\n', ' ').trim
+    val clipped = if (text.length > 200) text.take(200) + "…" else text
+    s"$who：$clipped"
+  }
+}
