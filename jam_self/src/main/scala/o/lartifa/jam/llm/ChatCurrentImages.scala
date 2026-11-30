@@ -57,6 +57,10 @@ object ChatCurrentImages {
     }
   }
 
+  /** 本条是否含 CQ 图片段（不下载） */
+  def containsCqImage(message: String): Boolean =
+    message != null && CqImage.findFirstIn(message.replaceAll("""\s""", "")).isDefined
+
   /** 文案里的 CQ 图换成「[图片]」，避免模型读到原始 CQ */
   def redactCqImages(message: String): String =
     if (message == null || message.isEmpty) ""

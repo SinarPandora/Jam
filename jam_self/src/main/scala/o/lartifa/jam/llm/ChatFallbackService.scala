@@ -32,6 +32,9 @@ class ChatFallbackService(
       val chat = ChatInfo(event)
       if (!LlmChatSessionGate.isAllowed(chat)) {
         ZIO.succeed(logger.debug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
+      } else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+        // 关看图时不接带图消息，避免模型对着 CQ 瞎猜
+        ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
       } else {
         val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
         val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize

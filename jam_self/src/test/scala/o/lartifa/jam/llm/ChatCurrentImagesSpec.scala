@@ -5,6 +5,13 @@ import org.scalatest.matchers.should.Matchers
 
 class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
 
+  "ChatCurrentImages.containsCqImage" should "detect CQ image tags" in {
+    ChatCurrentImages.containsCqImage("纯文字") shouldBe false
+    ChatCurrentImages.containsCqImage(
+      """看看[CQ:image,file=a.jpg,url=https://example.com/a.jpg]""",
+    ) shouldBe true
+  }
+
   "ChatCurrentImages.redactCqImages" should "replace CQ image tags" in {
     val raw =
       """看看[CQ:image,file=a.jpg,url=https://example.com/a.jpg]这张"""
