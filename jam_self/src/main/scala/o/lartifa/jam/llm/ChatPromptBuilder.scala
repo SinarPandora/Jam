@@ -19,12 +19,14 @@ object ChatPromptBuilder {
     expressionHabits: String = "",
     jargonHints: String = "",
     focusContext: String = "",
+    eventMemory: String = "",
     webSearch: Boolean = false,
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
     sxdlReference: String = "",
   ): BuiltPrompt = {
     val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
+    val eventBlock = optionalBlock("这个会话里你还记得这些事：", eventMemory)
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
@@ -43,7 +45,7 @@ object ChatPromptBuilder {
       else ""
     val system =
       s"""$persona
-         |$noteBlock$exprBlock$jargonBlock$focusBlock$refBlock
+         |$noteBlock$eventBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
          |- 用日常口语回复，1～2 句短句即可
          |- 一次只接一个话题

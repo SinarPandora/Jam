@@ -137,6 +137,7 @@ class ChatFallbackService(
       _ <- maybeLearnJargon(chat, currentText, c)
       history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
+      eventMem <- EventMemoryService.shared.loadForPrompt(chat)
       hist = history.filterNot(_.messageId == event.messageId)
       expr <- loadExpressionHabits(chat, currentText, c)
       jargon <-
@@ -171,6 +172,7 @@ class ChatFallbackService(
         expressionHabits = expr,
         jargonHints = jargon,
         focusContext = focus,
+        eventMemory = eventMem,
         webSearch = searchOn,
         vision = hasVision,
         currentTextOverride = Some(justSaid),
@@ -195,6 +197,11 @@ class ChatFallbackService(
               .observeAfterReply(event, justSaid, cleaned)
               .catchAll { err =>
                 ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
+              } *>
+            EventMemoryService.shared
+              .observeAfterReply(event, justSaid, cleaned)
+              .catchAll { err =>
+                ZIO.succeed(logger.debug(s"事件记忆观察失败：${err.getMessage}"))
               }
     } yield ()
   }

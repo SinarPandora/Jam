@@ -74,6 +74,14 @@ case class LlmChatConfig(
   personMemoryBatchSize: Int,
   /** 同发送者最长攒多久（毫秒）再写回；0=只按条数 */
   personMemoryBatchMs: Int,
+  /** 闲聊后自动攒批写会话事件摘要 */
+  autoEventMemory: Boolean,
+  /** 同会话攒满几条再摘要 */
+  eventMemoryBatchSize: Int,
+  /** 同会话最长攒多久（毫秒）再摘要；0=只按条数 */
+  eventMemoryBatchMs: Int,
+  /** 开口前注入最近几条事件摘要 */
+  eventMemoryInjectLimit: Int,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -130,6 +138,10 @@ object LlmChatConfig extends Reloadable {
         autoPersonMemory = conf.getBooleanOrElse("auto_person_memory", default = true),
         personMemoryBatchSize = math.max(1, conf.getIntOrElse("person_memory_batch_size", 6)),
         personMemoryBatchMs = math.max(0, conf.getIntOrElse("person_memory_batch_ms", 180_000)),
+        autoEventMemory = conf.getBooleanOrElse("auto_event_memory", default = true),
+        eventMemoryBatchSize = math.max(1, conf.getIntOrElse("event_memory_batch_size", 8)),
+        eventMemoryBatchMs = math.max(0, conf.getIntOrElse("event_memory_batch_ms", 300_000)),
+        eventMemoryInjectLimit = math.max(0, conf.getIntOrElse("event_memory_inject_limit", 4)),
       ),
     )
   }
