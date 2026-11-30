@@ -2,8 +2,7 @@ package o.lartifa.jam.model.commands
 
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 交互式指令快捷方式
@@ -21,7 +20,7 @@ case class ShellLikeShortcut[T](prefixes: Set[String], command: Command[T], temp
    * @param exec    异步上下文
    * @return 异步返回执行结果
    */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[T] = {
+  override def execute()(implicit context: CommandExecuteContext): Task[T] = {
     val msg = context.eventMessage.message
     val content = prefixes.find(msg.startsWith).map(msg.stripPrefix).getOrElse(msg)
     val args = content.split("\\s+").toList

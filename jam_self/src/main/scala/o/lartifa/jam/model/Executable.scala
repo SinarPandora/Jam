@@ -1,6 +1,6 @@
 package o.lartifa.jam.model
 
-import scala.concurrent.{ExecutionContext, Future}
+import zio.Task
 
 /**
  * 可执行对象
@@ -13,8 +13,7 @@ trait Executable[T] {
    * 执行
    *
    * @param context 执行上下文
-   * @param exec    异步上下文
-   * @return 异步返回执行结果
+   * @return 执行结果
    */
-  def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[T]
+  def execute()(implicit context: CommandExecuteContext): Task[T]
 }

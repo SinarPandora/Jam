@@ -8,17 +8,15 @@ import org.junit.runner.RunWith
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
+import zio.{FiberFailure, Runtime, Unsafe}
 
 import java.sql.Timestamp
-import scala.concurrent.ExecutionContext
 
 /**
- * #43：StepPool.gotoFuture 缺失步骤边界（不触发 JamContext / DB）。
+ * #43：StepPool.goto 缺失步骤边界（不触发 JamContext / DB）。
  */
 @RunWith(classOf[JUnitRunner])
 class StepPoolGotoSpec extends AnyFlatSpec with Matchers {
-  private implicit val ec: ExecutionContext = ExecutionContext.global
-
   private val noopOutbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L
     def sendGroup(groupId: Long, message: String, autoEscape: Boolean = false): Long = -1L
@@ -47,7 +45,7 @@ class StepPoolGotoSpec extends AnyFlatSpec with Matchers {
       outbound = noopOutbound,
     )
 
-  "StepPool.gotoFuture" should "fail when step is missing" in {
+  "StepPool.goto" should "fail when step is missing" in {
     val pool = new StepPool(Map.empty, Map.empty)
     implicit val ctx: CommandExecuteContext =
       CommandExecuteContext(
@@ -55,9 +53,14 @@ class StepPoolGotoSpec extends AnyFlatSpec with Matchers {
         null,
         null,
         pool,
-        ec,
+        scala.concurrent.ExecutionContext.global,
         new Timestamp(0L),
       )
-    an[ExecutionException] should be thrownBy pool.gotoFuture(999L)
+    val failure = intercept[FiberFailure] {
+      Unsafe.unsafe { implicit u =>
+        Runtime.default.unsafe.run(pool.goto(999L)).getOrThrowFiberFailure()
+      }
+    }
+    failure.getCause shouldBe a[ExecutionException]
   }
 }

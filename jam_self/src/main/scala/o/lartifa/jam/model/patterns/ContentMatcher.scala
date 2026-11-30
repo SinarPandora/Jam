@@ -4,9 +4,9 @@ import o.lartifa.jam.common.exception.{ExecutionException, ParseFailException}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.RenderStrTemplate
 import o.lartifa.jam.model.patterns.ContentMatcher.*
+import zio.{Duration, Runtime, Task, Unsafe, ZIO}
 
 import scala.concurrent.duration.*
-import scala.concurrent.{Await, ExecutionContext, Future}
 
 /**
  * 内容捕获器模式
@@ -16,40 +16,34 @@ import scala.concurrent.{Await, ExecutionContext, Future}
  */
 case class ContentMatcher(stepId: Long, template: RenderStrTemplate, `type`: Type, matcher: (String, String) => Boolean) {
 
-  /**
-   * 判断是否匹配
-   *
-   * @param string  待比较字符串
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 比对结果
-   */
-  def isMatched(string: String)(implicit context: CommandExecuteContext, exec: ExecutionContext): Boolean = {
-    val keyword = if (template.isPlainString) template.template
-    else Await.result(template.execute(), 3.seconds)
+  def isMatched(string: String)(implicit context: CommandExecuteContext): Boolean = {
+    val keyword =
+      if (template.isPlainString) template.template
+      else {
+        import zio.*
+        Unsafe.unsafe { implicit u =>
+          Runtime.default.unsafe
+            .run(
+              template.execute().timeoutFail(new java.util.concurrent.TimeoutException("模板渲染超时"))(Duration.fromSeconds(3)),
+            )
+            .getOrThrowFiberFailure()
+        }
+      }
     matcher(string, keyword)
   }
 
-  /**
-   * 触发方式提示
-   *
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 提示文本
-   */
-  def intro(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[String] = {
+  def intro(implicit context: CommandExecuteContext): Task[String] =
     template.execute().map { pattern =>
       `type` match {
-        case ContentMatcher.EQUALS => s"说“$pattern”"
-        case ContentMatcher.CONTAINS => s"说包含“$pattern”的话"
-        case ContentMatcher.ENDS_WITH => s"说以“$pattern”结尾的话"
-        case ContentMatcher.STARTS_WITH => s"说以“$pattern”开头的话"
-        case ContentMatcher.REGEX => s"说匹配“$pattern”的话"
+        case ContentMatcher.EQUALS            => s"说“$pattern”"
+        case ContentMatcher.CONTAINS         => s"说包含“$pattern”的话"
+        case ContentMatcher.ENDS_WITH        => s"说以“$pattern”结尾的话"
+        case ContentMatcher.STARTS_WITH      => s"说以“$pattern”开头的话"
+        case ContentMatcher.REGEX            => s"说匹配“$pattern”的话"
         case ContentMatcher.SHELL_LIKE_COMMAND => s"发送“$pattern help”"
-        case other => throw ExecutionException(s"该匹配类型不支持转换为提示：$other")
+        case other                           => throw ExecutionException(s"该匹配类型不支持转换为提示：$other")
       }
     }
-  }
 }
 
 object ContentMatcher {
@@ -110,19 +104,20 @@ object ContentMatcher {
   }
 
   def apply(stepId: Long, `type`: Type, template: RenderStrTemplate): ContentMatcher = {
-    val isMatched: (String, String) => Boolean = (target, keyword) => (`type`: @unchecked) match {
-      case ContentMatcher.REGEX =>
-        if (template.isPlainString) {
-          val regex = template.template.r
-          regex.matches(target)
-        } else keyword.r.matches(target)
-      case ContentMatcher.EQUALS => target == keyword
-      case ContentMatcher.CONTAINS => target.contains(keyword)
-      case ContentMatcher.ENDS_WITH => target.endsWith(keyword)
-      case ContentMatcher.STARTS_WITH => target.startsWith(keyword)
-      case ContentMatcher.SHELL_LIKE_COMMAND => throw ParseFailException("解析引擎内部错误：带参数指令解析器应使用专用的方法创建")
-      case ContentMatcher.EVENT(tpe) => target == tpe.name
-    }
+    val isMatched: (String, String) => Boolean = (target, keyword) =>
+      (`type`: @unchecked) match {
+        case ContentMatcher.REGEX =>
+          if (template.isPlainString) {
+            val regex = template.template.r
+            regex.matches(target)
+          } else keyword.r.matches(target)
+        case ContentMatcher.EQUALS           => target == keyword
+        case ContentMatcher.CONTAINS         => target.contains(keyword)
+        case ContentMatcher.ENDS_WITH        => target.endsWith(keyword)
+        case ContentMatcher.STARTS_WITH      => target.startsWith(keyword)
+        case ContentMatcher.SHELL_LIKE_COMMAND => throw ParseFailException("解析引擎内部错误：带参数指令解析器应使用专用的方法创建")
+        case ContentMatcher.EVENT(tpe)       => target == tpe.name
+      }
     new ContentMatcher(stepId, template, `type`, isMatched)
   }
 

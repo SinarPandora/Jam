@@ -6,12 +6,12 @@ import zio.{Task, ZIO}
 import scala.concurrent.Future
 
 /**
- * 热路径边缘：把仍返回 Future 的 Slick / Pekko / Executable 树桥成 ZIO（#41）。
+ * 热路径边缘：把仍返回 Future 的 Slick / Pekko / VarKey / Groovy 等桥成 ZIO（#41）。
  *
  * 退役清单（#43）：MessagePool / DBVarPool / 推送·图库·插件表 已改 Blocks SQL；
- * StepPool.goto 已改 Task（Executable 叶仍 Future，池内桥）；
+ * StepPool.goto / Executable·Command 指令树 已改 Task；
  * InteractiveSession 已改 Queue+Fiber；
- * 仍桥：Executable 指令树、Groovy ScriptRunner。
+ * 仍桥：VarKey、Groovy ScriptRunner、遗留 Future API 边缘。
  * Future 边缘 EC 统一走 [[ZioRuntime.executionContext]]，已去掉 ThreadPools 分池。
  * 彩云小梦 / ExtraActor / Story 跑团 / Pekko ActorSystem 已退役。
  *

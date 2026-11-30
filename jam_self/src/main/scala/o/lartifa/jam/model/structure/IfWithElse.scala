@@ -1,8 +1,7 @@
 package o.lartifa.jam.model.structure
 
 import o.lartifa.jam.model.{CommandExecuteContext, Executable}
-
-import scala.concurrent.{ExecutionContext, Future}
+import zio.{Task, ZIO}
 
 /**
  * If-Else 结构
@@ -11,17 +10,9 @@ import scala.concurrent.{ExecutionContext, Future}
  * 2020/1/4 19:10 
  */
 case class IfWithElse(`if`: If, orElse: Executable[_]) extends LogicStructure {
-  /**
-   * 执行
-   *
-   * @param context 执行上下文
-   * @param exec    异步上下文
-   * @return 异步返回执行结果
-   */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] =
-    // 当 IF 没有执行时，执行 Else
+  override def execute()(implicit context: CommandExecuteContext): Task[Boolean] =
     `if`.execute().flatMap {
-      case false => orElse.execute().map(_ => true)
-      case true => Future.successful(false)
+      case false => orElse.execute().as(true)
+      case true  => ZIO.succeed(false)
     }
 }

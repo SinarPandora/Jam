@@ -7,9 +7,9 @@ import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.SendMessage.Type
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.pool.JamContext
+import zio.{Task, ZIO}
 
 import java.util.Base64
-import scala.concurrent.{ExecutionContext, Future}
 import scala.util.{Failure, Success, Try}
 
 /**
@@ -21,74 +21,47 @@ import scala.util.{Failure, Success, Try}
 case class SendMessage(`type`: Type, template: RenderStrTemplate) extends Command[Boolean] {
   private final val logger: HyLogger = JamContext.loggerFactory.get().getLogger(this.getClass)
 
-  /**
-   * 发送回复消息
-   *
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 异步结果
-   */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] = {
+  override def execute()(implicit context: CommandExecuteContext): Task[Boolean] =
     `type` match {
-      case SendMessage.SEND_TEXT => sendTextMessage()
-      case SendMessage.SEND_PIC => sendPic()
+      case SendMessage.SEND_TEXT  => sendTextMessage()
+      case SendMessage.SEND_PIC   => sendPic()
       case SendMessage.SEND_AUDIO => sendAudio()
     }
-  }
 
-  /**
-   * 发送文字信息
-   *
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 消息是否发送成功
-   */
-  private def sendTextMessage()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] =
+  private def sendTextMessage()(implicit context: CommandExecuteContext): Task[Boolean] =
     template.execute().map { message =>
       Try(reply(message)).map(_ => true).getOrElse(false)
     }
 
-  /**
-   * 发送图片消息
-   *
-   * @param context 指令执行上下文
-   * @param exec    异步执行上下文
-   * @return 消息是否发送成功
-   */
-  private def sendPic()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] = template.execute().map { message =>
-    val content = new Cq.MessageBuilder().add({
-      val lowCaseName = message.toLowerCase
-      if (lowCaseName.startsWith("http://") || lowCaseName.startsWith("https://") || lowCaseName.contains("data/image") || lowCaseName.contains("data\\image")) {
-        Cq.Image(message)
-      } else {
-        val bytes = Try(File(message).byteArray).getOrElse(throw ExecutionException(s"图片文件获取失败，地址：$message"))
-        Cq.ImageBase64(Base64.getEncoder.encodeToString(bytes))
+  private def sendPic()(implicit context: CommandExecuteContext): Task[Boolean] =
+    template.execute().map { message =>
+      val content = new Cq.MessageBuilder().add({
+        val lowCaseName = message.toLowerCase
+        if (lowCaseName.startsWith("http://") || lowCaseName.startsWith("https://") || lowCaseName.contains("data/image") || lowCaseName.contains("data\\image")) {
+          Cq.Image(message)
+        } else {
+          val bytes = Try(File(message).byteArray).getOrElse(throw ExecutionException(s"图片文件获取失败，地址：$message"))
+          Cq.ImageBase64(Base64.getEncoder.encodeToString(bytes))
+        }
+      }).toString
+      Try(reply(content)) match {
+        case Failure(exception) =>
+          logger.error("图片发送可能失败，请检查是否图片较大或地址不正确", exception)
+          false
+        case Success(_) => true
       }
-    }).toString
-    Try(reply(content)) match {
-      case Failure(exception) =>
-        logger.error("图片发送可能失败，请检查是否图片较大或地址不正确", exception)
-        false
-      case Success(_) => true
     }
-  }
 
-  /**
-   * 发送语音消息
-   *
-   * @param context 执行上下文
-   * @param exec    异步执行上下文
-   * @return 消息是否发送成功
-   */
-  private def sendAudio()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Boolean] = template.execute().map { audioUri =>
-    val audioMessage = new Cq.MessageBuilder().add(Cq.Record(audioUri)).toString
-    Try(reply(audioMessage)) match {
-      case Failure(exception) =>
-        logger.error("语音发送可能失败，请检查是否语音文件较大或尝试将语音文件放在对应后端的 /data/record 目录下", exception)
-        false
-      case Success(_) => true
+  private def sendAudio()(implicit context: CommandExecuteContext): Task[Boolean] =
+    template.execute().map { audioUri =>
+      val audioMessage = new Cq.MessageBuilder().add(Cq.Record(audioUri)).toString
+      Try(reply(audioMessage)) match {
+        case Failure(exception) =>
+          logger.error("语音发送可能失败，请检查是否语音文件较大或尝试将语音文件放在对应后端的 /data/record 目录下", exception)
+          false
+        case Success(_) => true
+      }
     }
-  }
 }
 
 object SendMessage {

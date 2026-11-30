@@ -48,7 +48,7 @@ object SSDLRuleRunner {
             case Some(matcher) =>
               val stepId = matcher.stepId
               val runStep: Task[Unit] =
-                JamContext.stepPool.get().goto(stepId)(context, ZioRuntime.executionContext).catchAll {
+                JamContext.stepPool.get().goto(stepId)(context).catchAll {
                   case break: Break =>
                     ZIO.succeed(logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}"))
                   case exception =>

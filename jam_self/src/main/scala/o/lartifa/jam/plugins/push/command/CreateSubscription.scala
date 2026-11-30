@@ -3,7 +3,9 @@ package o.lartifa.jam.plugins.push.command
 import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.database.BlocksSqlFutures
 import o.lartifa.jam.model.CommandExecuteContext
+import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.commands.Command
+import zio.Task
 import zio.blocks.sql.*
 
 import scala.concurrent.{ExecutionContext, Future}
@@ -22,8 +24,8 @@ object CreateSubscription extends Command[Unit] {
    * @param exec    异步上下文
    * @return 异步返回执行结果
    */
-  override def execute()(implicit context: CommandExecuteContext, exec: ExecutionContext): Future[Unit] =
-    run(context)(ZioRuntime.executionContext)
+  override def execute()(implicit context: CommandExecuteContext): Task[Unit] =
+    FutureBridge(run(context)(ZioRuntime.executionContext))
 
   private def run(context: CommandExecuteContext)(implicit exec: ExecutionContext): Future[Unit] = {
     implicit val ctx: CommandExecuteContext = context
