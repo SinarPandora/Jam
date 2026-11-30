@@ -70,6 +70,7 @@ object JamLoader {
       _ <- initSXDL()
       _ <- BehaviorInitializer.init()
       _ <- BanList.loadBanList()
+      _ <- o.lartifa.jam.llm.LlmChatSessionGate.load()
     } yield {
       ScriptRunner.init()
       o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
