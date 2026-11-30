@@ -6,7 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 
 /**
- * SXDL 未命中时的 LLM 闲聊兜底配置（JAM-59 / M1）。
+ * SXDL 未命中时的 LLM 闲聊兜底配置（JAM-59）。
  * 默认关闭，避免无密钥时影响现网。
  */
 case class LlmChatConfig(
@@ -19,6 +19,14 @@ case class LlmChatConfig(
   temperature: Double,
   timeoutMs: Int,
   maxTokens: Int,
+  /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
+  debounceMs: Int,
+  /** 未命中后额外抽签 1～100；100 必回 */
+  replyFrequency: Int,
+  /** 消息含 @机器人 时跳过防抖与频率抽签 */
+  immediateOnAt: Boolean,
+  /** 私聊跳过防抖与频率抽签 */
+  immediateOnPrivate: Boolean,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -46,6 +54,10 @@ object LlmChatConfig extends Reloadable {
         temperature = conf.getDoubleOrElse("temperature", 0.85),
         timeoutMs = math.max(1000, conf.getIntOrElse("timeout_ms", 20000)),
         maxTokens = math.max(16, conf.getIntOrElse("max_tokens", 120)),
+        debounceMs = math.max(0, conf.getIntOrElse("debounce_ms", 1200)),
+        replyFrequency = math.max(0, math.min(100, conf.getIntOrElse("reply_frequency", 100))),
+        immediateOnAt = conf.getBooleanOrElse("immediate_on_at", default = true),
+        immediateOnPrivate = conf.getBooleanOrElse("immediate_on_private", default = true),
       ),
     )
   }
