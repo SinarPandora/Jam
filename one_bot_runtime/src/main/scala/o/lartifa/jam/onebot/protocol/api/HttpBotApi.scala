@@ -1,6 +1,7 @@
 package o.lartifa.jam.onebot.protocol.api
 
 import o.lartifa.jam.onebot.OneBotHttpClient
+import o.lartifa.jam.onebot.cq.ForwardExpand
 import o.lartifa.jam.onebot.model.*
 import zio.blocks.schema.toJsonString
 
@@ -105,6 +106,16 @@ final class HttpBotApi(client: OneBotHttpClient) extends BotApi {
   def getMsg(messageId: Long): Option[StoredMessage] =
     parseObj(client.postParams("get_msg", Map("message_id" -> messageId))).map(storedMessageFrom)
 
+  def getForwardMsg(id: String): List[ForwardExpand.Node] = {
+    val key = Option(id).map(_.trim).getOrElse("")
+    if (key.isEmpty) Nil
+    else {
+      // NapCat / go-cq 有的吃 id，有的吃 message_id，两边都带上
+      val body = client.postParams("get_forward_msg", Map("id" -> key, "message_id" -> key))
+      parseForwardNodes(body)
+    }
+  }
+
   def sendLike(userId: Long, times: Long = 1L): Unit =
     client.postParams("send_like", Map("user_id" -> userId, "times" -> times)): Unit
 
@@ -202,6 +213,68 @@ private[api] object BotApiJson {
         list.collect { case m: Map[?, ?] @unchecked => m.asInstanceOf[Map[String, Any]] }
       case _ => Nil
     }
+
+  /** `get_forward_msg` → data.messages[] */
+  def parseForwardNodes(body: String): List[ForwardExpand.Node] = {
+    val root = parseObj(body).getOrElse(Map.empty[String, Any])
+    val rows: List[Map[String, Any]] =
+      root.get("messages") match {
+        case Some(list: List[?]) =>
+          list.collect { case m: Map[?, ?] @unchecked => m.asInstanceOf[Map[String, Any]] }
+        case _ =>
+          // 少数实现把数组直接放在 data
+          extractData(body) match {
+            case Some(list: List[?]) =>
+              list.collect { case m: Map[?, ?] @unchecked => m.asInstanceOf[Map[String, Any]] }
+            case _ => Nil
+          }
+      }
+    rows.map(forwardNodeFrom)
+  }
+
+  def forwardNodeFrom(m: Map[String, Any]): ForwardExpand.Node = {
+    val sender = nestedObj(m, "sender")
+    val userId = longOf(sender, "user_id", longOf(m, "user_id"))
+    val nick = strOf(sender, "nickname")
+    val card = strOf(sender, "card")
+    val nickname =
+      if (nick.nonEmpty) nick
+      else if (card.nonEmpty) card
+      else strOf(m, "nickname")
+    val text = {
+      val raw = strOf(m, "raw_message")
+      if (raw.nonEmpty) raw
+      else
+        m.get("content") match {
+          case Some(s: String) if s.nonEmpty => s
+          case Some(list: List[?])           => segmentsToText(list)
+          case _ =>
+            m.get("message") match {
+              case Some(s: String)     => s
+              case Some(list: List[?]) => segmentsToText(list)
+              case _                   => ""
+            }
+        }
+    }
+    ForwardExpand.Node(userId = userId, nickname = nickname, text = text)
+  }
+
+  private def segmentsToText(list: List[?]): String =
+    list.collect { case piece: Map[?, ?] @unchecked =>
+      val m = piece.asInstanceOf[Map[String, Any]]
+      val t = strOf(m, "type")
+      val data = nestedObj(m, "data")
+      t match {
+        case "text"                      => strOf(data, "text")
+        case "at"                        => s"@${strOf(data, "qq", strOf(data, "text"))}"
+        case "image"                     => "[图片]"
+        case "face"                      => "[表情]"
+        case "record" | "video" | "file" => s"[$t]"
+        case "forward"                   => "[合并转发]"
+        case other if other.nonEmpty     => s"[$other]"
+        case _                           => strOf(data, "text")
+      }
+    }.mkString
 
   private def extractData(body: String): Option[Any] =
     Try(JsonLite.parse(body)).toOption.flatMap {

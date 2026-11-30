@@ -62,6 +62,26 @@ class HttpBotApiJsonSpec extends AnyFlatSpec with Matchers {
     BotApiJson.parseObj(body).map(BotApiJson.storedMessageFrom).get.rawMessage shouldBe "甲乙"
   }
 
+  it should "parse NapCat get_forward_msg messages with raw_message" in {
+    val body =
+      """{"status":"ok","retcode":0,"data":{"messages":[{"sender":{"user_id":10001,"nickname":"喵"},"raw_message":"你好","time":1},{"sender":{"user_id":10002,"card":"乙"},"message":[{"type":"text","data":{"text":"世界"}}]}]}}"""
+    val nodes = BotApiJson.parseForwardNodes(body)
+    nodes should have size 2
+    nodes.head.userId shouldBe 10001L
+    nodes.head.nickname shouldBe "喵"
+    nodes.head.text shouldBe "你好"
+    nodes(1).nickname shouldBe "乙"
+    nodes(1).text shouldBe "世界"
+  }
+
+  it should "parse get_forward_msg content segment array" in {
+    val body =
+      """{"data":{"messages":[{"user_id":9,"nickname":"丙","content":[{"type":"text","data":{"text":"段"}}]}]}}"""
+    val nodes = BotApiJson.parseForwardNodes(body)
+    nodes.head.text shouldBe "段"
+    nodes.head.userId shouldBe 9L
+  }
+
   it should "parse NapCat _get_group_notice list" in {
     val body =
       """{"data":[{"notice_id":"n1","sender_id":9,"publish_time":2,"message":{"text":"公告","image":[],"images":[]}}]}"""

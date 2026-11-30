@@ -42,14 +42,16 @@ object QMessageListener {
       ZIO.unit
     } else {
       for {
-        recorded <- recordMessage(eventMessage)
+        // 转发先展开，再入库 / 匹配 / 闲聊，历史里才有正文
+        expanded <- ForwardMessageExpand.expandIfNeeded(eventMessage)
+        recorded <- recordMessage(expanded)
         afterInteractive <-
-          if (recorded) InteractiveSessionListener.blockAndInactiveIfExist(eventMessage)
+          if (recorded) InteractiveSessionListener.blockAndInactiveIfExist(expanded)
           else ZIO.succeed(false)
         afterQuestion <-
-          if (afterInteractive) Questioner.tryAnswerer(eventMessage)
+          if (afterInteractive) Questioner.tryAnswerer(expanded)
           else ZIO.succeed(false)
-        _ <- if (afterQuestion) processMessage(eventMessage) else ZIO.unit
+        _ <- if (afterQuestion) processMessage(expanded) else ZIO.unit
       } yield ()
     }
   }
