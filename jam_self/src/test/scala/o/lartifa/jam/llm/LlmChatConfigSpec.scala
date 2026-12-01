@@ -49,6 +49,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.maxChars shouldBe 60
     cfg.maxCharsRich shouldBe 160
     cfg.thinkCooldownMs shouldBe 120_000L
+    cfg.waitForThink shouldBe true
     cfg.splitReplyInTwo shouldBe true
     cfg.focusGroups shouldBe Nil
   }
@@ -79,6 +80,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    attention_ms = 30000
         |    lull_ms = 60000
         |    think_cooldown_ms = 45000
+        |    wait_for_think = false
         |    split_in_two = false
         |    typing_chars_per_sec = 20
         |    typing_max_ms = 1500
@@ -164,6 +166,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.attentionMs shouldBe 30000L
     cfg.lullMs shouldBe 60000L
     cfg.thinkCooldownMs shouldBe 45000L
+    cfg.waitForThink shouldBe false
     cfg.splitReplyInTwo shouldBe false
     cfg.typingCharsPerSec shouldBe 20.0
     cfg.typingMaxMs shouldBe 1500
