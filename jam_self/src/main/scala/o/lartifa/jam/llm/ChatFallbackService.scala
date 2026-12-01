@@ -21,6 +21,7 @@ class ChatFallbackService(
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
+  replyJudge: (ChatMessage, Boolean) => Task[Boolean] = (event, lull) => ReplyJudge.decide(event, lull),
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
@@ -38,25 +39,24 @@ class ChatFallbackService(
         // 关看图时不接带图消息，避免模型对着 CQ 瞎猜
         ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
       } else {
-        val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
-        val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
         val immediate = shouldReplyImmediately(event, c)
-        val nowMs = System.currentTimeMillis()
-        val gate: Task[GateDecision] =
-          if (immediate) ZIO.succeed(Engage)
-          else replyGate().noteHumanMessage(chat) *> replyGate().decide(event, chat, nowMs)
-        gate.flatMap {
-          case Skip(reason) =>
-            ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
-          case Engage =>
-            val delay = if (immediate) 0L else c.debounceMs.toLong
-            val work =
-              (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
-               else runReply(event, c, sxdlReference = "")).catchAll { err =>
-                ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+        val decided =
+          replyGate().noteHumanMessage(chat) *> {
+            if (immediate) scheduleChat(event, chat, c)
+            else
+              replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
+                case Skip(reason) =>
+                  ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
+                case Engage =>
+                  replyJudge(event, false).flatMap {
+                    case false =>
+                      ZIO.succeed(logger.debug("接话裁判：不回"))
+                    case true =>
+                      scheduleChat(event, chat, c)
+                  }
               }
-            debouncer.schedule(debounceKey, delay)(work)
-        }
+          }
+        decided *> armLull(event, chat, c)
       }
     }
   }
@@ -89,6 +89,53 @@ class ChatFallbackService(
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
     ChatFallbackService.isImmediateTrigger(event, c)
 
+  private def scheduleChat(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] = {
+    val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
+    val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
+    val immediate = shouldReplyImmediately(event, c)
+    val delay = if (immediate) 0L else c.debounceMs.toLong
+    val work =
+      (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
+       else runReply(event, c, sxdlReference = "")).catchAll { err =>
+        ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+      }
+    debouncer.schedule(debounceKey, delay)(work)
+  }
+
+  /** 与闲聊防抖不同键，避免互相取消。从本条人类消息起算。 */
+  private def armLull(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] =
+    if (c.lullMs <= 0) ZIO.unit
+    else
+      debouncer.schedule(s"lull:${chat.serialize}", c.lullMs) {
+        runLull(event).catchAll { err =>
+          ZIO.succeed(logger.debug(s"静音补话失败：${err.getMessage}"))
+        }
+      }
+
+  private def runLull(event: ChatMessage): Task[Unit] = {
+    val c = cfg()
+    val chat = ChatInfo(event)
+    if (!c.enabled || c.apiKey.isBlank || !LlmChatSessionGate.isAllowed(chat)) ZIO.unit
+    else
+      replyGate().lullAlreadySpoken(chat).flatMap {
+        case true =>
+          ZIO.succeed(logger.debug("静音补话已用过"))
+        case false =>
+          replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
+            case Skip(reason) =>
+              ZIO.succeed(logger.debug(s"静音补话门禁跳过：$reason"))
+            case Engage =>
+              replyJudge(event, true).flatMap {
+                case false =>
+                  ZIO.succeed(logger.debug("静音裁判：不回"))
+                case true =>
+                  runReply(event, c, sxdlReference = "") *>
+                    replyGate().markLullSpoken(chat)
+              }
+          }
+      }
+  }
+
   private def runFocusCoplan(
     event: ChatMessage,
     chat: ChatInfo,
@@ -106,7 +153,6 @@ class ChatFallbackService(
         trigger = chat,
         triggerText = triggerText,
       )
-      tokens = math.max(c.maxTokens, 80 * members.size)
       images =
         if (LlmVisionGate.isEnabled)
           ChatCurrentImages.extract(
@@ -116,6 +162,14 @@ class ChatFallbackService(
             c.visionMaxCount,
           )
         else Nil
+      tokens = math.max(
+        ChatFallbackService.tokenBudget(
+          c,
+          rich = shouldReplyImmediately(event, c) || images.nonEmpty,
+          webSearch = LlmWebSearchGate.isEnabled,
+        ),
+        80 * members.size,
+      )
       raw <- client.complete(
         prompt.system,
         prompt.user,
@@ -192,6 +246,13 @@ class ChatFallbackService(
       reply <- client.complete(
         prompt.system,
         prompt.user,
+        maxTokensOverride = Some(
+          ChatFallbackService.tokenBudget(
+            c,
+            rich = shouldReplyImmediately(event, c) || hasVision,
+            webSearch = searchOn,
+          ),
+        ),
         webSearch = searchOn,
         images = images.map(_.dataUrl),
         imageDetail = c.visionDetail,
@@ -296,8 +357,14 @@ object ChatFallbackService {
     else Option(message).exists(_.contains(name))
   }
 
+  /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索至少 max(maxTokensRich, 240)。 */
+  def tokenBudget(c: LlmChatConfig, rich: Boolean, webSearch: Boolean): Int = {
+    val base = if (rich) math.max(c.maxTokens, c.maxTokensRich) else c.maxTokens
+    if (webSearch) math.max(base, math.max(c.maxTokensRich, 240)) else base
+  }
+
   /**
-   * 私聊 / @机器人 / 点名 → 跳过 ReplyGate 与防抖并尽快回。
+   * 私聊 / @机器人 / 点名 → 跳过裁判与防抖并尽快回。
    * SXDL 软命中无参考文案时，调用方可用此判断是否回落 LLM 兜底，避免点名静默。
    */
   def isImmediateTrigger(
