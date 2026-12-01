@@ -1,6 +1,8 @@
 package o.lartifa.jam.llm
 
 import com.typesafe.config.ConfigFactory
+import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
+import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.{Duration, Runtime, Task, Unsafe, ZIO}
@@ -217,5 +219,62 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     normalAfterHuman shouldBe defined
     sent.asScala.toList shouldBe List("normal")
     run(coord.isBusy(chat)) shouldBe false
+  }
+
+  "ReplyCoordinator (wait_for_think)" should "protect active deepThink from immediate and newer_approved preemption and notify onAfterThink once" in {
+    val debouncer = new ChatDebouncer()
+    val reruns = new CopyOnWriteArrayList[PendingAfterThink]()
+    val coord = new ReplyCoordinator(debouncer, onAfterThink = p => ZIO.succeed(reruns.add(p)).unit)
+    val chat = "group_106"
+    val noopOut = new OutboundGateway {
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean): Long = 2L
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String): Unit = ()
+      def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
+    }
+    def msg(id: Long, text: String) = GroupMessage(
+      postType = "message",
+      messageType = "group",
+      messageId = id,
+      senderId = 10L + id,
+      selfId = 9L,
+      time = 1L,
+      message = text,
+      rawMessage = text,
+      font = 0L,
+      subType = None,
+      groupId = 106L,
+      sender = SenderInfo(10L + id),
+      outbound = noopOut,
+    )
+
+    val (immBlocked, newerBlocked, deferredBefore, deferredAfter) = run {
+      for {
+        deepTok <- coord.tryBeginNormal(
+          chat,
+          LlmChatConfig.ReplyInterruptNewerApproved,
+          isDeep = true,
+          waitForThink = true,
+        )
+        _ = deepTok shouldBe defined
+        _ <- coord.isDeepThinking(chat).map(_ shouldBe true)
+        imm <- coord.tryBeginImmediate(chat, isDeep = false, waitForThink = true)
+        newer <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved, isDeep = false, waitForThink = true)
+        d1 <- coord.deferDuringThink(chat, msg(1L, "普通跟帖1"), immediate = false)
+        d2 <- coord.deferDuringThink(chat, msg(2L, "[CQ:at,qq=9] 艾特"), immediate = true)
+        d3 <- coord.deferDuringThink(chat, msg(3L, "普通跟帖2"), immediate = false)
+        _ = (d1, d2, d3) shouldBe (true, true, true)
+        _ <- coord.releaseActive(chat, deepTok)
+        _ <- ZIO.sleep(Duration.fromMillis(50))
+        _ <- coord.isDeepThinking(chat).map(_ shouldBe false)
+        dAfter <- coord.deferDuringThink(chat, msg(4L, "释放后"), immediate = false)
+      } yield (imm, newer, d1, dAfter)
+    }
+
+    immBlocked shouldBe None
+    newerBlocked shouldBe None
+    deferredBefore shouldBe true
+    deferredAfter shouldBe false
+    reruns.asScala.toList.map(p => (p.event.messageId, p.hasImmediate)) shouldBe List((2L, true))
   }
 }

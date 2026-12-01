@@ -1,7 +1,7 @@
 package o.lartifa.jam.llm
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.{Cq, ReplyExpand}
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
@@ -31,26 +31,46 @@ class ChatFallbackService(
         currentText = Option(turn).filter(_.nonEmpty),
         excludeMessageIds = exclude,
       ),
+  sessionAllowed: ChatInfo => Boolean = chat => LlmChatSessionGate.isAllowed(chat),
+  thinkEnabled: () => Boolean = () => LlmThinkGate.isEnabled,
+  characterName: () => String = () => JamConfig.config.name,
+  recentHistory: (ChatMessage, Int) => Task[Seq[MessageRecord]] =
+    (event, limit) => JamContext.messagePool.lasts(event, limit, 1),
+  lookupMessageById: Long => Task[Option[MessageRecord]] =
+    id => JamContext.messagePool.findByMessageId(id),
+  recordBotReply: (ChatMessage, String) => Task[Boolean] =
+    (event, text) => JamContext.messagePool.recordBotSaid(event, text),
+  recordReplyPlaceholder: (ChatMessage, String) => Task[Boolean] =
+    (event, placeholder) => JamContext.messagePool.recordAPlaceholder(event, placeholder),
+  observePersonMemory: (ChatMessage, String, String) => Task[Unit] =
+    (event, justSaid, joined) => PersonMemoryService.shared.observeAfterReply(event, justSaid, joined),
 ) {
   private val DeepThinkUserHint =
     "\n先分清是谁在问什么。这轮需要认真思考后回答，可以不受平时简短限制，展开把理由和要点说透，用日常口语自然写完即可。不要写出思考过程。"
-  private lazy val logger: HyLogger =
-    JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
+  private def logDebug(msg: => String): Unit =
+    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
+    catch { case _: Throwable => () }
+  private def logWarning(msg: => String): Unit =
+    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).warning(msg))
+    catch { case _: Throwable => () }
   private val bursts = new SenderBurst(debouncer)
-  private val coordinator = new ReplyCoordinator(debouncer)
+  private val coordinator: ReplyCoordinator = new ReplyCoordinator(
+    debouncer,
+    onAfterThink = pending => scheduleRerunAfterThink(pending),
+  )
 
   def maybeReply(event: ChatMessage): Task[Unit] = {
     val c = cfg()
     if (!c.enabled) ZIO.unit
     else if (c.apiKey.isBlank) {
-      ZIO.succeed(logger.debug("LLM 闲聊已启用但未配置 api_key，跳过"))
+      ZIO.succeed(logDebug("LLM 闲聊已启用但未配置 api_key，跳过"))
     } else {
       val chat = ChatInfo(event)
-      if (!LlmChatSessionGate.isAllowed(chat)) {
-        ZIO.succeed(logger.debug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
+      if (!sessionAllowed(chat)) {
+        ZIO.succeed(logDebug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
       } else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
         // 关看图时不接带图消息，避免模型对着 CQ 瞎猜
-        ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
+        ZIO.succeed(logDebug("看图已关，跳过带图消息"))
       } else {
         val immediate = shouldReplyImmediately(event, c)
         val raw = Option(event.message).getOrElse("")
@@ -58,40 +78,32 @@ class ChatFallbackService(
         val decided =
           coordinator.noteHuman(chat.serialize) *>
             replyGate().noteHumanMessage(chat) *>
-            expandReplies(raw).flatMap { text =>
-              if (immediate)
-                bursts.cancel(burstKey) *>
-                  asideHint(event, chat, c).flatMap { hint =>
-                    judged(event, chat, lull = false, text, Set(event.messageId), hint).flatMap { verdict =>
-                      coordinator.beginImmediate(chat.serialize).flatMap { token =>
-                        forkReply(
-                          event,
-                          chat,
-                          c,
-                          text,
-                          Set(event.messageId),
-                          pace = false,
-                          token = token,
-                          deepThink = useDeepThink(verdict, chat.serialize, immediate = true, c),
-                        )
-                      }
-                    }
-                  }
-              else if (c.burstMs <= 0)
-                judgeThenReply(event, chat, c, text, Set(event.messageId))
-              else
-                bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
-                  (pieces, last) =>
-                    val joined = SenderBurst.join(pieces)
-                    val ids = pieces.iterator.map(_.messageId).toSet
-                    expandReplies(joined).flatMap { expanded =>
-                      judgeThenReply(last, chat, c, expanded, ids)
+            (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
+             else ZIO.succeed(false)).flatMap {
+              case true =>
+                (if (immediate) bursts.cancel(burstKey) else ZIO.unit) *>
+                  ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
+              case false =>
+                expandReplies(raw).flatMap { text =>
+                  if (immediate)
+                    bursts.cancel(burstKey) *>
+                      runImmediatePath(event, chat, c, text, Set(event.messageId))
+                  else if (c.burstMs <= 0)
+                    judgeThenReply(event, chat, c, text, Set(event.messageId))
+                  else
+                    bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
+                      (pieces, last) =>
+                        val joined = SenderBurst.join(pieces)
+                        val ids = pieces.iterator.map(_.messageId).toSet
+                        expandReplies(joined).flatMap { expanded =>
+                          judgeThenReply(last, chat, c, expanded, ids)
+                        }
                     }
                 }
             }
         // Die / NoClassDefFoundError 等不会进 catchAll；缺类时旧逻辑会整段静默
         (decided *> armLull(event, chat, c)).catchAllCause { cause =>
-          ZIO.succeed(logger.warning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}"))
+          ZIO.succeed(logWarning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}"))
         }
       }
     }
@@ -108,22 +120,38 @@ class ChatFallbackService(
       if (!c.enabled || c.apiKey.isBlank) ZIO.unit
       else {
         val chat = ChatInfo(event)
-        if (!LlmChatSessionGate.isAllowed(chat)) ZIO.unit
+        if (!sessionAllowed(chat)) ZIO.unit
         else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
-          ZIO.succeed(logger.debug("看图已关，跳过带图消息的 SXDL 改写"))
+          ZIO.succeed(logDebug("看图已关，跳过带图消息的 SXDL 改写"))
         } else {
-          val delay = if (shouldReplyImmediately(event, c)) 0L else c.debounceMs.toLong
-          val work = runReply(event, c, sxdlReference = ref).catchAll { err =>
-            ZIO.succeed(logger.warning(s"SXDL→LLM 改写失败：${err.getMessage}"))
+          val immediate = shouldReplyImmediately(event, c)
+          (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
+           else ZIO.succeed(false)).flatMap {
+            case true =>
+              ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
+            case false =>
+              val delay = if (immediate) 0L else c.debounceMs.toLong
+              val work =
+                (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
+                 else ZIO.succeed(false))
+                  .flatMap {
+                    case true =>
+                      ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
+                    case false =>
+                      runReply(event, c, sxdlReference = ref)
+                  }
+                  .catchAll { err =>
+                    ZIO.succeed(logWarning(s"SXDL→LLM 改写失败：${err.getMessage}"))
+                  }
+              debouncer.schedule(chat.serialize, delay)(work)
           }
-          debouncer.schedule(chat.serialize, delay)(work)
         }
       }
     }
   }
 
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
-    ChatFallbackService.isImmediateTrigger(event, c)
+    ChatFallbackService.isImmediateTrigger(event, c, characterName())
 
   /** 把 [CQ:reply] 换成被引用正文；查不到就原样留下。 */
   private def expandReplies(text: String): Task[String] = {
@@ -132,7 +160,7 @@ class ChatFallbackService(
       val ids = ReplyExpand.extractIds(text)
       ZIO
         .foreach(ids) { id =>
-          JamContext.messagePool.findByMessageId(id).map(id -> _)
+          lookupMessageById(id).map(id -> _)
         }
         .map { pairs =>
           val found = pairs.toMap
@@ -149,8 +177,7 @@ class ChatFallbackService(
     }
   }
 
-  /** 非立即消息：先过门禁和裁判；确定要回后才按策略占住这一轮，不让无关闲聊先打断旧回复。 */
-  private def judgeThenReply(
+  private def runImmediatePath(
     event: ChatMessage,
     chat: ChatInfo,
     c: LlmChatConfig,
@@ -158,38 +185,111 @@ class ChatFallbackService(
     excludeIds: Set[Long],
   ): Task[Unit] = {
     val chatKey = chat.serialize
-    val skipIfBusy =
-      if (c.replyInterruptMode == LlmChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
-      else ZIO.succeed(false)
-    skipIfBusy.flatMap {
+    asideHint(event, chat, c).flatMap { hint =>
+      judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap { verdict =>
+        val deep = useDeepThink(verdict, chatKey, immediate = true, c)
+        coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
+          case Some(token) =>
+            forkReply(
+              event,
+              chat,
+              c,
+              turnText,
+              excludeIds,
+              pace = false,
+              token = token,
+              deepThink = deep,
+            )
+          case None =>
+            coordinator.deferDuringThink(chatKey, event, immediate = true).unit
+        }
+      }
+    }
+  }
+
+  private def scheduleRerunAfterThink(pending: PendingAfterThink): Task[Unit] =
+    debouncer.schedule(s"rerun:${pending.chatKey}", 0L) {
+      rerunAfterThink(pending).catchAllCause { cause =>
+        ZIO.succeed(logWarning(s"思考后重跑何时回复失败：${cause.prettyPrint.take(800)}"))
+      }
+    }
+
+  private def rerunAfterThink(pending: PendingAfterThink): Task[Unit] = {
+    val c = cfg()
+    val event = pending.event
+    val chat = ChatInfo(event)
+    if (!c.enabled || c.apiKey.isBlank || !sessionAllowed(chat)) ZIO.unit
+    else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
+    else {
+      val raw = Option(event.message).getOrElse("")
+      expandReplies(raw).flatMap { text =>
+        if (pending.hasImmediate)
+          runImmediatePath(event, chat, c, text, Set(event.messageId))
+        else
+          judgeThenReply(event, chat, c, text, Set(event.messageId), skipGate = true)
+      }
+    }
+  }
+
+  /** 非立即消息：先过门禁和裁判；确定要回后才按策略占住这一轮，不让无关闲聊先打断旧回复。 */
+  private def judgeThenReply(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    turnText: String,
+    excludeIds: Set[Long],
+    skipGate: Boolean = false,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    (if (c.waitForThink) coordinator.deferDuringThink(chatKey, event, immediate = false)
+     else ZIO.succeed(false)).flatMap {
       case true =>
-        ZIO.succeed(logger.debug("当前已有回复在生成或待发，跳过这句"))
+        ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
       case false =>
-        replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
-          case Skip(reason) =>
-            ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
-          case Engage =>
-            asideHint(event, chat, c).flatMap { hint =>
-              judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap {
-                case Verdict.Skip =>
-                  ZIO.succeed(logger.debug("接话裁判：不回"))
-                case verdict =>
-                  coordinator.tryBeginNormal(chatKey, c.replyInterruptMode).flatMap {
-                    case None =>
-                      ZIO.succeed(logger.debug("已有回复在生成或待发，跳过这句"))
-                    case Some(token) =>
-                      forkReply(
-                        event,
-                        chat,
-                        c,
-                        turnText,
-                        excludeIds,
-                        pace = true,
-                        token = token,
-                        deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
-                      )
+        val skipIfBusy =
+          if (c.replyInterruptMode == LlmChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
+          else ZIO.succeed(false)
+        skipIfBusy.flatMap {
+          case true =>
+            ZIO.succeed(logDebug("当前已有回复在生成或待发，跳过这句"))
+          case false =>
+            (if (skipGate) ZIO.succeed(Engage)
+             else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
+              case Skip(reason) =>
+                ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
+              case Engage =>
+                asideHint(event, chat, c).flatMap { hint =>
+                  judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap {
+                    case Verdict.Skip =>
+                      ZIO.succeed(logDebug("接话裁判：不回"))
+                    case verdict =>
+                      val deep = useDeepThink(verdict, chatKey, immediate = false, c)
+                      coordinator
+                        .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = deep, waitForThink = c.waitForThink)
+                        .flatMap {
+                          case None =>
+                            (if (c.waitForThink)
+                               coordinator.deferDuringThink(chatKey, event, immediate = false)
+                             else ZIO.succeed(false)).flatMap {
+                              case true =>
+                                ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
+                              case false =>
+                                ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
+                            }
+                          case Some(token) =>
+                            forkReply(
+                              event,
+                              chat,
+                              c,
+                              turnText,
+                              excludeIds,
+                              pace = true,
+                              token = token,
+                              deepThink = deep,
+                            )
+                        }
                   }
-              }
+                }
             }
         }
     }
@@ -245,7 +345,7 @@ class ChatFallbackService(
             )
         }
         .catchAllCause { cause =>
-          ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${cause.prettyPrint.take(800)}"))
+          ZIO.succeed(logWarning(s"LLM 闲聊兜底失败：${cause.prettyPrint.take(800)}"))
         }
     debouncer.schedule(workKey, 0L)(work)
   }
@@ -256,9 +356,9 @@ class ChatFallbackService(
     immediate: Boolean,
     c: LlmChatConfig,
   ): Boolean =
-    if (verdict != Verdict.Deep || !LlmThinkGate.isEnabled) false
+    if (verdict != Verdict.Deep || !thinkEnabled()) false
     else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) {
-      logger.debug(s"会话 $chatKey 认真思考冷却中，降级为普通短回复")
+      logDebug(s"会话 $chatKey 认真思考冷却中，降级为普通短回复")
       false
     } else true
 
@@ -292,7 +392,7 @@ class ChatFallbackService(
     else
       debouncer.schedule(s"lull:${chat.serialize}", c.lullMs) {
         runLull(event).catchAll { err =>
-          ZIO.succeed(logger.debug(s"静音补话失败：${err.getMessage}"))
+          ZIO.succeed(logDebug(s"静音补话失败：${err.getMessage}"))
         }
       }
 
@@ -300,19 +400,19 @@ class ChatFallbackService(
     val c = cfg()
     val chat = ChatInfo(event)
     val chatKey = chat.serialize
-    if (!c.enabled || c.apiKey.isBlank || !LlmChatSessionGate.isAllowed(chat)) ZIO.unit
+    if (!c.enabled || c.apiKey.isBlank || !sessionAllowed(chat)) ZIO.unit
     else
       coordinator.isBusy(chatKey).flatMap {
         case true =>
-          ZIO.succeed(logger.debug("当前已有回复处理中，跳过静音补话"))
+          ZIO.succeed(logDebug("当前已有回复处理中，跳过静音补话"))
         case false =>
           replyGate().lullAlreadySpoken(chat).flatMap {
             case true =>
-              ZIO.succeed(logger.debug("静音补话已用过"))
+              ZIO.succeed(logDebug("静音补话已用过"))
             case false =>
               replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
                 case Skip(reason) =>
-                  ZIO.succeed(logger.debug(s"静音补话门禁跳过：$reason"))
+                  ZIO.succeed(logDebug(s"静音补话门禁跳过：$reason"))
                 case Engage =>
                   coordinator.snapshotForLull(chatKey).flatMap { case (seenGen, seenHuman) =>
                     expandReplies(Option(event.message).getOrElse("")).flatMap { text =>
@@ -325,11 +425,12 @@ class ChatFallbackService(
                         "",
                       ).flatMap {
                         case Verdict.Skip =>
-                          ZIO.succeed(logger.debug("静音裁判：不回"))
+                          ZIO.succeed(logDebug("静音裁判：不回"))
                         case verdict =>
-                          coordinator.tryBeginLull(chatKey, seenGen, seenHuman).flatMap {
+                          val deep = useDeepThink(verdict, chatKey, immediate = false, c)
+                          coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
                             case None =>
-                              ZIO.succeed(logger.debug("静音补话期间已有新动静，跳过"))
+                              ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
                             case Some(token) =>
                               coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
                                 runReply(
@@ -341,7 +442,7 @@ class ChatFallbackService(
                                   replyToken = Some(token),
                                   handoff = Some(handoff),
                                   markLull = true,
-                                  deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
+                                  deepThink = deep,
                                 )
                               }
                           }
@@ -417,16 +518,16 @@ class ChatFallbackService(
       actions = FocusCoplan.parsePlan(cleanedRaw, members, chat)
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.succeed(logger.debug("已有更新的回复，丢掉这次共规划"))
+          ZIO.succeed(logDebug("已有更新的回复，丢掉这次共规划"))
         else if (actions.isEmpty)
-          ZIO.succeed(logger.debug("Focus 共规划无动作，跳过发送"))
+          ZIO.succeed(logDebug("Focus 共规划无动作，跳过发送"))
         else {
           val sample = actions.iterator.map(_.say).mkString
           val delay =
             if (pace) TypingDelay.millis(sample, c.typingCharsPerSec, c.typingMaxMs) else 0L
           scheduleSend(chat, delay, handoff) {
             if (!coordinator.stillCurrent(chat.serialize, replyToken))
-              ZIO.succeed(logger.debug("已有更新的回复，丢掉这次共规划"))
+              ZIO.succeed(logDebug("已有更新的回复，丢掉这次共规划"))
             else
               FocusCoplan.deliver(actions, event) *>
                 replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
@@ -462,7 +563,7 @@ class ChatFallbackService(
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
-      history <- JamContext.messagePool.lasts(event, math.min(200, ctxSize * 2 + 8), 1)
+      history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
       note <- personNoteLookup(chat.chatType, event.senderId)
       bits <- engine.loadForPrompt(chat, event)
       eventMem = bits.eventMemory
@@ -554,11 +655,11 @@ class ChatFallbackService(
         else 0L
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
+          ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
         else if (parts.isEmpty)
-          ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
+          ZIO.succeed(logDebug("LLM 返回空内容，跳过发送"))
         else if (ReplyEcho.tooClose(cleaned, ownLines))
-          ZIO.succeed(logger.debug("和刚说过的太像，丢掉"))
+          ZIO.succeed(logDebug("和刚说过的太像，丢掉"))
         else
           scheduleSend(chat, firstDelay, handoff) {
             deliverBubbles(
@@ -600,33 +701,33 @@ class ChatFallbackService(
             (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
-              PersonMemoryService.shared
-                .observeAfterReply(event, justSaid, joined)
+              observePersonMemory(event, justSaid, joined)
                 .catchAll { err =>
-                  ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
+                  ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
                 } *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
-                  ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
+                  ZIO.succeed(logDebug(s"会话记忆观察失败：${err.getMessage}"))
                 }
         case head :: tail =>
           if (!coordinator.stillCurrent(chat.serialize, replyToken))
-            ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
+            ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
           else {
             val outbound =
               if (tail.isEmpty) emoji.map(e => s"$head\n$e").getOrElse(head)
               else head
             val sendOne =
               ZIO.attempt(event.respond(outbound)).unit *>
-                JamContext.messagePool
-                  .recordBotSaid(event, head)
+                recordBotReply(event, head)
                   .catchAll { err =>
-                    ZIO.succeed(logger.debug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                    ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
                   }
                   .unit *>
                 (if (index == 0)
-                   JamContext.messagePool.recordAPlaceholder(event, placeholder).unit
+                   recordReplyPlaceholder(event, placeholder)
+                     .catchAll(err => ZIO.succeed(logDebug(s"写入回复占位失败：${err.getMessage}")).as(false))
+                     .unit
                  else ZIO.unit)
             val waitNext =
               if (tail.isEmpty) ZIO.unit
@@ -649,7 +750,7 @@ class ChatFallbackService(
           ExpressionJargonPool.shared
             .addJargon(chat, learned.term, learned.meaning)
             .catchAll { err =>
-              ZIO.succeed(logger.debug(s"黑话自学习失败：${err.getMessage}"))
+              ZIO.succeed(logDebug(s"黑话自学习失败：${err.getMessage}"))
             }
       }
 
@@ -667,7 +768,7 @@ class ChatFallbackService(
           }
         }
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"详细设定召回失败：${err.getMessage}")).as("")
+          ZIO.succeed(logDebug(s"详细设定召回失败：${err.getMessage}")).as("")
         }
 
   private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
@@ -686,7 +787,7 @@ class ChatFallbackService(
             }
         }
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"表达向量召回失败，回落采样：${err.getMessage}")) *>
+          ZIO.succeed(logDebug(s"表达向量召回失败，回落采样：${err.getMessage}")) *>
             ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
         }
     } else ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
@@ -705,7 +806,7 @@ class ChatFallbackService(
           }
         }
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"表情向量召回失败，回落关键词：${err.getMessage}")) *>
+          ZIO.succeed(logDebug(s"表情向量召回失败，回落关键词：${err.getMessage}")) *>
             SemanticEmojiPool.shared.pickForText(cleaned)
         }
     } else SemanticEmojiPool.shared.pickForText(cleaned)

@@ -176,6 +176,8 @@ case class LlmChatConfig(
   maxCharsRich: Int = 160,
   /** 同会话认真思考冷却毫秒（0=关闭）；冷却期内普通群聊「想」降级为短回，@ / 私聊不限制 */
   thinkCooldownMs: Long = 120_000L,
+  /** 正在深度思考时，同会话后续消息先挂起不发，等思考发完或失败后再重跑一轮「何时回复」；false 则按原策略立即打断或跳过 */
+  waitForThink: Boolean = true,
   /** 普通闲聊按分割标点（括号引号等内除外）分段并有概率两两合并发送；false 则整条发 */
   splitReplyInTwo: Boolean = true,
 ) {
@@ -349,6 +351,7 @@ object LlmChatConfig extends Reloadable {
       ),
       lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 90_000L)),
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
+      waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),
       burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
