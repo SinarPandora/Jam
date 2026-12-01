@@ -87,7 +87,19 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should include("用户10001：在吗")
     built.user should include("用户10001：吃了吗")
     built.user should include("现在，你说：")
+    built.user should include("现在是：")
     built.user should not include "对方刚说："
+  }
+
+  it should "put a fixed clock hint at the top of the user prompt" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("几点了"),
+      botSelfId = 90001L,
+      clockHint = "现在是：2026年12月1日 17:03",
+    )
+    built.user.linesIterator.next() shouldBe "现在是：2026年12月1日 17:03"
   }
 
   it should "prefer sender display name and drop placeholders" in {

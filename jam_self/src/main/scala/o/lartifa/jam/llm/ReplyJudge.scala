@@ -74,6 +74,7 @@ object ReplyJudge {
     lull: Boolean,
     silence: String = "",
     speaker: String = "对方",
+    clockHint: String = ClockHint.line(),
   ): String = {
     val scene = if (lull) "群里静了一会儿，没人接话。" else "有人刚说了一句。"
     val hist =
@@ -85,7 +86,8 @@ object ReplyJudge {
     val turn =
       if (said.contains('\n')) s"$who 连着说：$said"
       else s"$who：$said"
-    s"""最近的聊天（每行都是「谁：说了什么」）：
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    s"""${when}最近的聊天（每行都是「谁：说了什么」）：
        |$hist
        |
        |$turn
