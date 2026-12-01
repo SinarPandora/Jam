@@ -164,6 +164,12 @@ case class LlmChatConfig(
   reflectTimeoutMs: Int = 60000,
   /** 思考参数风格：auto | deepseek | openai | none */
   thinkingParamStyle: String = LlmChatConfig.ThinkingStyleAuto,
+  /** 「2. 详细设定.txt」原文；按行切块后向量召回，不整段注入 */
+  personaFactsText: String = "",
+  /** 详细设定召回条数上限 */
+  personaFactsTopK: Int = 2,
+  /** 详细设定余弦相似度下限（0～1） */
+  personaFactsMinScore: Double = 0.55,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -258,6 +264,7 @@ object LlmChatConfig extends Reloadable {
 
   override def reload(): Unit = {
     _config = Some(fromRoot(DynamicConfigLoader.config))
+    PersonaFactsSync.scheduleAfterReload()
   }
 
   private[llm] def fromRoot(
@@ -289,6 +296,19 @@ object LlmChatConfig extends Reloadable {
         .getOrElse(chat.getStringOrElse("api_key", "")),
       model = chat.getStringOrElse("model", "deepseek-flash"),
       persona = resolvePersona(chat, jamConfigPath),
+      personaFactsText = resolveOptionalTextFile(
+        chat,
+        fileKey = "persona_facts_file",
+        inlineKey = "persona_facts",
+        defaultText = "",
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.chat",
+      ),
+      personaFactsTopK = math.max(0, chat.getIntOrElse("persona_facts_top_k", 2)),
+      personaFactsMinScore = math.max(
+        0.0,
+        math.min(1.0, chat.getDoubleOrElse("persona_facts_min_score", 0.55)),
+      ),
       contextSize = readMaiBotContextSize(
         conf,
         fallback = math.max(1, chat.getIntOrElse("context_size", 12)),
@@ -458,6 +478,30 @@ object LlmChatConfig extends Reloadable {
    */
   private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String =
     resolveTextFile(conf, "persona_file", "persona", DefaultPersona, jamConfigPath, "llm_chat.chat")
+
+  /**
+   * 读可选文本文件；允许空内容（如清空详细设定）。
+   * 配置了路径但文件不存在仍报错。
+   */
+  private[llm] def resolveOptionalTextFile(
+    conf: Config,
+    fileKey: String,
+    inlineKey: String,
+    defaultText: String,
+    jamConfigPath: String = BotConfig.jamConfigFile,
+    scopePrefix: String = "llm_chat",
+  ): String = {
+    val fileRef = conf.getStringOrElse(fileKey, "").trim
+    if (fileRef.nonEmpty) {
+      val path = resolvePersonaPath(fileRef, jamConfigPath)
+      if (!Files.isRegularFile(path)) {
+        throw ParseFailException(s"$scopePrefix.$fileKey 不存在：$path")
+      }
+      Files.readString(path, StandardCharsets.UTF_8).trim
+    } else {
+      conf.getStringOrElse(inlineKey, defaultText)
+    }
+  }
 
   /**
    * 优先读文件（相对 jam_config.conf 所在目录，或绝对路径）。

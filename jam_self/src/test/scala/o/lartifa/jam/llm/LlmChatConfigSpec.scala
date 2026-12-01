@@ -27,6 +27,9 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.maxTokens shouldBe 120
     cfg.maxTokensRich shouldBe 320
     cfg.persona should include("机器人")
+    cfg.personaFactsText should include("酱香饼")
+    cfg.personaFactsTopK shouldBe 2
+    cfg.personaFactsMinScore shouldBe 0.55 +- 0.001
     cfg.replyJudgePrompt should include("接话")
     cfg.replyRulesPrompt should include("静默背景")
     cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptImmediateOnly

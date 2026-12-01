@@ -134,6 +134,30 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("约周五吃饭")
   }
 
+  it should "inject persona facts as silent background when provided" in {
+    val built = ChatPromptBuilder.build(
+      persona = "你是艾尔菲斯，群里的群友。",
+      history = Nil,
+      current = current("中午吃什么"),
+      botSelfId = 90001L,
+      personaFacts = "- 喜欢酱香饼",
+    )
+    built.system should include("角色设定细节")
+    built.system should include("没聊到不要主动提")
+    built.system should include("喜欢酱香饼")
+  }
+
+  it should "omit persona facts block when empty" in {
+    val built = ChatPromptBuilder.build(
+      persona = "你是艾尔菲斯，群里的群友。",
+      history = Nil,
+      current = current("中午吃什么"),
+      botSelfId = 90001L,
+    )
+    built.system should not include "角色设定细节（仅作静默背景参考，没聊到不要主动提）"
+    built.system should not include "喜欢酱香饼"
+  }
+
   it should "mention short search answers when webSearch is on" in {
     val built = ChatPromptBuilder.build(
       persona = "人设A",
