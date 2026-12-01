@@ -3,7 +3,7 @@ package o.lartifa.jam.llm
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.onebot.cq.Cq
+import o.lartifa.jam.onebot.cq.{Cq, ReplyExpand}
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
@@ -53,27 +53,30 @@ class ChatFallbackService(
         ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
       } else {
         val immediate = shouldReplyImmediately(event, c)
-        val text = Option(event.message).getOrElse("")
+        val raw = Option(event.message).getOrElse("")
         val burstKey = SenderBurst.key(chat.serialize, event.senderId)
         val decided =
-          replyGate().noteHumanMessage(chat) *> {
-            if (immediate)
-              bursts.cancel(burstKey) *>
-                beginReply(chat).flatMap { gen =>
-                  forkReply(event, chat, c, text, Set(event.messageId), pace = false, gen = gen)
-                }
-            else if (c.burstMs <= 0)
-              beginReply(chat) *>
-                judgeThenReply(event, chat, c, text, Set(event.messageId))
-            else
-              beginReply(chat) *>
-                bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(text, event.messageId), event) {
-                (pieces, last) =>
-                  val joined = SenderBurst.join(pieces)
-                  val ids = pieces.iterator.map(_.messageId).toSet
-                  judgeThenReply(last, chat, c, joined, ids)
-              }
-          }
+          replyGate().noteHumanMessage(chat) *>
+            expandReplies(raw).flatMap { text =>
+              if (immediate)
+                bursts.cancel(burstKey) *>
+                  beginReply(chat).flatMap { gen =>
+                    forkReply(event, chat, c, text, Set(event.messageId), pace = false, gen = gen)
+                  }
+              else if (c.burstMs <= 0)
+                beginReply(chat) *>
+                  judgeThenReply(event, chat, c, text, Set(event.messageId))
+              else
+                beginReply(chat) *>
+                  bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
+                    (pieces, last) =>
+                      val joined = SenderBurst.join(pieces)
+                      val ids = pieces.iterator.map(_.messageId).toSet
+                      expandReplies(joined).flatMap { expanded =>
+                        judgeThenReply(last, chat, c, expanded, ids)
+                      }
+                  }
+            }
         decided *> armLull(event, chat, c)
       }
     }
@@ -106,6 +109,30 @@ class ChatFallbackService(
 
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
     ChatFallbackService.isImmediateTrigger(event, c)
+
+  /** 把 [CQ:reply] 换成被引用正文；查不到就原样留下。 */
+  private def expandReplies(text: String): Task[String] = {
+    if (!ReplyExpand.containsReply(text)) ZIO.succeed(text)
+    else {
+      val ids = ReplyExpand.extractIds(text)
+      ZIO
+        .foreach(ids) { id =>
+          JamContext.messagePool.findByMessageId(id).map(id -> _)
+        }
+        .map { pairs =>
+          val found = pairs.toMap
+          ReplyExpand.expand(
+            text,
+            id =>
+              found.get(id).flatten.map { record =>
+                val who =
+                  Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${record.senderId}")
+                ReplyExpand.formatQuote(who, Option(record.message).getOrElse(""))
+              },
+          )
+        }
+    }
+  }
 
   /** 非立即消息：先占住这一轮，再门禁和裁判。通过后才生成。 */
   private def judgeThenReply(
@@ -218,25 +245,28 @@ class ChatFallbackService(
               ZIO.succeed(logger.debug(s"静音补话门禁跳过：$reason"))
             case Engage =>
               val seen = currentGen(chat)
-              judged(
-                event,
-                chat,
-                lull = true,
-                Option(event.message).getOrElse(""),
-                Set(event.messageId),
-                "",
-              ).flatMap {
-                case false =>
-                  ZIO.succeed(logger.debug("静音裁判：不回"))
-                case true =>
-                  runReply(
-                    event,
-                    c,
-                    sxdlReference = "",
-                    pace = true,
-                    replyGeneration = Some(seen),
-                    markLull = true,
-                  )
+              expandReplies(Option(event.message).getOrElse("")).flatMap { text =>
+                judged(
+                  event,
+                  chat,
+                  lull = true,
+                  text,
+                  Set(event.messageId),
+                  "",
+                ).flatMap {
+                  case false =>
+                    ZIO.succeed(logger.debug("静音裁判：不回"))
+                  case true =>
+                    runReply(
+                      event,
+                      c,
+                      sxdlReference = "",
+                      turnText = Some(text),
+                      pace = true,
+                      replyGeneration = Some(seen),
+                      markLull = true,
+                    )
+                }
               }
           }
       }
@@ -254,8 +284,9 @@ class ChatFallbackService(
     pace: Boolean = false,
     replyGeneration: Option[Long] = None,
   ): Task[Unit] = {
-    val triggerText = turnText.getOrElse(Option(event.message).getOrElse(""))
+    val rawTrigger = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
+      triggerText <- expandReplies(rawTrigger)
       _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       shownTrigger =
@@ -323,9 +354,14 @@ class ChatFallbackService(
     markLull: Boolean = false,
   ): Task[Unit] = {
     val chat = ChatInfo(event)
-    val currentText = turnText.getOrElse(Option(event.message).getOrElse(""))
+    val rawCurrent = turnText.getOrElse(Option(event.message).getOrElse(""))
     val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
+    // 有明确引用时，看图只带本轮（展开后已含引用里的图），不把旁边无关历史图塞进去
+    val replyScopedVision =
+      ReplyExpand.containsReply(Option(event.message).getOrElse("")) ||
+        ReplyExpand.containsReply(rawCurrent)
     for {
+      currentText <- expandReplies(rawCurrent)
       _ <- maybeLearnJargon(chat, currentText, c)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
@@ -349,11 +385,12 @@ class ChatFallbackService(
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
       visionOn = LlmVisionGate.isEnabled
-      // 当前这句优先，接着是更新的历史。图在上一条、文字在这一条时，也能把图送给模型
-      imageTexts =
-        if (visionOn)
-          currentText :: hist.iterator.map(record => Option(record.message).getOrElse("")).toList
-        else Nil
+      imageTexts = ChatFallbackService.visionImageTexts(
+        visionOn = visionOn,
+        replyScoped = replyScopedVision,
+        currentText = currentText,
+        historyMessages = hist.iterator.map(record => Option(record.message).getOrElse("")).toSeq,
+      )
       images =
         ChatCurrentImages.extractAll(
           imageTexts,
@@ -522,6 +559,21 @@ object ChatFallbackService {
     val base = if (rich) math.max(c.maxTokens, c.maxTokensRich) else c.maxTokens
     if (webSearch) math.max(base, math.max(c.maxTokensRich, 240)) else base
   }
+
+  /**
+   * 看图取哪些正文：有明确引用时只看本轮（展开后含引用里的图）；
+   * 否则当前这句优先，再带最近历史（上一条是图、这一条是字也能看图）。
+   * 文字历史始终另带，不在这里砍。
+   */
+  def visionImageTexts(
+    visionOn: Boolean,
+    replyScoped: Boolean,
+    currentText: String,
+    historyMessages: Seq[String],
+  ): List[String] =
+    if (!visionOn) Nil
+    else if (replyScoped) List(currentText)
+    else currentText :: historyMessages.toList
 
   /**
    * 私聊 / @机器人 / 点名 → 跳过裁判与防抖并尽快回。

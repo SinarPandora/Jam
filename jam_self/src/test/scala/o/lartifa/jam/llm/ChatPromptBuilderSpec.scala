@@ -140,7 +140,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       vision = true,
       currentTextOverride = Some("[图片]看看"),
     )
-    built.system should include("附带的图片")
+    built.system should include("附带的图片请结合对方在说的事短评")
     built.user should include("对方刚说：[图片]看看")
     built.user should not include "CQ:image"
   }

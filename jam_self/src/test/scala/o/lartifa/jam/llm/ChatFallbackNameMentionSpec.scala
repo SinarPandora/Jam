@@ -36,6 +36,37 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe false
   }
 
+  "ChatFallbackService.visionImageTexts" should "keep history images when there is no reply quote" in {
+    ChatFallbackService.visionImageTexts(
+      visionOn = true,
+      replyScoped = false,
+      currentText = "评价一下",
+      historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]", "入被炉"),
+    ) shouldBe List(
+      "评价一下",
+      "[CQ:image,file=a.jpg,url=https://x/a.jpg]",
+      "入被炉",
+    )
+  }
+
+  it should "only use the current turn when the user quoted a message" in {
+    ChatFallbackService.visionImageTexts(
+      visionOn = true,
+      replyScoped = true,
+      currentText = "[引用]花匠：梦到寿司\n评价一下",
+      historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]", "入被炉"),
+    ) shouldBe List("[引用]花匠：梦到寿司\n评价一下")
+  }
+
+  it should "return nothing when vision is off" in {
+    ChatFallbackService.visionImageTexts(
+      visionOn = false,
+      replyScoped = false,
+      currentText = "你好",
+      historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]"),
+    ) shouldBe Nil
+  }
+
   private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
     LlmChatConfig(
       enabled = true,
