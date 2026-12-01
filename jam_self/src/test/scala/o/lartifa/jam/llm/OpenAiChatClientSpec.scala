@@ -159,6 +159,37 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     reflectJson should include("\"reasoning_effort\":\"low\"")
   }
 
+  it should "force reflect endpoint with thinking for deepThink even when images are present" in {
+    val cfg = clientCfg.copy(
+      baseUrl = "https://api.deepseek.com/v1",
+      model = "deepseek-flash",
+      thinking = false,
+      reflectModel = "deepseek-flash",
+      reflectThinking = false,
+      reflectReasoningEffort = "high",
+      reflectMaxTokens = 2048,
+    )
+    val json = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(
+          cfg,
+          "sys",
+          "usr",
+          cfg.reflectMaxTokens,
+          webSearch = false,
+          images = List("data:image/png;base64,aaa"),
+          deepThink = true,
+        ),
+      ),
+    )
+    json should include("\"model\":\"deepseek-flash\"")
+    json should include("\"thinking\":{\"type\":\"enabled\"}")
+    json should include("\"reasoning_effort\":\"high\"")
+    json should include("\"max_tokens\":2048")
+    json should include("image_url")
+    json should not include "\"temperature\""
+  }
+
   "LlmChatConfig reflect endpoints" should "fall back to main chat endpoint when reflect fields empty" in {
     val cfg = clientCfg.copy(
       baseUrl = "https://api.deepseek.com/v1",

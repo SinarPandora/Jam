@@ -5,29 +5,38 @@ import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 /**
- * 短裁判：真人这时会不会接。失败、超时、看不懂都当不回。
+ * 短裁判：真人这时会不会接，以及要不要认真想。失败、超时、看不懂都当不回。
  * 系统提示来自 [[LlmChatConfig.replyJudgePrompt]]，随 `!R` 重读。
  */
 object ReplyJudge {
 
+  sealed trait Verdict
+  object Verdict {
+    case object Skip extends Verdict
+    case object Short extends Verdict
+    case object Deep extends Verdict
+  }
+
   val DefaultPrompt: String =
     """你在决定要不要接话。把自己当成群里的真人，不是客服。
-      |只输出一个词：回 或 不回。
-      |会接：有人在问你、话头抛给你、冷场后补一句很自然。
-      |不接：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断。
+      |只输出一个词：不回、回 或 想。
+      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断。
+      |回：短接、附和、吐槽、冷场后补一句很自然。
+      |想：在问事实或立场，短接容易答歪。想不是多说话的理由。
       |不要为了接话而接话。短反应不是开口的理由。
       |沉默久了，只在话头空着或抛给你时才更该接。
       |""".stripMargin.trim
 
   /**
-   * 整段里先认「不回 / 不接」，再认「回 / 接」。
-   * 看不懂当不回由调用方处理。
+   * 整段里先认「不回 / 不接 / 不想」，再认「想 / 认真」，最后认「回 / 接」。
+   * 看不懂由调用方处理。
    */
-  def parse(raw: String): Option[Boolean] = {
+  def parse(raw: String): Option[Verdict] = {
     val t = Option(raw).map(_.replaceAll("\\s+", "")).getOrElse("")
     if (t.isEmpty) None
-    else if (t.contains("不回") || t.contains("不接")) Some(false)
-    else if (t.contains("回") || t.contains("接")) Some(true)
+    else if (t.contains("不回") || t.contains("不接") || t.contains("不想")) Some(Verdict.Skip)
+    else if (t.contains("想") || t.contains("认真")) Some(Verdict.Deep)
+    else if (t.contains("回") || t.contains("接")) Some(Verdict.Short)
     else None
   }
 
@@ -81,7 +90,7 @@ object ReplyJudge {
        |
        |$turn
        |$scene$quiet
-       |只输出：回 或 不回""".stripMargin
+       |只输出：不回、回 或 想""".stripMargin
   }
 
   def decide(
@@ -92,7 +101,7 @@ object ReplyJudge {
     excludeMessageIds: Set[Long] = Set.empty,
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LlmChatConfig = () => LlmChatConfig.config,
-  ): Task[Boolean] = {
+  ): Task[Verdict] = {
     val c = cfg()
     val system =
       Option(c.replyJudgePrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
@@ -110,8 +119,8 @@ object ReplyJudge {
         val user = buildUser(lines, current, lull, silenceHint, speaker = ChatPromptBuilder.speakerOf(event))
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
-          .map(raw => parse(raw).getOrElse(false))
-          .catchAll(_ => ZIO.succeed(false))
+          .map(raw => parse(raw).getOrElse(Verdict.Skip))
+          .catchAll(_ => ZIO.succeed(Verdict.Skip))
       }
   }
 }

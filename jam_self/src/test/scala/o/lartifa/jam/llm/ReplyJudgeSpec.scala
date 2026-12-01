@@ -1,21 +1,35 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.llm.ReplyJudge.Verdict
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
 
-  "ReplyJudge.parse" should "read 回 and 接 as yes" in {
-    ReplyJudge.parse("回") shouldBe Some(true)
-    ReplyJudge.parse("接") shouldBe Some(true)
-    ReplyJudge.parse("  回吧") shouldBe Some(true)
-    ReplyJudge.parse("可以回") shouldBe Some(true)
+  "ReplyJudge.parse" should "read 回 and 接 as short" in {
+    ReplyJudge.parse("回") shouldBe Some(Verdict.Short)
+    ReplyJudge.parse("接") shouldBe Some(Verdict.Short)
+    ReplyJudge.parse("  回吧") shouldBe Some(Verdict.Short)
+    ReplyJudge.parse("可以回") shouldBe Some(Verdict.Short)
   }
 
   it should "prefer 不回 over 回 anywhere in the text" in {
-    ReplyJudge.parse("不回") shouldBe Some(false)
-    ReplyJudge.parse("不接") shouldBe Some(false)
-    ReplyJudge.parse("还是不回吧") shouldBe Some(false)
+    ReplyJudge.parse("不回") shouldBe Some(Verdict.Skip)
+    ReplyJudge.parse("不接") shouldBe Some(Verdict.Skip)
+    ReplyJudge.parse("还是不回吧") shouldBe Some(Verdict.Skip)
+    ReplyJudge.parse("不想") shouldBe Some(Verdict.Skip)
+  }
+
+  it should "read 想 and 认真 as deep" in {
+    ReplyJudge.parse("想") shouldBe Some(Verdict.Deep)
+    ReplyJudge.parse("认真") shouldBe Some(Verdict.Deep)
+    ReplyJudge.parse("还是想一下") shouldBe Some(Verdict.Deep)
+  }
+
+  it should "reject blank or chatter" in {
+    ReplyJudge.parse("") shouldBe None
+    ReplyJudge.parse("嗯好的") shouldBe None
+    ReplyJudge.parse(null) shouldBe None
   }
 
   "ReplyJudge.silenceLine" should "tell a fresh chat from a recent reply" in {
@@ -24,10 +38,28 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     ReplyJudge.silenceLine(4, everSpoke = true) should include("4")
   }
 
-  it should "reject blank or chatter" in {
-    ReplyJudge.parse("") shouldBe None
-    ReplyJudge.parse("嗯好的") shouldBe None
-    ReplyJudge.parse(null) shouldBe None
+  "ReplyJudge.buildUser" should "mark lull scenes" in {
+    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true, "你刚说过话。", speaker = "喵君")
+    text should include("静了一会儿")
+    text should include("喵君：吃了吗")
+    text should include("你刚说过话。")
+    text should include("谁：说了什么")
+    text should include("不回、回 或 想")
+  }
+
+  it should "label a burst as one turn with the speaker" in {
+    val text = ReplyJudge.buildUser(Seq("甲：早"), "上一句\n下一句", lull = false, speaker = "暗黑大局")
+    text should include("暗黑大局 连着说：上一句\n下一句")
+  }
+
+  "ReplyJudge.asideLine" should "only warn when the last reply was to someone else and still fresh" in {
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) should include(
+      "旁白就别接",
+    )
+    ReplyJudge.asideLine(1L, 1L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 100_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(0L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 0L) shouldBe ""
   }
 
   "ChatFallbackService.tokenBudget" should "raise rich and search ceilings" in {
@@ -76,28 +108,5 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.tokenBudget(c, rich = false, webSearch = false) shouldBe 120
     ChatFallbackService.tokenBudget(c, rich = true, webSearch = false) shouldBe 320
     ChatFallbackService.tokenBudget(c, rich = false, webSearch = true) shouldBe 320
-  }
-
-  "ReplyJudge.buildUser" should "mark lull scenes" in {
-    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true, "你刚说过话。", speaker = "喵君")
-    text should include("静了一会儿")
-    text should include("喵君：吃了吗")
-    text should include("你刚说过话。")
-    text should include("谁：说了什么")
-  }
-
-  it should "label a burst as one turn with the speaker" in {
-    val text = ReplyJudge.buildUser(Seq("甲：早"), "上一句\n下一句", lull = false, speaker = "暗黑大局")
-    text should include("暗黑大局 连着说：上一句\n下一句")
-  }
-
-  "ReplyJudge.asideLine" should "only warn when the last reply was to someone else and still fresh" in {
-    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) should include(
-      "旁白就别接",
-    )
-    ReplyJudge.asideLine(1L, 1L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
-    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 100_000L, attentionMs = 90_000L) shouldBe ""
-    ReplyJudge.asideLine(0L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
-    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 0L) shouldBe ""
   }
 }
