@@ -357,10 +357,10 @@ object ChatFallbackService {
     else Option(message).exists(_.contains(name))
   }
 
-  /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索再抬到至少 240。 */
+  /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索至少 max(maxTokensRich, 240)。 */
   def tokenBudget(c: LlmChatConfig, rich: Boolean, webSearch: Boolean): Int = {
     val base = if (rich) math.max(c.maxTokens, c.maxTokensRich) else c.maxTokens
-    if (webSearch) math.max(base, 240) else base
+    if (webSearch) math.max(base, math.max(c.maxTokensRich, 240)) else base
   }
 
   /**
