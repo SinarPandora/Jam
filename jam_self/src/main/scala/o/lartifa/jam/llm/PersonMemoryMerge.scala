@@ -1,48 +1,133 @@
 package o.lartifa.jam.llm
 
 /**
- * 人物笔记合并：把攒批片段与已有笔记（含主人手写）合成短笔记。
- * 只产出 prompt / 清洗，不调网络。
+ * 人物笔记合并：把攒批片段与已有条目合成结构化事实行。
+ * 只产出 prompt / 解析，不调网络。
  */
 object PersonMemoryMerge {
 
   final case class BuiltPrompt(system: String, user: String)
 
+  final case class DraftFact(kind: String, content: String, source: String = PersonNoteKinds.SourceAuto)
+
   val DefaultPrompt: String =
-    """你在维护机器人对某人的长期印象短笔记。
+    """你在维护机器人对某人的长期印象条目（结构化）。
       |规则：
-      |- 只保留真正稳定、长期有效的信息（常用称呼、长期喜好/忌口、明确关系、正式约定）
-      |- 合并旧笔记与新片段，不要丢掉主人原先写明的事实
-      |- 必须忽略并逐步淘汰一次性玩梗、起外号斗嘴、临时闹别扭、随口调侃或已翻篇的小拒绝（不要写“对方曾叫我……我不喜欢/已拒绝”这种记仇句子）
-      |- 去掉一次性闲聊、脏话堆砌、无信息重复
-      |- 用中文短句，总分不超过 8 句
-      |- 只输出笔记正文，不要标题、不要解释、不要 markdown""".stripMargin
+      |- 只保留真正稳定、长期有效的信息
+      |- 每条一行，格式必须是：kind|内容
+      |- kind 只能是 address（称呼/关系）、preference（喜好/忌口/约定）、impression（主观评价）
+      |- 合并旧条目与新片段；标了 master 的旧条目不要丢掉，除非对方明确要求忘掉
+      |- 必须忽略一次性玩梗、临时闹别扭、测试角色口吻（如「海马体冒烟」）、已翻篇的闲聊
+      |- 对方说忘掉 / 测试数据 / 别再提时，不要再输出对应内容
+      |- 总分不超过 8 条；只输出条目行，不要标题、解释、markdown""".stripMargin
 
   def buildPrompt(
-    existingNote: Option[String],
+    existingLines: List[String],
     snippets: List[String],
+    suppressNeedles: List[String] = Nil,
     systemPrompt: String = DefaultPrompt,
   ): BuiltPrompt = {
-    val prior = existingNote.map(_.trim).filter(_.nonEmpty).getOrElse("（暂无）")
+    val prior =
+      if (existingLines.isEmpty) "（暂无）"
+      else existingLines.map(_.trim).filter(_.nonEmpty).mkString("\n")
     val body = snippets.map(_.trim).filter(_.nonEmpty).mkString("\n- ")
+    val banned =
+      if (suppressNeedles.isEmpty) "（无）"
+      else suppressNeedles.map(_.trim).filter(_.nonEmpty).mkString("、")
     val system = Option(systemPrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
     val user =
-      s"""旧笔记：
+      s"""旧条目（可能含 source=master）：
          |$prior
+         |
+         |禁止再写入的关键词：
+         |$banned
          |
          |新近片段：
          |- $body
          |
-         |请输出合并后的笔记：""".stripMargin
+         |请输出合并后的条目（每行 kind|内容）：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }
 
-  def sanitizeNote(raw: String, maxChars: Int = 2000): String =
-    raw
+  /** 兼容旧调用：整本笔记当 preference 行。 */
+  def buildPromptFromBlob(
+    existingNote: Option[String],
+    snippets: List[String],
+    systemPrompt: String = DefaultPrompt,
+  ): BuiltPrompt = {
+    val lines =
+      existingNote
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .toList
+        .flatMap(_.linesIterator.map(_.trim).filter(_.nonEmpty))
+        .map(c => s"${PersonNoteKinds.Preference}|$c")
+    buildPrompt(lines, snippets, Nil, systemPrompt)
+  }
+
+  def formatExistingFact(kind: String, content: String, source: String): String = {
+    val k = PersonNoteKinds.normalizeKind(kind)
+    val c = Option(content).map(_.trim).getOrElse("")
+    val src = PersonNoteKinds.normalizeSource(source)
+    if (src == PersonNoteKinds.SourceMaster) s"$k|master|$c" else s"$k|$c"
+  }
+
+  def parseFacts(raw: String, maxItems: Int = 8): List[DraftFact] =
+    Option(raw)
+      .getOrElse("")
       .linesIterator
       .map(_.trim)
       .filter(_.nonEmpty)
       .filterNot(l => l.startsWith("```") || l.startsWith("#"))
+      .flatMap(parseLine)
+      .foldLeft(List.empty[DraftFact]) { (acc, fact) =>
+        if (acc.size >= maxItems) acc
+        else if (acc.exists(_.content == fact.content)) acc
+        else acc :+ fact
+      }
+
+  private def parseLine(line: String): Option[DraftFact] = {
+    val cleaned = line.replaceFirst(raw"^[-*•]\s*", "").trim
+    cleaned.split("\\|", 3).toList.map(_.trim).filter(_.nonEmpty) match {
+      case kind :: "master" :: content :: Nil if content.nonEmpty =>
+        Some(DraftFact(PersonNoteKinds.normalizeKind(kind), content.take(200), PersonNoteKinds.SourceMaster))
+      case kind :: content :: Nil if content.nonEmpty && !content.equalsIgnoreCase("master") =>
+        Some(DraftFact(PersonNoteKinds.normalizeKind(kind), content.take(200), PersonNoteKinds.SourceAuto))
+      case kind :: content :: Nil if PersonNoteKinds.AllKinds.contains(PersonNoteKinds.normalizeKind(kind)) =>
+        None
+      case single :: Nil if single.nonEmpty =>
+        // 模型偶发不按格式：整行当 preference
+        Some(DraftFact(PersonNoteKinds.Preference, single.take(200), PersonNoteKinds.SourceAuto))
+      case _ => None
+    }
+  }
+
+  /** 旧整本笔记懒迁移：按行切成 preference。 */
+  def splitBlobToDrafts(blob: String): List[DraftFact] =
+    Option(blob)
+      .getOrElse("")
+      .linesIterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .filterNot(l => l.startsWith("```") || l.startsWith("#") || l == "（暂无）" || l.startsWith("暂无"))
+      .take(8)
+      .map(c => DraftFact(PersonNoteKinds.Preference, c.take(200), PersonNoteKinds.SourceAuto))
+      .toList
+
+  def formatForPrompt(facts: List[(String, String)]): String =
+    facts
+      .map { case (kind, content) =>
+        val c = content.trim
+        if (c.isEmpty) ""
+        else s"- [${PersonNoteKinds.kindLabel(kind)}] $c"
+      }
+      .filter(_.nonEmpty)
+      .mkString("\n")
+
+  /** @deprecated 旧整本清洗仍给测试用 */
+  def sanitizeNote(raw: String, maxChars: Int = 2000): String =
+    parseFacts(raw)
+      .map(_.content)
       .mkString("\n")
       .take(math.max(1, maxChars))
       .trim

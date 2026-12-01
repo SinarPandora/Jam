@@ -37,7 +37,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDetail shouldBe "low"
     cfg.memoryEngine shouldBe "mai_bot"
     cfg.autoPersonMemory shouldBe true
-    cfg.personMemoryPrompt should include("一次性玩梗")
+    cfg.personMemoryPrompt should include("kind|内容")
     cfg.autoEventMemory shouldBe true
     cfg.eventMemoryPrompt should include("短摘要")
     cfg.autoDream shouldBe true

@@ -113,6 +113,16 @@ case class LlmChatConfig(
   eventMemoryBatchMs: Int,
   /** 开口前注入最近几条事件摘要 */
   eventMemoryInjectLimit: Int,
+  /** 每个会话最多保留几条事件摘要，多的硬删；0=不裁剪 */
+  eventRetainMax: Int = 40,
+  /** 称呼/关系闲置多久未续命则退役（毫秒） */
+  personGraceAddressMs: Long = 90L * 24 * 3600 * 1000,
+  /** 偏好/忌口闲置多久未续命则退役（毫秒） */
+  personGracePreferenceMs: Long = 21L * 24 * 3600 * 1000,
+  /** 主观评价闲置多久未续命则退役（毫秒） */
+  personGraceImpressionMs: Long = 7L * 24 * 3600 * 1000,
+  /** 抑制墓碑保留多久（毫秒） */
+  personSuppressTtlMs: Long = 60L * 24 * 3600 * 1000,
   /** 就寝后跑 dreaming 整理并推梦境给主人 */
   autoDream: Boolean,
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
@@ -398,6 +408,11 @@ object LlmChatConfig extends Reloadable {
       eventMemoryBatchSize = math.max(1, event.getIntOrElse("batch_size", 8)),
       eventMemoryBatchMs = math.max(0, event.getIntOrElse("batch_ms", 300_000)),
       eventMemoryInjectLimit = math.max(0, event.getIntOrElse("inject_limit", 4)),
+      eventRetainMax = math.max(0, event.getIntOrElse("retain_max", 40)),
+      personGraceAddressMs = math.max(0L, person.getLongOrElse("grace_address_ms", 90L * 24 * 3600 * 1000)),
+      personGracePreferenceMs = math.max(0L, person.getLongOrElse("grace_preference_ms", 21L * 24 * 3600 * 1000)),
+      personGraceImpressionMs = math.max(0L, person.getLongOrElse("grace_impression_ms", 7L * 24 * 3600 * 1000)),
+      personSuppressTtlMs = math.max(0L, person.getLongOrElse("suppress_ttl_ms", 60L * 24 * 3600 * 1000)),
       eventMemoryPrompt = resolveTextFile(
         event,
         fileKey = "file",

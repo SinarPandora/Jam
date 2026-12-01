@@ -94,7 +94,7 @@ object LlmMasterCommands {
           case Some(qid) =>
             val note = args.tail.mkString(" ").trim
             if (note.isEmpty) ZIO.succeed("笔记内容不能为空")
-            else PersonNotesPool.shared.upsertNote(qid, note).as(s"已记下「$qid」")
+            else PersonNotesPool.shared.addMasterFact(qid, note).as(s"已记下「$qid」")
         }
       }
   }
@@ -107,7 +107,7 @@ object LlmMasterCommands {
           case None => ZIO.succeed("请写正确的 QQ 号")
           case Some(qid) =>
             PersonNotesPool.shared.getNote(qid).map {
-              case Some(note) => s"「$qid」：$note"
+              case Some(note) => s"「$qid」：\n$note"
               case None       => s"还没有「$qid」的笔记"
             }
         }
@@ -115,12 +115,23 @@ object LlmMasterCommands {
 
   private object DeleteNote extends MasterEverywhereCommand("删笔记") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.isEmpty) ZIO.succeed("请这样写：删笔记 QQ号")
+      if (args.isEmpty) ZIO.succeed("请这样写：删笔记 QQ号；或 删笔记 QQ号 关键词")
       else
         args.head.toLongOption match {
           case None => ZIO.succeed("请写正确的 QQ 号")
           case Some(qid) =>
-            PersonNotesPool.shared.deleteNote(qid).as(s"已删掉「$qid」的笔记")
+            val keyword = args.drop(1).mkString(" ").trim
+            if (keyword.isEmpty)
+              PersonNotesPool.shared.deleteNote(qid).as(s"已整本删掉「$qid」的笔记")
+            else
+              PersonNotesPool.shared
+                .deleteByKeyword(qid, keyword, LlmChatConfig.config.personSuppressTtlMs)
+                .map {
+                  case Nil => s"「$qid」的笔记里没有匹配「$keyword」的条目"
+                  case hit =>
+                    val lines = hit.map(c => s"- $c").mkString("\n")
+                    s"已从「$qid」删掉 ${hit.size} 条，并暂时不再自动记回：\n$lines"
+                }
         }
   }
 
