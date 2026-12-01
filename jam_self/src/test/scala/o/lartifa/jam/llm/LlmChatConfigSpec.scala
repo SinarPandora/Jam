@@ -48,6 +48,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.reflectTimeoutMs shouldBe 90000
     cfg.maxChars shouldBe 80
     cfg.maxCharsRich shouldBe 160
+    cfg.thinkCooldownMs shouldBe 120_000L
     cfg.focusGroups shouldBe Nil
   }
 

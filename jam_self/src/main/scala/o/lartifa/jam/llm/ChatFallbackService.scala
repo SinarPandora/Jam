@@ -72,7 +72,7 @@ class ChatFallbackService(
                           Set(event.messageId),
                           pace = false,
                           token = token,
-                          deepThink = useDeepThink(verdict),
+                          deepThink = useDeepThink(verdict, chat.serialize, immediate = true, c),
                         )
                       }
                     }
@@ -186,7 +186,7 @@ class ChatFallbackService(
                         excludeIds,
                         pace = true,
                         token = token,
-                        deepThink = useDeepThink(verdict),
+                        deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
                       )
                   }
               }
@@ -250,8 +250,17 @@ class ChatFallbackService(
     debouncer.schedule(workKey, 0L)(work)
   }
 
-  private def useDeepThink(verdict: Verdict): Boolean =
-    verdict == Verdict.Deep && LlmThinkGate.isEnabled
+  private def useDeepThink(
+    verdict: Verdict,
+    chatKey: String,
+    immediate: Boolean,
+    c: LlmChatConfig,
+  ): Boolean =
+    if (verdict != Verdict.Deep || !LlmThinkGate.isEnabled) false
+    else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) {
+      logger.debug(s"会话 $chatKey 认真思考冷却中，降级为普通短回复")
+      false
+    } else true
 
   private def judged(
     event: ChatMessage,
@@ -332,7 +341,7 @@ class ChatFallbackService(
                                   replyToken = Some(token),
                                   handoff = Some(handoff),
                                   markLull = true,
-                                  deepThink = useDeepThink(verdict),
+                                  deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
                                 )
                               }
                           }
