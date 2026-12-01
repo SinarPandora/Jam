@@ -21,7 +21,8 @@ class ChatFallbackService(
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
-  replyJudge: (ChatMessage, Boolean) => Task[Boolean] = (event, lull) => ReplyJudge.decide(event, lull),
+  replyJudge: (ChatMessage, Boolean, String) => Task[Boolean] =
+    (event, lull, silence) => ReplyJudge.decide(event, lull, silenceHint = silence),
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
@@ -48,7 +49,7 @@ class ChatFallbackService(
                 case Skip(reason) =>
                   ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
                 case Engage =>
-                  replyJudge(event, false).flatMap {
+                  judged(event, chat, lull = false).flatMap {
                     case false =>
                       ZIO.succeed(logger.debug("接话裁判：不回"))
                     case true =>
@@ -102,6 +103,11 @@ class ChatFallbackService(
     debouncer.schedule(debounceKey, delay)(work)
   }
 
+  private def judged(event: ChatMessage, chat: ChatInfo, lull: Boolean): Task[Boolean] =
+    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
+      replyJudge(event, lull, ReplyJudge.silenceLine(n, ever))
+    }
+
   /** 与闲聊防抖不同键，避免互相取消。从本条人类消息起算。 */
   private def armLull(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] =
     if (c.lullMs <= 0) ZIO.unit
@@ -125,7 +131,7 @@ class ChatFallbackService(
             case Skip(reason) =>
               ZIO.succeed(logger.debug(s"静音补话门禁跳过：$reason"))
             case Engage =>
-              replyJudge(event, true).flatMap {
+              judged(event, chat, lull = true).flatMap {
                 case false =>
                   ZIO.succeed(logger.debug("静音裁判：不回"))
                 case true =>
@@ -264,6 +270,12 @@ class ChatFallbackService(
         if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
         else
           ZIO.attempt(event.respond(outbound)).unit *>
+            JamContext.messagePool
+              .recordBotSaid(event, cleaned)
+              .catchAll { err =>
+                ZIO.succeed(logger.debug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+              }
+              .unit *>
             JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
             replyGate().recordSpoke(chat, System.currentTimeMillis()) *>
             PersonMemoryService.shared

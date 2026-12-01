@@ -13,35 +13,52 @@ object ReplyJudge {
   val DefaultPrompt: String =
     """你在决定要不要接话。把自己当成群里的真人，不是客服。
       |只输出一个词：回 或 不回。
-      |会接：有人在问你、在等你、话头抛给你、冷场后补一句很自然。
-      |不接：别人在互相聊、你刚说过、硬插会打断、没什么好补的。
+      |会接：有人在问、话头抛过来、你已经好几句没说话而且现在接一句很自然。
+      |不接：你刚说过、硬插会打断正在说的人。
+      |别人在聊天，不代表你不能接。你沉默越久，越可以接。
       |""".stripMargin.trim
 
-  /** `不…` 优先于 `回` / `接` */
+  /**
+   * 整段里先认「不回 / 不接」，再认「回 / 接」。
+   * 看不懂当不回由调用方处理。
+   */
   def parse(raw: String): Option[Boolean] = {
-    val t = Option(raw).getOrElse("").trim
+    val t = Option(raw).map(_.replaceAll("\\s+", "")).getOrElse("")
     if (t.isEmpty) None
-    else if (t.startsWith("不")) Some(false)
-    else if (t.startsWith("回") || t.startsWith("接")) Some(true)
+    else if (t.contains("不回") || t.contains("不接")) Some(false)
+    else if (t.contains("回") || t.contains("接")) Some(true)
     else None
   }
 
-  def buildUser(historyLines: Seq[String], current: String, lull: Boolean): String = {
+  /** 给裁判看的沉默提示。刚说过倾向不回，久未开口倾向可接。 */
+  def silenceLine(humanSinceSpoke: Int, everSpoke: Boolean): String =
+    if (!everSpoke) "你这轮还没开口。"
+    else if (humanSinceSpoke <= 1) "你刚说过话。"
+    else s"你已经连续 $humanSinceSpoke 句没有说话。"
+
+  def buildUser(
+    historyLines: Seq[String],
+    current: String,
+    lull: Boolean,
+    silence: String = "",
+  ): String = {
     val scene = if (lull) "群里静了一会儿，没人接话。" else "有人刚说了一句。"
     val hist =
       if (historyLines.isEmpty) "(暂无更早的聊天)"
       else historyLines.mkString("\n")
+    val quiet = Option(silence).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
     s"""最近的聊天：
        |$hist
        |
        |对方刚说：${Option(current).getOrElse("")}
-       |$scene
+       |$scene$quiet
        |只输出：回 或 不回""".stripMargin
   }
 
   def decide(
     event: ChatMessage,
     lull: Boolean,
+    silenceHint: String = "",
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   ): Task[Boolean] = {
@@ -57,7 +74,7 @@ object ReplyJudge {
           .reverseIterator
           .map(r => ChatPromptBuilder.formatRecord(r, event.selfId))
           .toList
-        val user = buildUser(lines, Option(event.message).getOrElse(""), lull)
+        val user = buildUser(lines, Option(event.message).getOrElse(""), lull, silenceHint)
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(false))
