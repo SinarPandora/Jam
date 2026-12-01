@@ -7,17 +7,22 @@ object DreamNarrative {
 
   final case class BuiltPrompt(system: String, user: String)
 
-  def buildPrompt(maintenanceLines: List[String]): BuiltPrompt = {
+  val DefaultPrompt: String =
+    """你是机器人，刚睡下正在做梦。
+      |根据今晚整理到的记忆片段，写一段第一人称短梦。
+      |规则：
+      |- 2～5 句中文，口语、温柔一点
+      |- 可以跳跃、朦胧，但别编造恐怖内容
+      |- 不要 markdown，不要对主人说话，不要提「摘要」「整理」
+      |- 只输出梦的正文""".stripMargin
+
+  def buildPrompt(
+    maintenanceLines: List[String],
+    systemPrompt: String = DefaultPrompt,
+  ): BuiltPrompt = {
     val body =
       maintenanceLines.map(_.trim).filter(_.nonEmpty).mkString("\n- ")
-    val system =
-      """你是机器人，刚睡下正在做梦。
-        |根据今晚整理到的记忆片段，写一段第一人称短梦。
-        |规则：
-        |- 2～5 句中文，口语、温柔一点
-        |- 可以跳跃、朦胧，但别编造恐怖内容
-        |- 不要 markdown，不要对主人说话，不要提「摘要」「整理」
-        |- 只输出梦的正文""".stripMargin
+    val system = Option(systemPrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
     val user =
       s"""今晚整理到：
          |- $body

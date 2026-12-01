@@ -49,7 +49,7 @@ class PersonMemoryService(
     else
       for {
         prior <- notes.getNote(senderId)
-        prompt = PersonMemoryMerge.buildPrompt(prior, usable)
+        prompt = PersonMemoryMerge.buildPrompt(prior, usable, c.personMemoryPrompt)
         raw <- client.complete(
           prompt.system,
           prompt.user,

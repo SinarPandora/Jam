@@ -11,6 +11,11 @@ class EventMemorySummarizeSpec extends AnyFlatSpec with Matchers {
     p.system should include("短摘要")
   }
 
+  it should "accept custom system prompt override" in {
+    val p = EventMemorySummarize.buildPrompt(List("对方：约周五"), systemPrompt = "自定义事件规则")
+    p.system shouldBe "自定义事件规则"
+  }
+
   it should "sanitize to a single clipped line" in {
     val note = EventMemorySummarize.sanitizeSummary("```\n约周五\n见面\n```", maxChars = 10)
     note should not include "```"
