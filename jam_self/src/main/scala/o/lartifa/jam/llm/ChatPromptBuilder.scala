@@ -10,6 +10,14 @@ object ChatPromptBuilder {
 
   final case class BuiltPrompt(system: String, user: String)
 
+  /** 占位行（LLM闲聊兜底 / SXDL 捕获等）不进对话上下文 */
+  def isPlaceholder(record: MessageRecord): Boolean =
+    record.messageId == -1L ||
+      Option(record.postType).exists(_.equalsIgnoreCase("placeholder"))
+
+  def forPrompt(history: Seq[MessageRecord]): Seq[MessageRecord] =
+    history.filterNot(isPlaceholder)
+
   def build(
     persona: String,
     history: Seq[MessageRecord],
@@ -53,7 +61,7 @@ object ChatPromptBuilder {
          |- 只输出你要说的话$searchRule$visionRule$rewriteRule
          |""".stripMargin.trim
 
-    val lines = history.reverseIterator.map(formatRecord(_, botSelfId)).toList
+    val lines = forPrompt(history).reverseIterator.map(formatRecord(_, botSelfId)).toList
     val dialogue =
       if (lines.isEmpty) "(暂无更早的聊天记录)"
       else lines.mkString("\n")
@@ -72,12 +80,18 @@ object ChatPromptBuilder {
     text.map(t => s"\n$title\n$t\n").getOrElse("")
   }
 
-  private def formatRecord(record: MessageRecord, botSelfId: Long): String = {
+  private[llm] def formatRecord(record: MessageRecord, botSelfId: Long): String = {
     val who =
       if (record.senderId == botSelfId) "你"
-      else s"用户${record.senderId}"
+      else {
+        val name = Option(record.senderName).map(_.trim).filter(_.nonEmpty)
+        name.getOrElse(s"用户${record.senderId}")
+      }
     val text = Option(record.message).getOrElse("").replace('\n', ' ').trim
-    val clipped = if (text.length > 200) text.take(200) + "…" else text
+    val clipped = if (text.length > MaxHistoryChars) text.take(MaxHistoryChars) + "…" else text
     s"$who：$clipped"
   }
+
+  /** 单条历史略放宽，避免转发展开后几乎只剩开头 */
+  private val MaxHistoryChars: Int = 400
 }

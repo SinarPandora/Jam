@@ -36,7 +36,11 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  private def privateMsg(text: String, senderId: Long = 10001L): PrivateMessage =
+  private def privateMsg(
+    text: String,
+    senderId: Long = 10001L,
+    nickname: String = "冒烟用户",
+  ): PrivateMessage =
     PrivateMessage(
       postType = "message",
       messageType = MessageType.PRIVATE,
@@ -48,7 +52,7 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       rawMessage = text,
       font = 0L,
       subType = Some(MessageType.SUB_TYPE_FRIEND),
-      sender = SenderInfo(senderId),
+      sender = SenderInfo(senderId, nickname = Some(nickname)),
       outbound = noopOutbound,
     )
 
@@ -77,6 +81,7 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
             sender_id BIGINT NOT NULL DEFAULT 0,
             group_id BIGINT NOT NULL DEFAULT -1,
             font BIGINT NOT NULL DEFAULT 0,
+            sender_name VARCHAR NOT NULL DEFAULT '',
             timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
           )
         """.update
@@ -90,6 +95,7 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       val lastTwo = run(pool.lasts(privateMsg("x"), 2, 1))
       lastTwo.size.`shouldBe`(2)
       lastTwo.map(_.message).`shouldBe`(Seq("复读", "复读"))
+      lastTwo.foreach(_.senderName.`shouldBe`("冒烟用户"))
       run(pool.isRepeat(privateMsg("x"))).`shouldBe`(true)
     } finally {
       ds.close()

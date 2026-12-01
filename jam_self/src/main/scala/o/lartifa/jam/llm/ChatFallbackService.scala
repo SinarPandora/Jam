@@ -135,10 +135,13 @@ class ChatFallbackService(
     val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
     for {
       _ <- maybeLearnJargon(chat, currentText, c)
-      history <- JamContext.messagePool.lasts(event, c.contextSize, 1)
+      // 多取一些，滤掉占位脏行后仍尽量凑满 context_size
+      history <- JamContext.messagePool.lasts(event, math.min(200, c.contextSize * 2 + 8), 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
       eventMem <- EventMemoryService.shared.loadForPrompt(chat)
-      hist = history.filterNot(_.messageId == event.messageId)
+      hist = ChatPromptBuilder
+        .forPrompt(history.filterNot(_.messageId == event.messageId))
+        .take(c.contextSize)
       expr <- loadExpressionHabits(chat, currentText, c)
       jargon <-
         if (c.useJargon)
