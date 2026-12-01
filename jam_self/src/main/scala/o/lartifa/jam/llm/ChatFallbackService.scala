@@ -5,6 +5,7 @@ import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
+import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
 import zio.{Task, ZIO}
 
@@ -19,6 +20,7 @@ class ChatFallbackService(
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   debouncer: ChatDebouncer = ChatDebouncer.shared,
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
+  memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   random: SecureRandom = new SecureRandom(),
 ) {
   private lazy val logger: HyLogger =
@@ -135,13 +137,16 @@ class ChatFallbackService(
     val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
     for {
       _ <- maybeLearnJargon(chat, currentText, c)
-      // 多取一些，滤掉占位脏行后仍尽量凑满 context_size
-      history <- JamContext.messagePool.lasts(event, math.min(200, c.contextSize * 2 + 8), 1)
+      engine = memoryEngine()
+      ctxSize = engine.dialogueContextSize
+      // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
+      history <- JamContext.messagePool.lasts(event, math.min(200, ctxSize * 2 + 8), 1)
       note <- personNoteLookup(chat.chatType, event.senderId)
-      eventMem <- EventMemoryService.shared.loadForPrompt(chat)
+      bits <- engine.loadForPrompt(chat, event)
+      eventMem = bits.eventMemory
       hist = ChatPromptBuilder
         .forPrompt(history.filterNot(_.messageId == event.messageId))
-        .take(c.contextSize)
+        .take(ctxSize)
       expr <- loadExpressionHabits(chat, currentText, c)
       jargon <-
         if (c.useJargon)
@@ -201,10 +206,10 @@ class ChatFallbackService(
               .catchAll { err =>
                 ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
               } *>
-            EventMemoryService.shared
+            engine
               .observeAfterReply(event, justSaid, cleaned)
               .catchAll { err =>
-                ZIO.succeed(logger.debug(s"事件记忆观察失败：${err.getMessage}"))
+                ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
               }
     } yield ()
   }

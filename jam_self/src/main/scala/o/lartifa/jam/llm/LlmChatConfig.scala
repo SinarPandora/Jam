@@ -86,6 +86,11 @@ case class LlmChatConfig(
   autoDream: Boolean,
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
   dreamContextSize: Int,
+  /**
+   * 会话工作记忆引擎：`mai_bot` | `neuron`（互斥，配置 + !R）。
+   * 人物笔记 / 做梦不随引擎切换。
+   */
+  memoryEngine: String,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -112,7 +117,10 @@ object LlmChatConfig extends Reloadable {
           .getOrElse(conf.getStringOrElse("api_key", "")),
         model = conf.getStringOrElse("model", "deepseek-flash"),
         persona = resolvePersona(conf),
-        contextSize = math.max(1, conf.getIntOrElse("context_size", 12)),
+        contextSize = readMaiBotContextSize(
+          conf,
+          fallback = math.max(1, conf.getIntOrElse("context_size", 12)),
+        ),
         temperature = conf.getDoubleOrElse("temperature", 0.85),
         timeoutMs = math.max(1000, conf.getIntOrElse("timeout_ms", 20000)),
         maxTokens = math.max(16, conf.getIntOrElse("max_tokens", 120)),
@@ -148,8 +156,29 @@ object LlmChatConfig extends Reloadable {
         eventMemoryInjectLimit = math.max(0, conf.getIntOrElse("event_memory_inject_limit", 4)),
         autoDream = conf.getBooleanOrElse("auto_dream", default = true),
         dreamContextSize = math.max(2, conf.getIntOrElse("dream_context_size", 12)),
+        memoryEngine = readMemoryEngine(conf),
       ),
     )
+  }
+
+  private[llm] def readMemoryEngine(conf: Config): String = {
+    val raw =
+      if (conf.hasPath("memory.engine")) conf.getString("memory.engine")
+      else if (conf.hasPath("memory_engine")) conf.getString("memory_engine")
+      else "mai_bot"
+    val n = raw.trim.toLowerCase
+    n match {
+      case "neuron" => "neuron"
+      case "mai_bot" | "maibot" | "default" | "" => "mai_bot"
+      case other => other
+    }
+  }
+
+  private def readMaiBotContextSize(conf: Config, fallback: Int): Int = {
+    val fromNested =
+      if (conf.hasPath("memory.mai_bot.context_size")) Some(conf.getInt("memory.mai_bot.context_size"))
+      else None
+    math.max(1, fromNested.getOrElse(fallback))
   }
 
   private val DefaultPersona: String =
