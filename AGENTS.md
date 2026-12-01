@@ -21,3 +21,4 @@
 - `ChatInfo` companion 内：❌ 写裸 `None` 会解析成 `ChatInfo.None` → ✅ 用 `Option.empty` / 全限定 `scala.None`
 - Blocks SQL + H2 单测：❌ `OFFSET $n LIMIT $m` 绑定参数报语法错 / `fromUrl` 偶发找不到驱动 → ✅ 分页用已校验的 `SqlLiteral`；`HikariDataSource` + `TransactorZIO.fromDataSource`（对齐生产）
 - H2 + `variables` 表：❌ 列名 `value`/`type` 在 MODE=PostgreSQL 下是关键字，且 `sql"""..."type"..."""` 会变成 `""type""` → ✅ JDBC 直跑 DDL；URL 加 `NON_KEYWORDS=VALUE,TYPE`；业务 SQL 与 Flyway 一样不写引号
+- 生产 SXDL：❌ 只改 `arfies_bot/conf/sxdl` 后重启会被启动拉仓冲掉 → ✅ 先提交推送 `arfies-sxdl`，再 `git pull` 到 `conf/sxdl` 后重启
