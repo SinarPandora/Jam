@@ -1,7 +1,15 @@
 package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
-import o.lartifa.jam.llm.{LlmChatConfig, LlmChatSessionGate, LlmVisionGate, LlmWebSearchGate, RemindTimeParse}
+import o.lartifa.jam.llm.{
+  LlmChatConfig,
+  LlmChatSessionGate,
+  LlmThinkGate,
+  LlmVisionGate,
+  LlmWebSearchGate,
+  RemindTimeParse,
+  ReplyThinkStats,
+}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{BotSchedulePool, ExpressionJargonPool, PersonNotesPool, SemanticEmojiPool}
@@ -23,6 +31,8 @@ object LlmMasterCommands {
     DisableWebSearch,
     EnableVision,
     DisableVision,
+    EnableThink,
+    DisableThink,
     UpsertNote,
     ShowNote,
     DeleteNote,
@@ -63,6 +73,16 @@ object LlmMasterCommands {
   private object DisableVision extends MasterEverywhereCommand("关看图") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       LlmVisionGate.disable().as("已关闭看图")
+  }
+
+  private object EnableThink extends MasterEverywhereCommand("开思考") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmThinkGate.enable().as("已打开思考")
+  }
+
+  private object DisableThink extends MasterEverywhereCommand("关思考") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      LlmThinkGate.disable().as("已关闭思考")
   }
 
   private object UpsertNote extends MasterEverywhereCommand("记笔记") {
@@ -192,10 +212,13 @@ object LlmMasterCommands {
         val c = LlmChatConfig.config
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
         val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
+        val chatKey = ChatInfo(chat).serialize
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
+           |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}
+           |认真思考：本会话 ${ReplyThinkStats.sessionSent(chatKey)} 次 / 启动后共 ${ReplyThinkStats.totalSent} 次
            |密钥：$key
            |模型：${c.model}
            |已开会话数：${LlmChatSessionGate.snapshot.size}

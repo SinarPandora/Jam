@@ -7,8 +7,9 @@ import o.lartifa.jam.onebot.cq.{Cq, ReplyExpand}
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
+import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
-import zio.{Task, ZIO}
+import zio.{Duration, Task, ZIO}
 
 /**
  * LLM 闲聊：未命中兜底 + SXDL 软命中改写（含防抖 / Focus 共规划）。
@@ -21,7 +22,7 @@ class ChatFallbackService(
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
-  replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Boolean] =
+  replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict] =
     (event, lull, silence, turn, exclude) =>
       ReplyJudge.decide(
         event,
@@ -31,6 +32,8 @@ class ChatFallbackService(
         excludeMessageIds = exclude,
       ),
 ) {
+  private val DeepThinkUserHint =
+    "\n先分清是谁在问什么，用口语回答，最多 500 字。不要写出思考过程。"
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
   private val bursts = new SenderBurst(debouncer)
@@ -58,8 +61,21 @@ class ChatFallbackService(
             expandReplies(raw).flatMap { text =>
               if (immediate)
                 bursts.cancel(burstKey) *>
-                  coordinator.beginImmediate(chat.serialize).flatMap { token =>
-                    forkReply(event, chat, c, text, Set(event.messageId), pace = false, token = token)
+                  asideHint(event, chat, c).flatMap { hint =>
+                    judged(event, chat, lull = false, text, Set(event.messageId), hint).flatMap { verdict =>
+                      coordinator.beginImmediate(chat.serialize).flatMap { token =>
+                        forkReply(
+                          event,
+                          chat,
+                          c,
+                          text,
+                          Set(event.messageId),
+                          pace = false,
+                          token = token,
+                          deepThink = useDeepThink(verdict),
+                        )
+                      }
+                    }
                   }
               else if (c.burstMs <= 0)
                 judgeThenReply(event, chat, c, text, Set(event.messageId))
@@ -155,14 +171,23 @@ class ChatFallbackService(
           case Engage =>
             asideHint(event, chat, c).flatMap { hint =>
               judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap {
-                case false =>
+                case Verdict.Skip =>
                   ZIO.succeed(logger.debug("接话裁判：不回"))
-                case true =>
+                case verdict =>
                   coordinator.tryBeginNormal(chatKey, c.replyInterruptMode).flatMap {
                     case None =>
                       ZIO.succeed(logger.debug("已有回复在生成或待发，跳过这句"))
                     case Some(token) =>
-                      forkReply(event, chat, c, turnText, excludeIds, pace = true, token = token)
+                      forkReply(
+                        event,
+                        chat,
+                        c,
+                        turnText,
+                        excludeIds,
+                        pace = true,
+                        token = token,
+                        deepThink = useDeepThink(verdict),
+                      )
                   }
               }
             }
@@ -185,6 +210,7 @@ class ChatFallbackService(
     excludeIds: Set[Long],
     pace: Boolean,
     token: ReplyToken,
+    deepThink: Boolean,
   ): Task[Unit] = {
     val chatKey = chat.serialize
     val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
@@ -194,7 +220,17 @@ class ChatFallbackService(
       coordinator
         .runWithRelease(chatKey, Some(token)) { handoff =>
           if (members.sizeIs >= 2)
-            runFocusCoplan(event, chat, members, c, Some(turnText), pace, Some(token), Some(handoff))
+            runFocusCoplan(
+              event,
+              chat,
+              members,
+              c,
+              Some(turnText),
+              pace,
+              Some(token),
+              Some(handoff),
+              deepThink = deepThink,
+            )
           else
             runReply(
               event,
@@ -205,6 +241,7 @@ class ChatFallbackService(
               pace = pace,
               replyToken = Some(token),
               handoff = Some(handoff),
+              deepThink = deepThink,
             )
         }
         .catchAllCause { cause =>
@@ -213,6 +250,9 @@ class ChatFallbackService(
     debouncer.schedule(workKey, 0L)(work)
   }
 
+  private def useDeepThink(verdict: Verdict): Boolean =
+    verdict == Verdict.Deep && LlmThinkGate.isEnabled
+
   private def judged(
     event: ChatMessage,
     chat: ChatInfo,
@@ -220,7 +260,7 @@ class ChatFallbackService(
     turnText: String,
     excludeIds: Set[Long],
     extraHint: String,
-  ): Task[Boolean] =
+  ): Task[Verdict] =
     replyGate().humanSilence(chat).flatMap { case (n, ever) =>
       val silence =
         Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
@@ -275,9 +315,9 @@ class ChatFallbackService(
                         Set(event.messageId),
                         "",
                       ).flatMap {
-                        case false =>
+                        case Verdict.Skip =>
                           ZIO.succeed(logger.debug("静音裁判：不回"))
-                        case true =>
+                        case verdict =>
                           coordinator.tryBeginLull(chatKey, seenGen, seenHuman).flatMap {
                             case None =>
                               ZIO.succeed(logger.debug("静音补话期间已有新动静，跳过"))
@@ -292,6 +332,7 @@ class ChatFallbackService(
                                   replyToken = Some(token),
                                   handoff = Some(handoff),
                                   markLull = true,
+                                  deepThink = useDeepThink(verdict),
                                 )
                               }
                           }
@@ -312,6 +353,7 @@ class ChatFallbackService(
     pace: Boolean = false,
     replyToken: Option[ReplyToken] = None,
     handoff: Option[ReplySendHandoff] = None,
+    deepThink: Boolean = false,
   ): Task[Unit] = {
     val rawTrigger = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
@@ -338,23 +380,32 @@ class ChatFallbackService(
             c.visionMaxCount,
           )
         else Nil
-      tokens = math.max(
-        ChatFallbackService.tokenBudget(
-          c,
-          rich = shouldReplyImmediately(event, c) || images.nonEmpty,
-          webSearch = LlmWebSearchGate.isEnabled,
-        ),
-        80 * members.size,
-      )
+      tokens =
+        if (deepThink)
+          math.max(c.reflectMaxTokens, 80 * members.size)
+        else
+          math.max(
+            ChatFallbackService.tokenBudget(
+              c,
+              rich = shouldReplyImmediately(event, c) || images.nonEmpty,
+              webSearch = LlmWebSearchGate.isEnabled,
+            ),
+            80 * members.size,
+          )
+      user =
+        if (deepThink) prompt.user + DeepThinkUserHint
+        else prompt.user
       raw <- client.complete(
         prompt.system,
-        prompt.user,
+        user,
         maxTokensOverride = Some(tokens),
         webSearch = LlmWebSearchGate.isEnabled,
         images = images.map(_.dataUrl),
         imageDetail = c.visionDetail,
+        deepThink = deepThink,
       )
-      actions = FocusCoplan.parsePlan(raw, members, chat)
+      cleanedRaw = if (deepThink) ReplyBubbles.stripThinking(raw) else raw
+      actions = FocusCoplan.parsePlan(cleanedRaw, members, chat)
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
           ZIO.succeed(logger.debug("已有更新的回复，丢掉这次共规划"))
@@ -369,7 +420,9 @@ class ChatFallbackService(
               ZIO.succeed(logger.debug("已有更新的回复，丢掉这次共规划"))
             else
               FocusCoplan.deliver(actions, event) *>
-                replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId)
+                replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize))
+                 else ZIO.unit)
           }
         }
     } yield ()
@@ -385,6 +438,7 @@ class ChatFallbackService(
     replyToken: Option[ReplyToken] = None,
     handoff: Option[ReplySendHandoff] = None,
     markLull: Boolean = false,
+    deepThink: Boolean = false,
   ): Task[Unit] = {
     val chat = ChatInfo(event)
     val rawCurrent = turnText.getOrElse(Option(event.message).getOrElse(""))
@@ -452,62 +506,126 @@ class ChatFallbackService(
         redactHistoryImages = visionOn,
         replyRules = c.replyRulesPrompt,
       )
-      reply <- client.complete(
-        prompt.system,
-        prompt.user,
-        maxTokensOverride = Some(
+      user =
+        if (deepThink) prompt.user + DeepThinkUserHint
+        else prompt.user
+      tokenBudget =
+        if (deepThink) c.reflectMaxTokens
+        else
           ChatFallbackService.tokenBudget(
             c,
             rich = shouldReplyImmediately(event, c) || hasVision,
             webSearch = searchOn,
-          ),
-        ),
+          )
+      reply <- client.complete(
+        prompt.system,
+        user,
+        maxTokensOverride = Some(tokenBudget),
         webSearch = searchOn,
         images = images.map(_.dataUrl),
         imageDetail = c.visionDetail,
+        deepThink = deepThink,
       )
-      cleaned = sanitizeReply(reply)
+      parts =
+        if (deepThink) ReplyBubbles.bubbles(reply)
+        else {
+          val one = sanitizeReply(reply)
+          if (one.isEmpty) Nil else List(one)
+        }
+      cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
-      outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)
-      delay =
-        if (pace && !shouldReplyImmediately(event, c))
-          TypingDelay.millis(cleaned, c.typingCharsPerSec, c.typingMaxMs)
+      firstDelay =
+        if (parts.isEmpty) 0L
+        else if (pace && !shouldReplyImmediately(event, c))
+          TypingDelay.millis(parts.head, c.typingCharsPerSec, c.typingMaxMs)
         else 0L
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
           ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
-        else if (cleaned.isEmpty)
+        else if (parts.isEmpty)
           ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
         else if (ReplyEcho.tooClose(cleaned, ownLines))
           ZIO.succeed(logger.debug("和刚说过的太像，丢掉"))
         else
-          scheduleSend(chat, delay, handoff) {
-            if (!coordinator.stillCurrent(chat.serialize, replyToken))
-              ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
-            else
+          scheduleSend(chat, firstDelay, handoff) {
+            deliverBubbles(
+              event = event,
+              chat = chat,
+              parts = parts,
+              emoji = emoji,
+              placeholder = placeholder,
+              justSaid = justSaid,
+              engine = engine,
+              c = c,
+              replyToken = replyToken,
+              markLull = markLull,
+              deepThink = deepThink,
+            )
+          }
+    } yield ()
+  }
+
+  private def deliverBubbles(
+    event: ChatMessage,
+    chat: ChatInfo,
+    parts: List[String],
+    emoji: Option[String],
+    placeholder: String,
+    justSaid: String,
+    engine: MemoryEngine,
+    c: LlmChatConfig,
+    replyToken: Option[ReplyToken],
+    markLull: Boolean,
+    deepThink: Boolean,
+  ): Task[Unit] = {
+    def loop(remaining: List[String], index: Int, sent: List[String]): Task[Unit] =
+      remaining match {
+        case Nil =>
+          val joined = sent.mkString("\n")
+          if (sent.isEmpty) ZIO.unit
+          else
+            (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
+              replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+              (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
+              PersonMemoryService.shared
+                .observeAfterReply(event, justSaid, joined)
+                .catchAll { err =>
+                  ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
+                } *>
+              engine
+                .observeAfterReply(event, justSaid, joined)
+                .catchAll { err =>
+                  ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
+                }
+        case head :: tail =>
+          if (!coordinator.stillCurrent(chat.serialize, replyToken))
+            ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
+          else {
+            val outbound =
+              if (tail.isEmpty) emoji.map(e => s"$head\n$e").getOrElse(head)
+              else head
+            val sendOne =
               ZIO.attempt(event.respond(outbound)).unit *>
                 JamContext.messagePool
-                  .recordBotSaid(event, cleaned)
+                  .recordBotSaid(event, head)
                   .catchAll { err =>
                     ZIO.succeed(logger.debug(s"记下自己说的话失败：${err.getMessage}")).as(false)
                   }
                   .unit *>
-                JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
-                replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
-                (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
-                PersonMemoryService.shared
-                  .observeAfterReply(event, justSaid, cleaned)
-                  .catchAll { err =>
-                    ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
-                  } *>
-                engine
-                  .observeAfterReply(event, justSaid, cleaned)
-                  .catchAll { err =>
-                    ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
-                  }
+                (if (index == 0)
+                   JamContext.messagePool.recordAPlaceholder(event, placeholder).unit
+                 else ZIO.unit)
+            val waitNext =
+              if (tail.isEmpty) ZIO.unit
+              else {
+                val waitMs = TypingDelay.millis(tail.head, c.typingCharsPerSec, c.typingMaxMs)
+                ZIO.sleep(Duration.fromMillis(waitMs))
+              }
+            sendOne *> waitNext *> loop(tail, index + 1, sent :+ head)
           }
-    } yield ()
+      }
+    loop(parts, 0, Nil)
   }
 
   private def maybeLearnJargon(chat: ChatInfo, text: String, c: LlmChatConfig): Task[Unit] =

@@ -20,19 +20,26 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     images: List[String] = Nil,
     imageDetail: String = "low",
     reflect: Boolean = false,
+    deepThink: Boolean = false,
   ): Task[String] =
     ZIO.attemptBlocking {
       val c = cfg()
-      val ep = if (reflect) c.reflectEndpoint else c.chatEndpoint
+      val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
       if (ep.apiKey.isBlank) {
-        val keyHint = if (reflect) "llm_chat.reflect.api_key / chat.api_key" else "llm_chat.chat.api_key"
+        val keyHint =
+          if (reflect || deepThink) "llm_chat.reflect.api_key / chat.api_key"
+          else "llm_chat.chat.api_key"
         throw new IllegalStateException(s"$keyHint 未配置")
       }
       val tokens = maxTokensOverride.map(math.max(16, _)).getOrElse {
         if (webSearch) math.max(ep.maxTokens, 240) else ep.maxTokens
       }
-      val timeoutMs = if (webSearch) math.max(ep.timeoutMs, 45000) else ep.timeoutMs
-      val body = compact(render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect)))
+      val timeoutMs =
+        if (webSearch) math.max(ep.timeoutMs, 45000)
+        else ep.timeoutMs
+      val body = compact(
+        render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)),
+      )
       val resp = requests.post(
         s"${ep.baseUrl}/chat/completions",
         data = body,
@@ -60,8 +67,9 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     images: List[String] = Nil,
     imageDetail: String = "low",
     reflect: Boolean = false,
+    deepThink: Boolean = false,
   ): JValue = {
-    val ep = if (reflect) c.reflectEndpoint else c.chatEndpoint
+    val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
     val userContent: JValue =
       if (images.isEmpty) JString(user)
       else {
@@ -95,6 +103,11 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
         ("safety_check" -> ("level" -> "high"))
   }
 
+  private def endpointFor(c: LlmChatConfig, reflect: Boolean, deepThink: Boolean): LlmEndpoint =
+    if (deepThink) c.reflectEndpoint.copy(thinking = true)
+    else if (reflect) c.reflectEndpoint
+    else c.chatEndpoint
+
   private def applyThinkingParams(base: JObject, ep: LlmEndpoint): JObject = {
     val isDeepSeek =
       ep.baseUrl.toLowerCase.contains("deepseek") || ep.model.toLowerCase.contains("deepseek")
@@ -119,7 +132,10 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     }
   }
 
-  /** 测试可直接调用的解析入口 */
+  /**
+   * 只取 message.content；reasoning_content 等推理字段一律不要。
+   * 正文里若夹着思考标记，调用方再用 [[ReplyBubbles.stripThinking]] 剥掉。
+   */
   def extractContent(rawJson: String): String =
     parse(rawJson) \ "choices" match {
       case JArray(choices) if choices.nonEmpty =>
