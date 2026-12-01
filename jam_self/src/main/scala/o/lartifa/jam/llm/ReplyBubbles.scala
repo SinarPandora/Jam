@@ -1,16 +1,47 @@
 package o.lartifa.jam.llm
 
 /**
- * 认真思考的长回复：按句切开，1～2 句一条消息。
+ * 认真思考的长回复：按句切开，2～3 句一条消息；并提供按句边界的字符数控制。
  */
 object ReplyBubbles {
   val LongSentenceChars: Int = 40
+  val MaxSentencesPerBubble: Int = 3
+  val MaxBubbleChars: Int = 140
+  val DefaultMaxTotalChars: Int = 800
 
-  /** 剥掉思考标记后再分句打包。剥完为空则返回空列表。 */
+  /** 剥掉思考标记后按 2～3 句分气泡打包（不设总字数截断）。剥完为空则返回空列表。 */
   def bubbles(raw: String): List[String] = {
     val cleaned = stripThinking(raw)
     if (cleaned.isEmpty) Nil
     else pack(splitSentences(cleaned))
+  }
+
+  /**
+   * 字符数超限时尽量在句末标点或停顿处收口，避免硬劈半个词。
+   */
+  def clipAtSentence(raw: String, maxChars: Int): String = {
+    val src = Option(raw).getOrElse("").trim
+    if (maxChars <= 0 || src.length <= maxChars) src
+    else {
+      val head = src.substring(0, maxChars)
+      val sentenceEnd = findLastIndex(head)(c => "。！？!?；…\n".indexOf(c) >= 0)
+      if (sentenceEnd >= 0 && sentenceEnd + 1 >= math.max(1, maxChars / 3)) {
+        head.substring(0, sentenceEnd + 1).trim
+      } else {
+        val clauseEnd = findLastIndex(head)(c => "，,、 ".indexOf(c) >= 0)
+        if (clauseEnd >= math.max(1, maxChars / 2)) head.substring(0, clauseEnd).trim
+        else head.trim
+      }
+    }
+  }
+
+  private def findLastIndex(s: String)(pred: Char => Boolean): Int = {
+    var i = s.length - 1
+    while (i >= 0) {
+      if (pred(s.charAt(i))) return i
+      i -= 1
+    }
+    -1
   }
 
   /**
@@ -89,6 +120,7 @@ object ReplyBubbles {
     }
   }
 
+  /** 将短句按 2～3 句打成一条气泡；单句本身过长则单独发一条。 */
   def pack(sentences: List[String]): List[String] = {
     if (sentences.isEmpty) Nil
     else {
@@ -96,12 +128,24 @@ object ReplyBubbles {
       var i = 0
       while (i < sentences.length) {
         val first = sentences(i)
-        if (first.length > LongSentenceChars || i + 1 >= sentences.length) {
+        if (first.length > LongSentenceChars) {
           out += first
           i += 1
         } else {
-          out += s"$first${sentences(i + 1)}"
-          i += 2
+          val buf = new StringBuilder(first)
+          var count = 1
+          i += 1
+          while (
+            i < sentences.length &&
+            count < MaxSentencesPerBubble &&
+            sentences(i).length <= LongSentenceChars &&
+            buf.length + sentences(i).length <= MaxBubbleChars
+          ) {
+            buf.append(sentences(i))
+            count += 1
+            i += 1
+          }
+          out += buf.toString
         }
       }
       out.toList
