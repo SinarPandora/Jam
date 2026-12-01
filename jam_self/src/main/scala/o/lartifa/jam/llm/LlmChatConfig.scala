@@ -4,6 +4,7 @@ import com.typesafe.config.Config
 import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
+import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
 
 import java.nio.charset.StandardCharsets
@@ -26,11 +27,11 @@ case class LlmChatConfig(
   maxTokens: Int,
   /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
   debounceMs: Int,
-  /** 未命中后额外抽签 1～100；100 必回 */
+  /** @deprecated 闲聊主路径已改用 ReplyGate；保留配置兼容，不再参与决策 */
   replyFrequency: Int,
-  /** 消息含 @机器人 时跳过防抖与频率抽签 */
+  /** 消息含 @机器人 时跳过防抖与 ReplyGate */
   immediateOnAt: Boolean,
-  /** 私聊跳过防抖与频率抽签 */
+  /** 私聊跳过防抖与 ReplyGate */
   immediateOnPrivate: Boolean,
   /** 注入表达习惯 */
   useExpression: Boolean,
@@ -94,6 +95,10 @@ case class LlmChatConfig(
   memoryEngine: String,
   /** neuron 引擎参数（mai_bot 忽略） */
   neuron: NeuronMemorySettings = NeuronMemorySettings(),
+  /** mai_bot 开口门禁 */
+  maiBotGate: GateSettings = GateSettings.MaiBotDefault,
+  /** neuron 开口门禁 */
+  neuronGate: GateSettings = GateSettings.NeuronDefault,
 )
 
 object LlmChatConfig extends Reloadable {
@@ -161,9 +166,28 @@ object LlmChatConfig extends Reloadable {
         dreamContextSize = math.max(2, conf.getIntOrElse("dream_context_size", 12)),
         memoryEngine = readMemoryEngine(conf),
         neuron = readNeuronSettings(conf),
+        maiBotGate = readGateSettings(
+          if (conf.hasPath("memory.mai_bot.gate")) conf.getConfig("memory.mai_bot.gate")
+          else com.typesafe.config.ConfigFactory.empty(),
+          GateSettings.MaiBotDefault,
+        ),
+        neuronGate = readGateSettings(
+          if (conf.hasPath("memory.neuron.gate")) conf.getConfig("memory.neuron.gate")
+          else com.typesafe.config.ConfigFactory.empty(),
+          GateSettings.NeuronDefault,
+        ),
       ),
     )
   }
+
+  private def readGateSettings(g: Config, defaults: GateSettings): GateSettings =
+    GateSettings(
+      cooldownMs = math.max(0L, g.getLongOrElse("cooldown_ms", defaults.cooldownMs)),
+      maxRepliesPerMin = math.max(1, g.getIntOrElse("max_replies_per_min", defaults.maxRepliesPerMin)),
+      silenceHumanMsgs = math.max(1, g.getIntOrElse("silence_human_msgs", defaults.silenceHumanMsgs)),
+      useWeakRelevance = g.getBooleanOrElse("use_weak_relevance", defaults.useWeakRelevance),
+      useNeuronRelevance = g.getBooleanOrElse("use_neuron_relevance", defaults.useNeuronRelevance),
+    )
 
   private[llm] def readMemoryEngine(conf: Config): String = {
     val raw =
