@@ -726,8 +726,14 @@ object ChatFallbackService {
     else Option(message).exists(_.contains(name))
   }
 
-  /** 普通闲聊回复后处理：整理空白 → 按 maxChars 截断 → 可选切两句 → 去掉每句结尾标点。 */
-  def formatPlainReply(raw: String, maxChars: Int, splitInTwo: Boolean): List[String] = {
+  /** 普通闲聊回复后处理：整理空白 → 按 maxChars 截断 → 可选按标点切句并概率两两合并 → 去掉每句结尾标点。 */
+  def formatPlainReply(
+    raw: String,
+    maxChars: Int,
+    splitInTwo: Boolean,
+    mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
+    nextDouble: () => Double = () => scala.util.Random.nextDouble(),
+  ): List[String] = {
     val body =
       Option(raw)
         .getOrElse("")
@@ -739,7 +745,9 @@ object ChatFallbackService {
     val one = ReplyBubbles.clipAtSentence(body, maxChars)
     if (one.isEmpty) Nil
     else {
-      val parts = if (splitInTwo) ReplyBubbles.splitInTwo(one) else List(one)
+      val parts =
+        if (splitInTwo) ReplyBubbles.splitWithBreathing(one, mergeProb, nextDouble)
+        else List(one)
       parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
     }
   }

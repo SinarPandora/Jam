@@ -176,7 +176,7 @@ case class LlmChatConfig(
   maxCharsRich: Int = 160,
   /** 同会话认真思考冷却毫秒（0=关闭）；冷却期内普通群聊「想」降级为短回，@ / 私聊不限制 */
   thinkCooldownMs: Long = 120_000L,
-  /** 普通闲聊按分割标点（括号引号等内除外）切成两句话依次发送；false 则整条发 */
+  /** 普通闲聊按分割标点（括号引号等内除外）分段并有概率两两合并发送；false 则整条发 */
   splitReplyInTwo: Boolean = true,
 ) {
 
