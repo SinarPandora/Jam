@@ -9,11 +9,19 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     ReplyJudge.parse("回") shouldBe Some(true)
     ReplyJudge.parse("接") shouldBe Some(true)
     ReplyJudge.parse("  回吧") shouldBe Some(true)
+    ReplyJudge.parse("可以回") shouldBe Some(true)
   }
 
-  it should "prefer 不" in {
+  it should "prefer 不回 over 回 anywhere in the text" in {
     ReplyJudge.parse("不回") shouldBe Some(false)
     ReplyJudge.parse("不接") shouldBe Some(false)
+    ReplyJudge.parse("还是不回吧") shouldBe Some(false)
+  }
+
+  "ReplyJudge.silenceLine" should "tell a fresh chat from a recent reply" in {
+    ReplyJudge.silenceLine(3, everSpoke = false) shouldBe "你这轮还没开口。"
+    ReplyJudge.silenceLine(1, everSpoke = true) shouldBe "你刚说过话。"
+    ReplyJudge.silenceLine(4, everSpoke = true) should include("4")
   }
 
   it should "reject blank or chatter" in {
@@ -71,8 +79,9 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
   }
 
   "ReplyJudge.buildUser" should "mark lull scenes" in {
-    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true)
+    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true, "你刚说过话。")
     text should include("静了一会儿")
     text should include("吃了吗")
+    text should include("你刚说过话。")
   }
 }

@@ -78,6 +78,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("哈喽呀")
     built.system should include("绝绝子")
     built.system should include("1～2 句")
+    built.system should include("不要重复你刚刚说过的那一句")
     built.system should not include "可以搜索"
     built.system should not include "这个会话里你还记得这些事"
     built.user should include("你：嗨")
@@ -88,6 +89,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
 
   it should "prefer sender display name and drop placeholders" in {
     val history = Seq(
+      record(4, 90001L, "不会用那个啦", messageId = 0L),
       record(3, 90001L, "LLM闲聊兜底 deadbeef", messageId = -1L, postType = "placeholder"),
       record(2, 10001L, "在吗", senderName = "喵君"),
       record(1, 10002L, "路过", senderName = "  "),
@@ -100,6 +102,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     )
     built.user should include("喵君：在吗")
     built.user should include("用户10002：路过")
+    built.user should include("你：不会用那个啦")
     built.user should not include "LLM闲聊兜底"
     built.user should not include "deadbeef"
   }
@@ -112,7 +115,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       botSelfId = 90001L,
       eventMemory = "1. 约周五吃饭",
     )
-    built.system should include("这个会话里你还记得这些事")
+    built.system should include("不要原样再说")
     built.system should include("约周五吃饭")
   }
 

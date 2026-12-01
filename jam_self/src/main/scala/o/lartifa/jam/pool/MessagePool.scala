@@ -50,6 +50,20 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
       case message: GroupMessage => recordGroupPlaceholder(message, message.groupId, content).map(_ == 1)
     }
 
+  /**
+   * 记下机器人刚说出口的正文，供闲聊和裁判看见「你：…」。
+   * 不用占位行：占位会被提示词滤掉。
+   */
+  def recordBotSaid[T <: ChatMessage](message: T, text: String): Task[Boolean] = {
+    val line = Option(text).getOrElse("").trim
+    if (line.isEmpty) ZIO.succeed(false)
+    else
+      message match {
+        case message: PrivateMessage => recordPrivateBotSaid(message, line).map(_ == 1)
+        case message: GroupMessage => recordGroupBotSaid(message, message.groupId, line).map(_ == 1)
+      }
+  }
+
   def previousMessage(implicit context: CommandExecuteContext): Task[Option[MessageRecord]] =
     this.last(2)
 
@@ -166,6 +180,35 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
         VALUES
           (${msg.message}, ${msg.messageId}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${msg.postType},
            ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, $groupId, ${msg.font}, $name)
+      """.update
+    }
+  }
+
+  private def recordPrivateBotSaid(msg: PrivateMessage, line: String): Task[Int] = {
+    val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
+    val emptyName = ""
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, font, sender_name)
+        VALUES
+          ($line, ${0L}, ${msg.messageType}, $sub, ${"message"},
+           $line, ${msg.selfId}, ${msg.selfId}, ${msg.font}, $emptyName)
+      """.update
+    }
+  }
+
+  private def recordGroupBotSaid(msg: ChatMessage, groupId: Long, line: String): Task[Int] = {
+    val emptyName = ""
+    transactor.connect {
+      sql"""
+        INSERT INTO message_records
+          (message, message_id, message_type, message_sub_type, post_type,
+           raw_message, self_id, sender_id, group_id, font, sender_name)
+        VALUES
+          ($line, ${0L}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${"message"},
+           $line, ${msg.selfId}, ${msg.selfId}, $groupId, ${msg.font}, $emptyName)
       """.update
     }
   }
