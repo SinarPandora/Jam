@@ -42,6 +42,29 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     ChatCurrentImages.imageUrls("[CQ:image,file=local.jpg]") shouldBe Nil
   }
 
+  "ChatCurrentImages.orderedImages" should "keep the file size written on the CQ tag" in {
+    val raw =
+      "[CQ:image,file=a.jpg,sub_type=0,url=https://example.com/a.jpg,file_size=8151845]"
+    ChatCurrentImages.orderedImages(List(raw)) shouldBe List(
+      ChatCurrentImages.ImageRef("https://example.com/a.jpg", Some(8151845L)),
+    )
+  }
+
+  it should "leave size empty when the tag has no file_size" in {
+    val raw = "[CQ:image,file=a.jpg,url=https://example.com/a.jpg]"
+    ChatCurrentImages.orderedImages(List(raw)).head.fileSize shouldBe None
+  }
+
+  "ChatCurrentImages.acceptsReportedSize" should "skip a reported size over the cap without needing a download" in {
+    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024 + 1), 4 * 1024 * 1024) shouldBe false
+    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024), 4 * 1024 * 1024) shouldBe true
+  }
+
+  it should "still allow a picture when size was not recorded" in {
+    ChatCurrentImages.acceptsReportedSize(None, 4 * 1024 * 1024) shouldBe true
+    ChatCurrentImages.acceptsReportedSize(Some(9_000_000L), 0) shouldBe true
+  }
+
   "ChatCurrentImages.orderedImageUrls" should "prefer earlier messages and drop duplicates" in {
     val current = "剑来"
     val newer = "[CQ:image,file=a.jpg,url=https://example.com/new.jpg]"

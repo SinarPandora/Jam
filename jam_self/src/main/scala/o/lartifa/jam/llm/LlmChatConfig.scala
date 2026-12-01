@@ -196,7 +196,7 @@ object LlmChatConfig extends Reloadable {
         useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),
         vectorMinScore = math.max(0.0, math.min(1.0, conf.getDoubleOrElse("vector_min_score", 0.35))),
         autoLearnJargon = conf.getBooleanOrElse("auto_learn_jargon", default = true),
-        visionMaxBytes = math.max(0, conf.getIntOrElse("vision_max_bytes", 2 * 1024 * 1024)),
+        visionMaxBytes = math.max(0, conf.getIntOrElse("vision_max_bytes", 4 * 1024 * 1024)),
         visionMaxSide = math.max(0, conf.getIntOrElse("vision_max_side", 2048)),
         visionMaxCount = math.max(0, conf.getIntOrElse("vision_max_count", 3)),
         visionDetail = {

@@ -13,18 +13,22 @@ import scala.util.{Failure, Try}
 /**
  * 从消息里抽出可送给 vision 的图：CQ:image → 下载 → 体积/边长超限则跳过。
  * 最近几条历史里的图也算，不只有当前这一句。
+ * CQ 里已有 file_size 且超过体积上限的，不下载。
  * `summary=[动画表情]` 解码后括号里还有 `]`，不能用「遇到第一个 ] 就截断」。
  */
 object ChatCurrentImages {
 
   final case class VisionImage(dataUrl: String, mime: String, bytes: Int, side: Int)
 
+  /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None。 */
+  private[llm] final case class ImageRef(url: String, fileSize: Option[Long])
+
   private val Tag = "[CQ:image"
   // 下一个参数从逗号后的已知键开始，值里的 ] 或逗号不会被当成结束
   private val NextKey: Regex =
     """,\s*(file|url|sub_type|subtype|summary|file_size|type|id|cache)\s*=""".r
 
-  private final case class CqImageTag(url: Option[String], start: Int, end: Int)
+  private final case class CqImageTag(url: Option[String], fileSize: Option[Long], start: Int, end: Int)
 
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(ChatCurrentImages.getClass)
@@ -55,15 +59,37 @@ object ChatCurrentImages {
   ): List[VisionImage] = {
     if (maxCount <= 0) Nil
     else
-      orderedImageUrls(messages).iterator
-        .flatMap(url => downloadAsVision(url, maxBytes, maxSide))
+      orderedImages(messages).iterator
+        .filter(ref => acceptsReportedSize(ref.fileSize, maxBytes))
+        .flatMap(ref => downloadAsVision(ref.url, maxBytes, maxSide))
         .take(maxCount)
         .toList
   }
 
   /** 多条消息里的图链，前面的优先，重复链接只留第一次 */
   private[llm] def orderedImageUrls(messages: Seq[String]): List[String] =
-    messages.iterator.flatMap(message => imageUrls(message)).distinct.toList
+    orderedImages(messages).map(_.url)
+
+  /** 带上 CQ 里的 file_size。同一链接只留第一次出现的大小。 */
+  private[llm] def orderedImages(messages: Seq[String]): List[ImageRef] = {
+    val seen = mutable.LinkedHashSet.empty[String]
+    val out = List.newBuilder[ImageRef]
+    messages.foreach { message =>
+      tags(message).foreach { tag =>
+        tag.url.foreach { url =>
+          if (seen.add(url)) out += ImageRef(url, tag.fileSize)
+        }
+      }
+    }
+    out.result()
+  }
+
+  /**
+   * CQ 已经写了大小、并且超过上限时，直接不下载。
+   * 没写大小，或上限是 0，先放行，下载后再按真实字节挡。
+   */
+  private[llm] def acceptsReportedSize(fileSize: Option[Long], maxBytes: Int): Boolean =
+    maxBytes <= 0 || fileSize.forall(size => size >= 0 && size <= maxBytes.toLong)
 
   /** 按出现顺序抽出图片链接。没有 url 时，file 本身是 http(s) 也算。 */
   private[llm] def imageUrls(message: String): List[String] =
@@ -119,7 +145,7 @@ object ChatCurrentImages {
   private def parseTag(message: String, start: Int): Option[CqImageTag] = {
     var i = start + Tag.length
     if (i >= message.length) None
-    else if (message.charAt(i) == ']') Some(CqImageTag(None, start, i + 1))
+    else if (message.charAt(i) == ']') Some(CqImageTag(None, None, start, i + 1))
     else if (message.charAt(i) != ',') None
     else {
       i += 1
@@ -147,9 +173,12 @@ object ChatCurrentImages {
         }
       }
       if (closed < 0) None
-      else Some(CqImageTag(pickUrl(params), start, closed + 1))
+      else Some(CqImageTag(pickUrl(params), fileSizeOf(params), start, closed + 1))
     }
   }
+
+  private def fileSizeOf(params: mutable.Map[String, String]): Option[Long] =
+    params.get("file_size").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)
 
   private def pickUrl(params: mutable.Map[String, String]): Option[String] =
     params.get("url").map(_.trim).filter(_.nonEmpty).orElse {
