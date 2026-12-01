@@ -327,6 +327,7 @@ class ChatFallbackService(
         memberContext = ctx,
         trigger = chat,
         triggerText = shownTrigger,
+        triggerSpeaker = ChatPromptBuilder.speakerOf(event),
       )
       images =
         if (LlmVisionGate.isEnabled)

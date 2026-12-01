@@ -64,7 +64,7 @@ object ReplyJudge {
     current: String,
     lull: Boolean,
     silence: String = "",
-    turnLabel: String = "对方刚说",
+    speaker: String = "对方",
   ): String = {
     val scene = if (lull) "群里静了一会儿，没人接话。" else "有人刚说了一句。"
     val hist =
@@ -72,11 +72,14 @@ object ReplyJudge {
       else historyLines.mkString("\n")
     val quiet = Option(silence).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
     val said = Option(current).getOrElse("")
-    val label = if (said.contains('\n')) "对方连着说" else turnLabel
-    s"""最近的聊天：
+    val who = Option(speaker).map(_.trim).filter(_.nonEmpty).getOrElse("对方")
+    val turn =
+      if (said.contains('\n')) s"$who 连着说：$said"
+      else s"$who：$said"
+    s"""最近的聊天（每行都是「谁：说了什么」）：
        |$hist
        |
-       |$label：$said
+       |$turn
        |$scene$quiet
        |只输出：回 或 不回""".stripMargin
   }
@@ -104,7 +107,7 @@ object ReplyJudge {
           .reverseIterator
           .map(r => ChatPromptBuilder.formatRecord(r, event.selfId))
           .toList
-        val user = buildUser(lines, current, lull, silenceHint)
+        val user = buildUser(lines, current, lull, silenceHint, speaker = ChatPromptBuilder.speakerOf(event))
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(false))

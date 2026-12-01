@@ -21,8 +21,10 @@ object FocusCoplan {
     memberContext: String,
     trigger: ChatInfo,
     triggerText: String,
+    triggerSpeaker: String = "",
   ): ChatPromptBuilder.BuiltPrompt = {
     val memberList = members.map(_.serialize).mkString(", ")
+    val who = Option(triggerSpeaker).map(_.trim).filter(_.nonEmpty).getOrElse("对方")
     val system =
       s"""$persona
          |
@@ -33,7 +35,8 @@ object FocusCoplan {
          |- 数组元素形如 {"to":"会话键","say":"要说的话"}；沉默时 say 用空字符串
          |- 会话键必须是下列之一：$memberList
          |- 每句口语、短；一次只接一个话题
-         |- 触发会话是 ${trigger.serialize}，对方刚说：「${clip(triggerText, 160)}」——优先考虑要不要在这里接话
+         |- 分清谁说了什么，人称只对准当前说话人
+         |- 触发会话是 ${trigger.serialize}，$who 说：「${clip(triggerText, 160)}」——优先考虑要不要在这里接话
          |""".stripMargin.trim
     val user =
       s"""关联会话近况：

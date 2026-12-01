@@ -15,6 +15,7 @@ object ChatPromptBuilder {
       |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象或过往事件带偏
       |- 上面的个人印象、过往事件只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
       |- 一次只接一个话题
+      |- 分清谁说了什么：人称只对准当前这条的说话人，不要把别人的话安到他头上
       |- 不要 markdown，不要列表，不要前后缀说明
       |- 不要重复你刚刚说过的那一句
       |- 只输出你要说的话""".stripMargin
@@ -26,6 +27,28 @@ object ChatPromptBuilder {
 
   def forPrompt(history: Seq[MessageRecord]): Seq[MessageRecord] =
     history.filterNot(isPlaceholder)
+
+  /** 历史 / 当前句统一的说话人标签：机器人 →「你」；有名片/昵称用名字；否则「用户+QQ号」。 */
+  def speakerLabel(
+    senderId: Long,
+    botSelfId: Long,
+    displayName: String = "",
+  ): String =
+    if (senderId == botSelfId) "你"
+    else {
+      val name = Option(displayName).map(_.trim).filter(_.nonEmpty)
+      name.filterNot(_ == senderId.toString).getOrElse(s"用户$senderId")
+    }
+
+  /** 当前消息的说话人标签（群名片优先）。 */
+  def speakerOf(event: ChatMessage, botSelfId: Long = -1L): String = {
+    val self = if (botSelfId > 0) botSelfId else event.selfId
+    val fromSender =
+      event.sender.card.map(_.trim).filter(_.nonEmpty)
+        .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
+        .getOrElse("")
+    speakerLabel(event.senderId, self, fromSender)
+  }
 
   def build(
     persona: String,
@@ -83,11 +106,12 @@ object ChatPromptBuilder {
       if (lines.isEmpty) "(暂无更早的聊天记录)"
       else lines.mkString("\n")
     val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
+    val who = speakerOf(current, botSelfId)
     val user =
-      s"""下面是最近的聊天：
+      s"""下面是最近的聊天（每行都是「谁：说了什么」）：
          |$dialogue
          |
-         |对方刚说：$justSaid
+         |$who：$justSaid
          |现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }
@@ -102,12 +126,7 @@ object ChatPromptBuilder {
     botSelfId: Long,
     redactImages: Boolean = false,
   ): String = {
-    val who =
-      if (record.senderId == botSelfId) "你"
-      else {
-        val name = Option(record.senderName).map(_.trim).filter(_.nonEmpty)
-        name.getOrElse(s"用户${record.senderId}")
-      }
+    val who = speakerLabel(record.senderId, botSelfId, Option(record.senderName).getOrElse(""))
     val raw = Option(record.message).getOrElse("").replace('\n', ' ').trim
     val shown = if (redactImages) ChatCurrentImages.redactCqImages(raw) else raw
     val clipped = if (shown.length > MaxHistoryChars) shown.take(MaxHistoryChars) + "…" else shown

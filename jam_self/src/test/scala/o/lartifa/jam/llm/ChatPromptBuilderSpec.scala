@@ -43,7 +43,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       timestamp = LocalDateTime.now(),
     )
 
-  private def current(text: String): PrivateMessage =
+  private def current(text: String, nickname: Option[String] = None): PrivateMessage =
     PrivateMessage(
       postType = "message",
       messageType = MessageType.PRIVATE,
@@ -55,7 +55,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       rawMessage = text,
       font = 0L,
       subType = Some(MessageType.SUB_TYPE_FRIEND),
-      sender = SenderInfo(10001L),
+      sender = SenderInfo(10001L, nickname = nickname),
       outbound = noopOutbound,
     )
 
@@ -81,10 +81,13 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("不要重复你刚刚说过的那一句")
     built.system should not include "可以搜索"
     built.system should not include "这个会话里你还记得这些事"
+    built.system should include("分清谁说了什么")
+    built.user should include("每行都是「谁：说了什么」")
     built.user should include("你：嗨")
     built.user should include("用户10001：在吗")
-    built.user should include("对方刚说：吃了吗")
+    built.user should include("用户10001：吃了吗")
     built.user should include("现在，你说：")
+    built.user should not include "对方刚说："
   }
 
   it should "prefer sender display name and drop placeholders" in {
@@ -141,8 +144,23 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       currentTextOverride = Some("[图片]看看"),
     )
     built.system should include("附带的图片请结合对方在说的事短评")
-    built.user should include("对方刚说：[图片]看看")
+    built.user should include("用户10001：[图片]看看")
     built.user should not include "CQ:image"
+  }
+
+  it should "label the current turn with the sender display name" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Seq(
+        record(2, 10002L, "那就去北山吧", senderName = "大菜狗"),
+        record(1, 90001L, "东山吧"),
+      ),
+      current = current("北山怎么样", nickname = Some("暗黑大局")),
+      botSelfId = 90001L,
+    )
+    built.user should include("大菜狗：那就去北山吧")
+    built.user should include("暗黑大局：北山怎么样")
+    built.user should not include "对方刚说"
   }
 
   it should "redact image cq in history when asked" in {

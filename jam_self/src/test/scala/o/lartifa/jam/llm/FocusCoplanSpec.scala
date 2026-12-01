@@ -45,10 +45,11 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
       memberContext = "[group_100]\n用户1：嗨",
       trigger = priv,
       triggerText = "在吗",
+      triggerSpeaker = "暗黑大局",
     )
     prompt.system should include("group_100")
     prompt.system should include("private_200")
-    prompt.system should include("private_200")
+    prompt.system should include("暗黑大局 说：「在吗」")
     prompt.user should include("嗨")
   }
 }
