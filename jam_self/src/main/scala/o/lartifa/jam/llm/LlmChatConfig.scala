@@ -4,6 +4,7 @@ import com.typesafe.config.Config
 import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
+import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -91,6 +92,8 @@ case class LlmChatConfig(
    * 人物笔记 / 做梦不随引擎切换。
    */
   memoryEngine: String,
+  /** neuron 引擎参数（mai_bot 忽略） */
+  neuron: NeuronMemorySettings = NeuronMemorySettings(),
 )
 
 object LlmChatConfig extends Reloadable {
@@ -157,6 +160,7 @@ object LlmChatConfig extends Reloadable {
         autoDream = conf.getBooleanOrElse("auto_dream", default = true),
         dreamContextSize = math.max(2, conf.getIntOrElse("dream_context_size", 12)),
         memoryEngine = readMemoryEngine(conf),
+        neuron = readNeuronSettings(conf),
       ),
     )
   }
@@ -179,6 +183,24 @@ object LlmChatConfig extends Reloadable {
       if (conf.hasPath("memory.mai_bot.context_size")) Some(conf.getInt("memory.mai_bot.context_size"))
       else None
     math.max(1, fromNested.getOrElse(fallback))
+  }
+
+  private def readNeuronSettings(conf: Config): NeuronMemorySettings = {
+    val n =
+      if (conf.hasPath("memory.neuron")) conf.getConfig("memory.neuron")
+      else com.typesafe.config.ConfigFactory.empty()
+    NeuronMemorySettings(
+      contextSize = math.max(1, n.getIntOrElse("context_size", 8)),
+      newTopicMinScore =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("new_topic_min_score", 0.35))),
+      activeTimeLimit = math.max(1, n.getIntOrElse("active_time_limit", 60)),
+      activationKeep = math.max(1, n.getIntOrElse("activation_keep", 10)),
+      tempGcLimit = math.max(1, n.getIntOrElse("temp_gc_limit", 120)),
+      wallIdleMs = math.max(0L, n.getLongOrElse("wall_idle_ms", 1_800_000L)),
+      recallTopK = math.max(0, n.getIntOrElse("recall_top_k", 20)),
+      maxActive = math.max(1, n.getIntOrElse("max_active", 8)),
+      maxSnippets = math.max(1, n.getIntOrElse("max_snippets", 12)),
+    )
   }
 
   private val DefaultPersona: String =
