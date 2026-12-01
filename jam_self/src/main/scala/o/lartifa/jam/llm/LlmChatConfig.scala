@@ -284,7 +284,7 @@ object LlmChatConfig extends Reloadable {
 
   /**
    * 优先读 `persona_file`（相对 jam_config.conf 所在目录，或绝对路径），
-   * 方便长人设用 markdown 维护，避免 HOCON 多行双引号炸解析。
+   * 方便长人设放在旁边的 txt 里，避免 HOCON 多行双引号炸解析。
    */
   private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String =
     resolveTextFile(conf, "persona_file", "persona", DefaultPersona, jamConfigPath)
