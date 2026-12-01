@@ -79,15 +79,16 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
   }
 
   "ReplyJudge.buildUser" should "mark lull scenes" in {
-    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true, "你刚说过话。")
+    val text = ReplyJudge.buildUser(Seq("你：在吗"), "吃了吗", lull = true, "你刚说过话。", speaker = "喵君")
     text should include("静了一会儿")
-    text should include("吃了吗")
+    text should include("喵君：吃了吗")
     text should include("你刚说过话。")
+    text should include("谁：说了什么")
   }
 
-  it should "label a burst as one turn" in {
-    val text = ReplyJudge.buildUser(Seq("甲：早"), "上一句\n下一句", lull = false)
-    text should include("对方连着说：上一句\n下一句")
+  it should "label a burst as one turn with the speaker" in {
+    val text = ReplyJudge.buildUser(Seq("甲：早"), "上一句\n下一句", lull = false, speaker = "暗黑大局")
+    text should include("暗黑大局 连着说：上一句\n下一句")
   }
 
   "ReplyJudge.asideLine" should "only warn when the last reply was to someone else and still fresh" in {
