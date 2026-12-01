@@ -33,7 +33,7 @@ class ChatFallbackService(
       ),
 ) {
   private val DeepThinkUserHint =
-    "\n先分清是谁在问什么，用口语回答，最多 500 字。不要写出思考过程。"
+    "\n先分清是谁在问什么。这轮需要认真思考后回答，可以不受平时简短限制，展开把理由和要点说透，用日常口语自然写完即可。不要写出思考过程。"
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
   private val bursts = new SenderBurst(debouncer)
@@ -511,14 +511,18 @@ class ChatFallbackService(
       user =
         if (deepThink) prompt.user + DeepThinkUserHint
         else prompt.user
+      richReply = shouldReplyImmediately(event, c) || hasVision
       tokenBudget =
         if (deepThink) c.reflectMaxTokens
         else
           ChatFallbackService.tokenBudget(
             c,
-            rich = shouldReplyImmediately(event, c) || hasVision,
+            rich = richReply,
             webSearch = searchOn,
           )
+      charBudget =
+        if (richReply || searchOn) c.maxCharsRich
+        else c.maxChars
       reply <- client.complete(
         prompt.system,
         user,
@@ -531,7 +535,7 @@ class ChatFallbackService(
       parts =
         if (deepThink) ReplyBubbles.bubbles(reply)
         else {
-          val one = sanitizeReply(reply)
+          val one = sanitizeReply(reply, charBudget)
           if (one.isEmpty) Nil else List(one)
         }
       cleaned = parts.mkString("\n")
@@ -700,14 +704,16 @@ class ChatFallbackService(
         }
     } else SemanticEmojiPool.shared.pickForText(cleaned)
 
-  private def sanitizeReply(raw: String): String =
-    raw
-      .linesIterator
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .take(4)
-      .mkString("\n")
-      .take(500)
+  private def sanitizeReply(raw: String, maxChars: Int): String = {
+    val body =
+      raw
+        .linesIterator
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .take(4)
+        .mkString("\n")
+    ReplyBubbles.clipAtSentence(body, maxChars)
+  }
 }
 
 object ChatFallbackService {

@@ -11,7 +11,7 @@ object ChatPromptBuilder {
   final case class BuiltPrompt(system: String, user: String)
 
   val DefaultRules: String =
-    """- 用日常口语回复，1～2 句短句即可
+    """- 用日常口语回复，自然接话、别长篇大论
       |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象、过往事件或角色设定细节带偏
       |- 上面的个人印象、过往事件、角色设定细节只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
       |- 一次只接一个话题

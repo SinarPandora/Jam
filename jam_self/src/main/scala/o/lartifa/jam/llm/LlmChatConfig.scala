@@ -170,6 +170,10 @@ case class LlmChatConfig(
   personaFactsTopK: Int = 2,
   /** 详细设定余弦相似度下限（0～1） */
   personaFactsMinScore: Double = 0.55,
+  /** 普通群聊代码侧字符上限（0=不限） */
+  maxChars: Int = 80,
+  /** 点名 / 私聊 / @ / 看图 代码侧字符上限（0=不限） */
+  maxCharsRich: Int = 160,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -317,6 +321,8 @@ object LlmChatConfig extends Reloadable {
       timeoutMs = math.max(1000, chat.getIntOrElse("timeout_ms", 20000)),
       maxTokens = math.max(16, chat.getIntOrElse("max_tokens", 120)),
       maxTokensRich = math.max(16, chat.getIntOrElse("max_tokens_rich", 320)),
+      maxChars = math.max(0, chat.getIntOrElse("max_chars", 80)),
+      maxCharsRich = math.max(0, chat.getIntOrElse("max_chars_rich", 160)),
       thinking = chat.getBooleanOrElse("thinking", default = false),
       thinkingParamStyle = normalizeThinkingStyle(
         chat.getStringOrElse("thinking_param_style", ThinkingStyleAuto),

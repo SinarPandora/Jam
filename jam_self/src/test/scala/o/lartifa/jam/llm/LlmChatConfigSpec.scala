@@ -43,9 +43,11 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.autoDream shouldBe true
     cfg.dreamPrompt should include("第一人称短梦")
     cfg.reflectThinking shouldBe true
-    cfg.reflectReasoningEffort shouldBe "low"
-    cfg.reflectMaxTokens shouldBe 2048
-    cfg.reflectTimeoutMs shouldBe 60000
+    cfg.reflectReasoningEffort shouldBe "high"
+    cfg.reflectMaxTokens shouldBe 4096
+    cfg.reflectTimeoutMs shouldBe 90000
+    cfg.maxChars shouldBe 80
+    cfg.maxCharsRich shouldBe 160
     cfg.focusGroups shouldBe Nil
   }
 
