@@ -32,6 +32,7 @@ object ChatPromptBuilder {
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
     sxdlReference: String = "",
+    redactHistoryImages: Boolean = false,
   ): BuiltPrompt = {
     val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
     val eventBlock = optionalBlock("这些是已经发生过的，不要原样再说：", eventMemory)
@@ -45,7 +46,7 @@ object ChatPromptBuilder {
       else ""
     val visionRule =
       if (vision)
-        "\n- 本条附带的图片请结合内容短评；看不清就当没看到，不要编细节"
+        "\n- 最近聊天里附带的图片请结合内容短评；看不清就当没看到，不要编细节"
       else ""
     val rewriteRule =
       if (sxdlReference.trim.nonEmpty)
@@ -62,7 +63,9 @@ object ChatPromptBuilder {
          |- 只输出你要说的话$searchRule$visionRule$rewriteRule
          |""".stripMargin.trim
 
-    val lines = forPrompt(history).reverseIterator.map(formatRecord(_, botSelfId)).toList
+    val lines = forPrompt(history).reverseIterator
+      .map(formatRecord(_, botSelfId, redactHistoryImages))
+      .toList
     val dialogue =
       if (lines.isEmpty) "(暂无更早的聊天记录)"
       else lines.mkString("\n")
@@ -81,15 +84,20 @@ object ChatPromptBuilder {
     text.map(t => s"\n$title\n$t\n").getOrElse("")
   }
 
-  private[llm] def formatRecord(record: MessageRecord, botSelfId: Long): String = {
+  private[llm] def formatRecord(
+    record: MessageRecord,
+    botSelfId: Long,
+    redactImages: Boolean = false,
+  ): String = {
     val who =
       if (record.senderId == botSelfId) "你"
       else {
         val name = Option(record.senderName).map(_.trim).filter(_.nonEmpty)
         name.getOrElse(s"用户${record.senderId}")
       }
-    val text = Option(record.message).getOrElse("").replace('\n', ' ').trim
-    val clipped = if (text.length > MaxHistoryChars) text.take(MaxHistoryChars) + "…" else text
+    val raw = Option(record.message).getOrElse("").replace('\n', ' ').trim
+    val shown = if (redactImages) ChatCurrentImages.redactCqImages(raw) else raw
+    val clipped = if (shown.length > MaxHistoryChars) shown.take(MaxHistoryChars) + "…" else shown
     s"$who：$clipped"
   }
 

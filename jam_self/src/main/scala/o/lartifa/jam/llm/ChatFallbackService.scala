@@ -258,17 +258,20 @@ class ChatFallbackService(
     for {
       _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
+      shownTrigger =
+        if (LlmVisionGate.isEnabled) ChatCurrentImages.redactCqImages(triggerText)
+        else triggerText
       prompt = FocusCoplan.buildPrompt(
         persona = c.persona,
         members = members,
         memberContext = ctx,
         trigger = chat,
-        triggerText = triggerText,
+        triggerText = shownTrigger,
       )
       images =
         if (LlmVisionGate.isEnabled)
-          ChatCurrentImages.extract(
-            triggerText,
+          ChatCurrentImages.extractAll(
+            List(triggerText),
             c.visionMaxBytes,
             c.visionMaxSide,
             c.visionMaxCount,
@@ -346,18 +349,21 @@ class ChatFallbackService(
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
       visionOn = LlmVisionGate.isEnabled
-      images =
+      // 当前这句优先，接着是更新的历史。图在上一条、文字在这一条时，也能把图送给模型
+      imageTexts =
         if (visionOn)
-          ChatCurrentImages.extract(
-            currentText,
-            c.visionMaxBytes,
-            c.visionMaxSide,
-            c.visionMaxCount,
-          )
+          currentText :: hist.iterator.map(record => Option(record.message).getOrElse("")).toList
         else Nil
+      images =
+        ChatCurrentImages.extractAll(
+          imageTexts,
+          c.visionMaxBytes,
+          c.visionMaxSide,
+          c.visionMaxCount,
+        )
       hasVision = images.nonEmpty
       justSaid =
-        if (hasVision) ChatCurrentImages.redactCqImages(currentText)
+        if (visionOn) ChatCurrentImages.redactCqImages(currentText)
         else currentText
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
@@ -373,6 +379,7 @@ class ChatFallbackService(
         vision = hasVision,
         currentTextOverride = Some(justSaid),
         sxdlReference = sxdlReference,
+        redactHistoryImages = visionOn,
       )
       reply <- client.complete(
         prompt.system,

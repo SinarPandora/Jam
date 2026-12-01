@@ -2,23 +2,29 @@ package o.lartifa.jam.llm
 
 import cc.moecraft.logger.HyLogger
 import com.sksamuel.scrimage.ImmutableImage
+import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.pool.JamContext
 
 import java.util.Base64
+import scala.collection.mutable
 import scala.util.matching.Regex
 import scala.util.{Failure, Try}
 
 /**
- * 从本条消息抽出可送给 vision 的图：CQ:image → 下载 → 体积/边长超限则跳过。
+ * 从消息里抽出可送给 vision 的图：CQ:image → 下载 → 体积/边长超限则跳过。
+ * 最近几条历史里的图也算，不只有当前这一句。
+ * `summary=[动画表情]` 解码后括号里还有 `]`，不能用「遇到第一个 ] 就截断」。
  */
 object ChatCurrentImages {
 
   final case class VisionImage(dataUrl: String, mime: String, bytes: Int, side: Int)
 
-  // 兼容 file/url 顺序不定：[CQ:image,file=...,url=...] 或 [CQ:image,url=...,file=...]
-  private val CqImage: Regex = """\[CQ:image([^\]]*)]""".r
-  private val UrlParam: Regex = """(?:^|,)url=([^,\]]+)""".r
-  private val FileParam: Regex = """(?:^|,)file=([^,\]]+)""".r
+  private val Tag = "[CQ:image"
+  // 下一个参数从逗号后的已知键开始，值里的 ] 或逗号不会被当成结束
+  private val NextKey: Regex =
+    """,\s*(file|url|sub_type|subtype|summary|file_size|type|id|cache)\s*=""".r
+
+  private final case class CqImageTag(url: Option[String], start: Int, end: Int)
 
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(ChatCurrentImages.getClass)
@@ -34,37 +40,124 @@ object ChatCurrentImages {
     maxBytes: Int,
     maxSide: Int,
     maxCount: Int,
+  ): List[VisionImage] =
+    extractAll(List(message), maxBytes, maxSide, maxCount)
+
+  /**
+   * 按给出的顺序抽图。前面的优先（通常是当前这句，然后是更新的历史）。
+   * 同一链接只下一次，满 maxCount 就停。
+   */
+  def extractAll(
+    messages: Seq[String],
+    maxBytes: Int,
+    maxSide: Int,
+    maxCount: Int,
   ): List[VisionImage] = {
-    if (message == null || message.isEmpty || maxCount <= 0) Nil
-    else {
-      val urls = CqImage
-        .findAllMatchIn(message.replaceAll("""\s""", ""))
-        .flatMap { m =>
-          val body = m.group(1)
-          UrlParam.findFirstMatchIn(body).map(_.group(1).trim).filter(_.nonEmpty).orElse {
-            FileParam
-              .findFirstMatchIn(body)
-              .map(_.group(1).trim)
-              .filter(f => f.startsWith("http://") || f.startsWith("https://"))
-          }
-        }
-        .toList
-        .distinct
-      urls.iterator
+    if (maxCount <= 0) Nil
+    else
+      orderedImageUrls(messages).iterator
         .flatMap(url => downloadAsVision(url, maxBytes, maxSide))
         .take(maxCount)
         .toList
-    }
   }
+
+  /** 多条消息里的图链，前面的优先，重复链接只留第一次 */
+  private[llm] def orderedImageUrls(messages: Seq[String]): List[String] =
+    messages.iterator.flatMap(message => imageUrls(message)).distinct.toList
+
+  /** 按出现顺序抽出图片链接。没有 url 时，file 本身是 http(s) 也算。 */
+  private[llm] def imageUrls(message: String): List[String] =
+    tags(message).flatMap(_.url).distinct
 
   /** 本条是否含 CQ 图片段（不下载） */
   def containsCqImage(message: String): Boolean =
-    message != null && CqImage.findFirstIn(message.replaceAll("""\s""", "")).isDefined
+    message != null && message.contains(Tag)
 
   /** 文案里的 CQ 图换成「[图片]」，避免模型读到原始 CQ */
-  def redactCqImages(message: String): String =
+  def redactCqImages(message: String): String = {
     if (message == null || message.isEmpty) ""
-    else CqImage.replaceAllIn(message, "[图片]").trim
+    else {
+      val found = tags(message)
+      if (found.isEmpty) message.trim
+      else {
+        val sb = new StringBuilder
+        var cursor = 0
+        found.foreach { tag =>
+          if (tag.start >= cursor) {
+            sb.append(message.substring(cursor, tag.start))
+            sb.append("[图片]")
+            cursor = tag.end
+          }
+        }
+        if (cursor < message.length) sb.append(message.substring(cursor))
+        sb.result().trim
+      }
+    }
+  }
+
+  private def tags(message: String): List[CqImageTag] = {
+    if (message == null || message.isEmpty) Nil
+    else {
+      val found = List.newBuilder[CqImageTag]
+      var i = 0
+      while (i < message.length) {
+        val start = message.indexOf(Tag, i)
+        if (start < 0) i = message.length
+        else
+          parseTag(message, start) match {
+            case Some(tag) =>
+              found += tag
+              i = math.max(tag.end, start + Tag.length)
+            case None =>
+              i = start + Tag.length
+          }
+      }
+      found.result()
+    }
+  }
+
+  private def parseTag(message: String, start: Int): Option[CqImageTag] = {
+    var i = start + Tag.length
+    if (i >= message.length) None
+    else if (message.charAt(i) == ']') Some(CqImageTag(None, start, i + 1))
+    else if (message.charAt(i) != ',') None
+    else {
+      i += 1
+      val params = mutable.LinkedHashMap.empty[String, String]
+      var closed = -1
+      var guard = 0
+      while (guard < 32 && closed < 0 && i < message.length) {
+        guard += 1
+        while (i < message.length && message.charAt(i).isWhitespace) i += 1
+        val eq = message.indexOf('=', i)
+        if (eq < 0) return None
+        val key = message.substring(i, eq).trim
+        if (!key.matches("[A-Za-z0-9_]+")) return None
+        val valueStart = eq + 1
+        val rest = message.substring(valueStart)
+        NextKey.findFirstMatchIn(rest) match {
+          case Some(hit) =>
+            params.put(key, Cq.decodeMessage(rest.substring(0, hit.start).trim))
+            i = valueStart + hit.start + 1
+          case None =>
+            val closeRel = rest.indexOf(']')
+            if (closeRel < 0) return None
+            params.put(key, Cq.decodeMessage(rest.substring(0, closeRel).trim))
+            closed = valueStart + closeRel
+        }
+      }
+      if (closed < 0) None
+      else Some(CqImageTag(pickUrl(params), start, closed + 1))
+    }
+  }
+
+  private def pickUrl(params: mutable.Map[String, String]): Option[String] =
+    params.get("url").map(_.trim).filter(_.nonEmpty).orElse {
+      params
+        .get("file")
+        .map(_.trim)
+        .filter(file => file.startsWith("http://") || file.startsWith("https://"))
+    }
 
   private def downloadAsVision(url: String, maxBytes: Int, maxSide: Int): Option[VisionImage] = {
     val resp = Try(requests.get(url, readTimeout = 15000, connectTimeout = 8000)).recoverWith { err =>
