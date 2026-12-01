@@ -545,7 +545,9 @@ class ChatFallbackService(
         if (deepThink) ReplyBubbles.bubbles(reply)
         else {
           val one = sanitizeReply(reply, charBudget)
-          if (one.isEmpty) Nil else List(one)
+          if (one.isEmpty) Nil
+          else if (c.splitReplyInTwo) ReplyBubbles.splitInTwo(one)
+          else List(one)
         }
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)

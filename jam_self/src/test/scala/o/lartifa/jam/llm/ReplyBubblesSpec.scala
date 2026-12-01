@@ -37,4 +37,20 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.clipAtSentence("这是一段很长没有句号的话，但是中间有一个逗号用来断开看看效果", 20) shouldBe "这是一段很长没有句号的话"
     ReplyBubbles.clipAtSentence("短回复", 80) shouldBe "短回复"
   }
+
+  "ReplyBubbles.splitInTwo" should "split normal sentences into two messages while protecting quotes and parens" in {
+    ReplyBubbles.splitInTwo("今天天气不错！不过我还是想睡觉。") shouldBe List("今天天气不错！", "不过我还是想睡觉。")
+    ReplyBubbles.splitInTwo("哈哈，这也太离谱了吧") shouldBe List("哈哈", "这也太离谱了吧")
+    ReplyBubbles.splitInTwo("他说“别急，慢慢来”，我就真等了") shouldBe List("他说“别急，慢慢来”", "我就真等了")
+    ReplyBubbles.splitInTwo("（小声说，别告诉别人）我其实偷偷买了，等下分你") shouldBe List("（小声说，别告诉别人）我其实偷偷买了", "等下分你")
+    ReplyBubbles.splitInTwo("看这句「算了！不去了」就好") shouldBe List("看这句「算了！不去了」就好")
+    ReplyBubbles.splitInTwo("价格是3.14元，不算贵") shouldBe List("价格是3.14元", "不算贵")
+    ReplyBubbles.splitInTwo("差不多1,000块吧，反正不便宜") shouldBe List("差不多1,000块吧", "反正不便宜")
+    ReplyBubbles.splitInTwo("等下啊……我想想先") shouldBe List("等下啊……", "我想想先")
+    ReplyBubbles.splitInTwo("好吧～那你早点睡") shouldBe List("好吧～", "那你早点睡")
+    ReplyBubbles.splitInTwo("其实吧——也不是不行") shouldBe List("其实吧——", "也不是不行")
+    ReplyBubbles.splitInTwo("[CQ:at,qq=123] 你来了啊，我还以为你不回呢") shouldBe List("[CQ:at,qq=123] 你来了啊", "我还以为你不回呢")
+    ReplyBubbles.splitInTwo("就这一句没法切") shouldBe List("就这一句没法切")
+    ReplyBubbles.splitInTwo("it's fine，真的没事") shouldBe List("it's fine", "真的没事")
+  }
 }

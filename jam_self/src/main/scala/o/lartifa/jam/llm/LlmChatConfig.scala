@@ -176,6 +176,8 @@ case class LlmChatConfig(
   maxCharsRich: Int = 160,
   /** 同会话认真思考冷却毫秒（0=关闭）；冷却期内普通群聊「想」降级为短回，@ / 私聊不限制 */
   thinkCooldownMs: Long = 120_000L,
+  /** 普通闲聊按分割标点（括号引号等内除外）切成两句话依次发送；false 则整条发 */
+  splitReplyInTwo: Boolean = true,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -347,6 +349,7 @@ object LlmChatConfig extends Reloadable {
       ),
       lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 90_000L)),
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
+      splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),
       burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
       typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),

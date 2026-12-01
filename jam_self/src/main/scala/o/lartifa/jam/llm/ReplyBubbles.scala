@@ -17,6 +17,168 @@ object ReplyBubbles {
   }
 
   /**
+   * 闲聊按分割标点切成最多两句话发送（括号、引号、书名号、CQ 码等成对符号内部除外）。
+   * 找不到合适切点时返回单元素列表。
+   */
+  def splitInTwo(raw: String): List[String] = {
+    val src = Option(raw).getOrElse("").trim
+    if (src.isEmpty) Nil
+    else {
+      val protectedMask = computeProtectedMask(src)
+      val candidates = collectSplitPoints(src, protectedMask)
+      if (candidates.isEmpty) List(src)
+      else {
+        val mid = src.length / 2.0
+        val usable = candidates.flatMap { sp =>
+          val left = buildLeft(src, sp)
+          val right = src.substring(sp.nextStart).trim
+          if (left.nonEmpty && right.nonEmpty) Some((sp, left, right))
+          else None
+        }
+        if (usable.isEmpty) List(src)
+        else {
+          val balanced = usable.filter { case (_, l, r) => l.length >= 2 && r.length >= 2 }
+          val pool = if (balanced.nonEmpty) balanced else usable
+          // 优先句末强标点，其次离中点最近的切点
+          val strongPool = pool.filter(_._1.strong)
+          val pickFrom = if (strongPool.nonEmpty) strongPool else pool
+          val (_, left, right) = pickFrom.minBy { case (sp, _, _) =>
+            math.abs(sp.nextStart - mid)
+          }
+          List(left, right)
+        }
+      }
+    }
+  }
+
+  private final case class SplitPoint(
+    cutEndExclusive: Int,
+    nextStart: Int,
+    dropTrailingPunct: Boolean,
+    strong: Boolean,
+  )
+
+  private def buildLeft(src: String, sp: SplitPoint): String = {
+    val rawLeft = src.substring(0, sp.cutEndExclusive).trim
+    if (sp.dropTrailingPunct) rawLeft.stripSuffix(",").stripSuffix("，").stripSuffix("、").trim
+    else rawLeft
+  }
+
+  /** 标记成对符号（括号、引号、书名号、方括号等）内部索引为受保护，不在内部切分。 */
+  private def computeProtectedMask(s: String): Array[Boolean] = {
+    val mask = new Array[Boolean](s.length)
+    val pairs = Map(
+      '(' -> ')',
+      '（' -> '）',
+      '[' -> ']',
+      '【' -> '】',
+      '{' -> '}',
+      '《' -> '》',
+      '「' -> '」',
+      '『' -> '』',
+      '“' -> '”',
+      '‘' -> '’',
+    )
+    val symmetricQuotes = Set('"', '\'')
+    val stack = scala.collection.mutable.ArrayBuffer.empty[(Char, Int)]
+
+    var i = 0
+    while (i < s.length) {
+      val ch = s.charAt(i)
+      if (symmetricQuotes.contains(ch)) {
+        stack.lastIndexWhere(_._1 == ch) match {
+          case idx if idx >= 0 =>
+            val (_, openIdx) = stack.remove(idx)
+            stack.trimEnd(stack.length - idx)
+            var k = openIdx
+            while (k <= i) {
+              mask(k) = true
+              k += 1
+            }
+          case _ =>
+            stack += (ch -> i)
+        }
+      } else if (pairs.contains(ch)) {
+        stack += (pairs(ch) -> i)
+      } else {
+        val closeIdx = stack.lastIndexWhere(_._1 == ch)
+        if (closeIdx >= 0) {
+          val (_, openIdx) = stack.remove(closeIdx)
+          stack.trimEnd(stack.length - closeIdx)
+          var k = openIdx
+          while (k <= i) {
+            mask(k) = true
+            k += 1
+          }
+        }
+      }
+      i += 1
+    }
+    mask
+  }
+
+  private def collectSplitPoints(s: String, mask: Array[Boolean]): List[SplitPoint] = {
+    val out = scala.collection.mutable.ListBuffer.empty[SplitPoint]
+    var i = 0
+    while (i < s.length) {
+      if (mask(i)) {
+        i += 1
+      } else {
+        val ch = s.charAt(i)
+        if (ch == '\n') {
+          var j = i + 1
+          while (j < s.length && s.charAt(j) == '\n') j += 1
+          out += SplitPoint(cutEndExclusive = i, nextStart = j, dropTrailingPunct = true, strong = true)
+          i = j
+        } else if (ch == '…' || (ch == '.' && i + 1 < s.length && s.charAt(i + 1) == '.')) {
+          var j = i
+          if (ch == '…') {
+            while (j < s.length && s.charAt(j) == '…') j += 1
+          } else {
+            while (j < s.length && s.charAt(j) == '.') j += 1
+          }
+          out += SplitPoint(cutEndExclusive = j, nextStart = j, dropTrailingPunct = false, strong = true)
+          i = j
+        } else if ("。！？!?；;".indexOf(ch) >= 0) {
+          var j = i + 1
+          while (j < s.length && "。！？!?；;".indexOf(s.charAt(j)) >= 0) j += 1
+          out += SplitPoint(cutEndExclusive = j, nextStart = j, dropTrailingPunct = false, strong = true)
+          i = j
+        } else if (ch == '~' || ch == '～') {
+          var j = i + 1
+          while (j < s.length && (s.charAt(j) == '~' || s.charAt(j) == '～')) j += 1
+          out += SplitPoint(cutEndExclusive = j, nextStart = j, dropTrailingPunct = false, strong = false)
+          i = j
+        } else if (ch == '.') {
+          val prevDigit = i > 0 && Character.isDigit(s.charAt(i - 1))
+          val nextDigit = i + 1 < s.length && Character.isDigit(s.charAt(i + 1))
+          if (!prevDigit || !nextDigit) {
+            out += SplitPoint(cutEndExclusive = i + 1, nextStart = i + 1, dropTrailingPunct = false, strong = true)
+          }
+          i += 1
+        } else if (ch == '—' && i + 1 < s.length && s.charAt(i + 1) == '—') {
+          var j = i
+          while (j < s.length && s.charAt(j) == '—') j += 1
+          out += SplitPoint(cutEndExclusive = j, nextStart = j, dropTrailingPunct = false, strong = false)
+          i = j
+        } else if ("，,、".indexOf(ch) >= 0) {
+          val prevDigit = i > 0 && Character.isDigit(s.charAt(i - 1))
+          val nextDigit = i + 1 < s.length && Character.isDigit(s.charAt(i + 1))
+          if (ch == ',' && prevDigit && nextDigit) {
+            i += 1
+          } else {
+            out += SplitPoint(cutEndExclusive = i, nextStart = i + 1, dropTrailingPunct = true, strong = false)
+            i += 1
+          }
+        } else {
+          i += 1
+        }
+      }
+    }
+    out.toList
+  }
+
+  /**
    * 字符数超限时尽量在句末标点或停顿处收口，避免硬劈半个词。
    */
   def clipAtSentence(raw: String, maxChars: Int): String = {
