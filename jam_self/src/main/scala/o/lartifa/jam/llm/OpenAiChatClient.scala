@@ -24,7 +24,10 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     ZIO.attemptBlocking {
       val c = cfg()
       val ep = if (reflect) c.reflectEndpoint else c.chatEndpoint
-      if (ep.apiKey.isBlank) throw new IllegalStateException("llm_chat.api_key 未配置")
+      if (ep.apiKey.isBlank) {
+        val keyHint = if (reflect) "llm_chat.reflect.api_key / chat.api_key" else "llm_chat.chat.api_key"
+        throw new IllegalStateException(s"$keyHint 未配置")
+      }
       val tokens = maxTokensOverride.map(math.max(16, _)).getOrElse {
         if (webSearch) math.max(ep.maxTokens, 240) else ep.maxTokens
       }
