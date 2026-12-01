@@ -77,7 +77,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("喜欢猫")
     built.system should include("哈喽呀")
     built.system should include("绝绝子")
-    built.system should include("1～2 句")
+    built.system should include("别长篇大论")
     built.system should include("不要重复你刚刚说过的那一句")
     built.system should not include "可以搜索"
     built.system should not include "这个会话里你还记得这些事"

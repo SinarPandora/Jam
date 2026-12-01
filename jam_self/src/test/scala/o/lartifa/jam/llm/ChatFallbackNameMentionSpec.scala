@@ -67,6 +67,28 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ) shouldBe Nil
   }
 
+  "ChatFallbackService.formatPlainReply" should "clip to maxChars, split into two, and strip trailing punctuation" in {
+    ChatFallbackService.formatPlainReply(
+      "今天天气真不错！不过我还是想在家里摸鱼。",
+      maxChars = 60,
+      splitInTwo = true,
+    ) shouldBe List("今天天气真不错", "不过我还是想在家里摸鱼")
+
+    ChatFallbackService.formatPlainReply(
+      "今天天气真不错！不过我还是想在家里摸鱼。",
+      maxChars = 60,
+      splitInTwo = false,
+    ) shouldBe List("今天天气真不错！不过我还是想在家里摸鱼")
+
+    val long = "第一句已经说完。第二句稍微凑一点字数好触发六十字符的上限限制然后看看会不会顺利截断成前面那句。"
+    val out = ChatFallbackService.formatPlainReply(long, maxChars = 60, splitInTwo = true)
+    out.map(_.length).sum should be <= 60
+    out.last should not endWith "。"
+
+    // 认真思考路径继续保留句尾标点，不被普通闲聊后处理误伤
+    ReplyBubbles.bubbles("先想清楚。再慢慢回答！") shouldBe List("先想清楚。再慢慢回答！")
+  }
+
   private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
     LlmChatConfig(
       enabled = true,

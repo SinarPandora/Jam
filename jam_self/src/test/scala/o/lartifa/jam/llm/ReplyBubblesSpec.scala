@@ -17,13 +17,53 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.splitSentences("没有标点一整段") shouldBe List("没有标点一整段")
   }
 
-  "ReplyBubbles.pack" should "pair short sentences and isolate long ones" in {
+  "ReplyBubbles.pack" should "group 2 to 3 short sentences and isolate long ones" in {
     ReplyBubbles.pack(List("短一。", "短二。")) shouldBe List("短一。短二。")
+    ReplyBubbles.pack(List("短一。", "短二。", "短三。")) shouldBe List("短一。短二。短三。")
+    ReplyBubbles.pack(List("一。", "二。", "三。", "四。")) shouldBe List("一。二。三。", "四。")
     val long = ("长" * (ReplyBubbles.LongSentenceChars + 1)) + "。"
-    ReplyBubbles.pack(List(long, "短。")) shouldBe List(long, "短。")
+    ReplyBubbles.pack(List(long, "短一。", "短二。")) shouldBe List(long, "短一。短二。")
   }
 
-  "ReplyBubbles.bubbles" should "strip then pack" in {
-    ReplyBubbles.bubbles("<think>x</think>你好。世界！下一段。") shouldBe List("你好。世界！", "下一段。")
+  "ReplyBubbles.bubbles" should "strip then pack without truncating total chars" in {
+    ReplyBubbles.bubbles("<think>x</think>你好。世界！下一段。第四句。") shouldBe List("你好。世界！下一段。", "第四句。")
+    val longBody = (1 to 10).map(i => s"第${i}句内容稍微长一点点好方便凑字数。").mkString
+    val out = ReplyBubbles.bubbles(longBody)
+    out.mkString shouldBe longBody
+  }
+
+  "ReplyBubbles.clipAtSentence" should "prefer sentence or clause boundary when exceeding maxChars" in {
+    ReplyBubbles.clipAtSentence("第一句已经说完。第二句很长很长要被截掉很多内容", 15) shouldBe "第一句已经说完。"
+    ReplyBubbles.clipAtSentence("这是一段很长没有句号的话，但是中间有一个逗号用来断开看看效果", 20) shouldBe "这是一段很长没有句号的话"
+    ReplyBubbles.clipAtSentence("短回复", 80) shouldBe "短回复"
+  }
+
+  "ReplyBubbles.splitInTwo" should "split normal sentences into two messages while protecting quotes and parens" in {
+    ReplyBubbles.splitInTwo("今天天气不错！不过我还是想睡觉。") shouldBe List("今天天气不错！", "不过我还是想睡觉。")
+    ReplyBubbles.splitInTwo("哈哈，这也太离谱了吧") shouldBe List("哈哈", "这也太离谱了吧")
+    ReplyBubbles.splitInTwo("他说“别急，慢慢来”，我就真等了") shouldBe List("他说“别急，慢慢来”", "我就真等了")
+    ReplyBubbles.splitInTwo("（小声说，别告诉别人）我其实偷偷买了，等下分你") shouldBe List("（小声说，别告诉别人）我其实偷偷买了", "等下分你")
+    ReplyBubbles.splitInTwo("看这句「算了！不去了」就好") shouldBe List("看这句「算了！不去了」就好")
+    ReplyBubbles.splitInTwo("价格是3.14元，不算贵") shouldBe List("价格是3.14元", "不算贵")
+    ReplyBubbles.splitInTwo("差不多1,000块吧，反正不便宜") shouldBe List("差不多1,000块吧", "反正不便宜")
+    ReplyBubbles.splitInTwo("等下啊……我想想先") shouldBe List("等下啊……", "我想想先")
+    ReplyBubbles.splitInTwo("好吧～那你早点睡") shouldBe List("好吧～", "那你早点睡")
+    ReplyBubbles.splitInTwo("其实吧——也不是不行") shouldBe List("其实吧——", "也不是不行")
+    ReplyBubbles.splitInTwo("[CQ:at,qq=123] 你来了啊，我还以为你不回呢") shouldBe List("[CQ:at,qq=123] 你来了啊", "我还以为你不回呢")
+    ReplyBubbles.splitInTwo("就这一句没法切") shouldBe List("就这一句没法切")
+    ReplyBubbles.splitInTwo("it's fine，真的没事") shouldBe List("it's fine", "真的没事")
+  }
+
+  "ReplyBubbles.stripTrailingPunctuation" should "strip ending punctuation while preserving closing parens/quotes" in {
+    ReplyBubbles.stripTrailingPunctuation("今天天气不错！") shouldBe "今天天气不错"
+    ReplyBubbles.stripTrailingPunctuation("哈哈。") shouldBe "哈哈"
+    ReplyBubbles.stripTrailingPunctuation("真的吗？？") shouldBe "真的吗"
+    ReplyBubbles.stripTrailingPunctuation("好吧……") shouldBe "好吧"
+    ReplyBubbles.stripTrailingPunctuation("他说“别急”。") shouldBe "他说“别急”"
+    ReplyBubbles.stripTrailingPunctuation("他说“别急。”") shouldBe "他说“别急。”"
+    ReplyBubbles.stripTrailingPunctuation("（小声）") shouldBe "（小声）"
+    ReplyBubbles.stripTrailingPunctuation("100%") shouldBe "100%"
+    ReplyBubbles.stripTrailingPunctuation("……") shouldBe "……"
+    ReplyBubbles.stripTrailingPunctuation("   ") shouldBe ""
   }
 }

@@ -43,9 +43,13 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.autoDream shouldBe true
     cfg.dreamPrompt should include("第一人称短梦")
     cfg.reflectThinking shouldBe true
-    cfg.reflectReasoningEffort shouldBe "low"
-    cfg.reflectMaxTokens shouldBe 2048
-    cfg.reflectTimeoutMs shouldBe 60000
+    cfg.reflectReasoningEffort shouldBe "high"
+    cfg.reflectMaxTokens shouldBe 4096
+    cfg.reflectTimeoutMs shouldBe 90000
+    cfg.maxChars shouldBe 60
+    cfg.maxCharsRich shouldBe 160
+    cfg.thinkCooldownMs shouldBe 120_000L
+    cfg.splitReplyInTwo shouldBe true
     cfg.focusGroups shouldBe Nil
   }
 
@@ -63,6 +67,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    timeout_ms = 15000
         |    max_tokens = 200
         |    max_tokens_rich = 500
+        |    max_chars = 45
+        |    max_chars_rich = 220
         |    persona = "测试人设"
         |    context_size = 20
         |  }
@@ -72,6 +78,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    burst_ms = 500
         |    attention_ms = 30000
         |    lull_ms = 60000
+        |    think_cooldown_ms = 45000
+        |    split_in_two = false
         |    typing_chars_per_sec = 20
         |    typing_max_ms = 1500
         |    interrupt_mode = "newer_approved"
@@ -145,6 +153,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.timeoutMs shouldBe 15000
     cfg.maxTokens shouldBe 200
     cfg.maxTokensRich shouldBe 500
+    cfg.maxChars shouldBe 45
+    cfg.maxCharsRich shouldBe 220
     cfg.persona shouldBe "测试人设"
     cfg.contextSize shouldBe 20
 
@@ -153,6 +163,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.burstMs shouldBe 500L
     cfg.attentionMs shouldBe 30000L
     cfg.lullMs shouldBe 60000L
+    cfg.thinkCooldownMs shouldBe 45000L
+    cfg.splitReplyInTwo shouldBe false
     cfg.typingCharsPerSec shouldBe 20.0
     cfg.typingMaxMs shouldBe 1500
     cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptNewerApproved

@@ -33,7 +33,7 @@ class ChatFallbackService(
       ),
 ) {
   private val DeepThinkUserHint =
-    "\n先分清是谁在问什么，用口语回答，最多 500 字。不要写出思考过程。"
+    "\n先分清是谁在问什么。这轮需要认真思考后回答，可以不受平时简短限制，展开把理由和要点说透，用日常口语自然写完即可。不要写出思考过程。"
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
   private val bursts = new SenderBurst(debouncer)
@@ -72,7 +72,7 @@ class ChatFallbackService(
                           Set(event.messageId),
                           pace = false,
                           token = token,
-                          deepThink = useDeepThink(verdict),
+                          deepThink = useDeepThink(verdict, chat.serialize, immediate = true, c),
                         )
                       }
                     }
@@ -186,7 +186,7 @@ class ChatFallbackService(
                         excludeIds,
                         pace = true,
                         token = token,
-                        deepThink = useDeepThink(verdict),
+                        deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
                       )
                   }
               }
@@ -250,8 +250,17 @@ class ChatFallbackService(
     debouncer.schedule(workKey, 0L)(work)
   }
 
-  private def useDeepThink(verdict: Verdict): Boolean =
-    verdict == Verdict.Deep && LlmThinkGate.isEnabled
+  private def useDeepThink(
+    verdict: Verdict,
+    chatKey: String,
+    immediate: Boolean,
+    c: LlmChatConfig,
+  ): Boolean =
+    if (verdict != Verdict.Deep || !LlmThinkGate.isEnabled) false
+    else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) {
+      logger.debug(s"会话 $chatKey 认真思考冷却中，降级为普通短回复")
+      false
+    } else true
 
   private def judged(
     event: ChatMessage,
@@ -332,7 +341,7 @@ class ChatFallbackService(
                                   replyToken = Some(token),
                                   handoff = Some(handoff),
                                   markLull = true,
-                                  deepThink = useDeepThink(verdict),
+                                  deepThink = useDeepThink(verdict, chatKey, immediate = false, c),
                                 )
                               }
                           }
@@ -511,14 +520,18 @@ class ChatFallbackService(
       user =
         if (deepThink) prompt.user + DeepThinkUserHint
         else prompt.user
+      richReply = shouldReplyImmediately(event, c) || hasVision
       tokenBudget =
         if (deepThink) c.reflectMaxTokens
         else
           ChatFallbackService.tokenBudget(
             c,
-            rich = shouldReplyImmediately(event, c) || hasVision,
+            rich = richReply,
             webSearch = searchOn,
           )
+      charBudget =
+        if (richReply || searchOn) c.maxCharsRich
+        else c.maxChars
       reply <- client.complete(
         prompt.system,
         user,
@@ -530,10 +543,7 @@ class ChatFallbackService(
       )
       parts =
         if (deepThink) ReplyBubbles.bubbles(reply)
-        else {
-          val one = sanitizeReply(reply)
-          if (one.isEmpty) Nil else List(one)
-        }
+        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo)
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
@@ -699,15 +709,6 @@ class ChatFallbackService(
             SemanticEmojiPool.shared.pickForText(cleaned)
         }
     } else SemanticEmojiPool.shared.pickForText(cleaned)
-
-  private def sanitizeReply(raw: String): String =
-    raw
-      .linesIterator
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .take(4)
-      .mkString("\n")
-      .take(500)
 }
 
 object ChatFallbackService {
@@ -723,6 +724,24 @@ object ChatFallbackService {
     val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
     if (name.isEmpty) false
     else Option(message).exists(_.contains(name))
+  }
+
+  /** 普通闲聊回复后处理：整理空白 → 按 maxChars 截断 → 可选切两句 → 去掉每句结尾标点。 */
+  def formatPlainReply(raw: String, maxChars: Int, splitInTwo: Boolean): List[String] = {
+    val body =
+      Option(raw)
+        .getOrElse("")
+        .linesIterator
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .take(4)
+        .mkString("\n")
+    val one = ReplyBubbles.clipAtSentence(body, maxChars)
+    if (one.isEmpty) Nil
+    else {
+      val parts = if (splitInTwo) ReplyBubbles.splitInTwo(one) else List(one)
+      parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
+    }
   }
 
   /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索至少 max(maxTokensRich, 240)。 */
