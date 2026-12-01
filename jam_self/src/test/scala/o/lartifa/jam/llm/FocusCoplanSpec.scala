@@ -46,10 +46,12 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
       trigger = priv,
       triggerText = "在吗",
       triggerSpeaker = "暗黑大局",
+      clockHint = "现在是：2026年12月1日 17:03",
     )
     prompt.system should include("group_100")
     prompt.system should include("private_200")
     prompt.system should include("暗黑大局 说：「在吗」")
     prompt.user should include("嗨")
+    prompt.user.linesIterator.next() shouldBe "现在是：2026年12月1日 17:03"
   }
 }

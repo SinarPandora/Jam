@@ -66,6 +66,7 @@ object ChatPromptBuilder {
     sxdlReference: String = "",
     redactHistoryImages: Boolean = false,
     replyRules: String = DefaultRules,
+    clockHint: String = ClockHint.line(),
   ): BuiltPrompt = {
     val noteBlock = optionalBlock(
       "关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：",
@@ -107,8 +108,9 @@ object ChatPromptBuilder {
       else lines.mkString("\n")
     val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
     val who = speakerOf(current, botSelfId)
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
     val user =
-      s"""下面是最近的聊天（每行都是「谁：说了什么」）：
+      s"""${when}下面是最近的聊天（每行都是「谁：说了什么」）：
          |$dialogue
          |
          |$who：$justSaid
