@@ -18,8 +18,11 @@ abstract class SharedReplyGate(
   def humanSilence(chat: ChatInfo): Task[(Int, Boolean)] =
     state.get(chat.serialize).map(s => (s.humanSinceSpoke, s.lastSpokeMs > 0L))
 
-  def recordSpoke(chat: ChatInfo, nowMs: Long): Task[Unit] =
-    state.recordSpoke(chat.serialize, nowMs).unit
+  def recordSpoke(chat: ChatInfo, nowMs: Long, repliedTo: Long): Task[Unit] =
+    state.recordSpoke(chat.serialize, nowMs, repliedTo).unit
+
+  def lastReplied(chat: ChatInfo): Task[(Long, Long)] =
+    state.get(chat.serialize).map(slot => (slot.lastRepliedSenderId, slot.lastSpokeMs))
 
   def lullAlreadySpoken(chat: ChatInfo): Task[Boolean] =
     state.get(chat.serialize).map(_.lullSpoken)

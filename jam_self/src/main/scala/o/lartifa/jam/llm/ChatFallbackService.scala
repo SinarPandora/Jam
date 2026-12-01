@@ -10,6 +10,9 @@ import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
 import zio.{Task, ZIO}
 
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
 /**
  * LLM 闲聊：未命中兜底 + SXDL 软命中改写（含防抖 / Focus 共规划）。
  */
@@ -21,11 +24,20 @@ class ChatFallbackService(
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
-  replyJudge: (ChatMessage, Boolean, String) => Task[Boolean] =
-    (event, lull, silence) => ReplyJudge.decide(event, lull, silenceHint = silence),
+  replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Boolean] =
+    (event, lull, silence, turn, exclude) =>
+      ReplyJudge.decide(
+        event,
+        lull,
+        silenceHint = silence,
+        currentText = Option(turn).filter(_.nonEmpty),
+        excludeMessageIds = exclude,
+      ),
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
+  private val bursts = new SenderBurst(debouncer)
+  private val replyGen = new ConcurrentHashMap[String, AtomicLong]()
 
   def maybeReply(event: ChatMessage): Task[Unit] = {
     val c = cfg()
@@ -41,20 +53,25 @@ class ChatFallbackService(
         ZIO.succeed(logger.debug("看图已关，跳过带图消息"))
       } else {
         val immediate = shouldReplyImmediately(event, c)
+        val text = Option(event.message).getOrElse("")
+        val burstKey = SenderBurst.key(chat.serialize, event.senderId)
         val decided =
           replyGate().noteHumanMessage(chat) *> {
-            if (immediate) scheduleChat(event, chat, c)
+            if (immediate)
+              bursts.cancel(burstKey) *>
+                beginReply(chat).flatMap { gen =>
+                  forkReply(event, chat, c, text, Set(event.messageId), pace = false, gen = gen)
+                }
+            else if (c.burstMs <= 0)
+              beginReply(chat) *>
+                judgeThenReply(event, chat, c, text, Set(event.messageId))
             else
-              replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
-                case Skip(reason) =>
-                  ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
-                case Engage =>
-                  judged(event, chat, lull = false).flatMap {
-                    case false =>
-                      ZIO.succeed(logger.debug("接话裁判：不回"))
-                    case true =>
-                      scheduleChat(event, chat, c)
-                  }
+              beginReply(chat) *>
+                bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(text, event.messageId), event) {
+                (pieces, last) =>
+                  val joined = SenderBurst.join(pieces)
+                  val ids = pieces.iterator.map(_.messageId).toSet
+                  judgeThenReply(last, chat, c, joined, ids)
               }
           }
         decided *> armLull(event, chat, c)
@@ -90,23 +107,92 @@ class ChatFallbackService(
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
     ChatFallbackService.isImmediateTrigger(event, c)
 
-  private def scheduleChat(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] = {
+  /** 非立即消息：先占住这一轮，再门禁和裁判。通过后才生成。 */
+  private def judgeThenReply(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    turnText: String,
+    excludeIds: Set[Long],
+  ): Task[Unit] =
+    beginReply(chat).flatMap { gen =>
+      replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
+        case Skip(reason) =>
+          ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
+        case Engage =>
+          asideHint(event, chat, c).flatMap { hint =>
+            judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap {
+              case false =>
+                ZIO.succeed(logger.debug("接话裁判：不回"))
+              case true =>
+                forkReply(event, chat, c, turnText, excludeIds, pace = true, gen = gen)
+            }
+          }
+      }
+    }
+
+  private def asideHint(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[String] =
+    if (c.attentionMs <= 0) ZIO.succeed("")
+    else
+      replyGate().lastReplied(chat).map { case (sender, at) =>
+        ReplyJudge.asideLine(sender, event.senderId, at, System.currentTimeMillis(), c.attentionMs)
+      }
+
+  private def forkReply(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    turnText: String,
+    excludeIds: Set[Long],
+    pace: Boolean,
+    gen: Long,
+  ): Task[Unit] = {
     val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
-    val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
-    val immediate = shouldReplyImmediately(event, c)
-    val delay = if (immediate) 0L else c.debounceMs.toLong
+    val workKey =
+      if (members.sizeIs >= 2) s"work:${FocusGroups.scopeKey(members)}" else s"work:${chat.serialize}"
     val work =
-      (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
-       else runReply(event, c, sxdlReference = "")).catchAll { err =>
+      (if (members.sizeIs >= 2)
+         runFocusCoplan(event, chat, members, c, Some(turnText), pace, Some(gen))
+       else
+         runReply(
+           event,
+           c,
+           sxdlReference = "",
+           turnText = Some(turnText),
+           excludeIds = excludeIds,
+           pace = pace,
+           replyGeneration = Some(gen),
+         )).catchAll { err =>
         ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
       }
-    debouncer.schedule(debounceKey, delay)(work)
+    debouncer.schedule(workKey, 0L)(work)
   }
 
-  private def judged(event: ChatMessage, chat: ChatInfo, lull: Boolean): Task[Boolean] =
+  private def judged(
+    event: ChatMessage,
+    chat: ChatInfo,
+    lull: Boolean,
+    turnText: String,
+    excludeIds: Set[Long],
+    extraHint: String,
+  ): Task[Boolean] =
     replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      replyJudge(event, lull, ReplyJudge.silenceLine(n, ever))
+      val silence =
+        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
+      replyJudge(event, lull, silence, turnText, excludeIds)
     }
+
+  private def beginReply(chat: ChatInfo): Task[Long] =
+    debouncer.cancel(sendKey(chat)).as {
+      replyGen.computeIfAbsent(chat.serialize, _ => new AtomicLong()).incrementAndGet()
+    }
+
+  private def stillCurrent(chat: ChatInfo, gen: Option[Long]): Boolean =
+    gen.forall { expected =>
+      Option(replyGen.get(chat.serialize)).map(_.get()).getOrElse(0L) == expected
+    }
+
+  private def sendKey(chat: ChatInfo): String = s"send:${chat.serialize}"
 
   /** 与闲聊防抖不同键，避免互相取消。从本条人类消息起算。 */
   private def armLull(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] =
@@ -131,24 +217,44 @@ class ChatFallbackService(
             case Skip(reason) =>
               ZIO.succeed(logger.debug(s"静音补话门禁跳过：$reason"))
             case Engage =>
-              judged(event, chat, lull = true).flatMap {
+              val seen = currentGen(chat)
+              judged(
+                event,
+                chat,
+                lull = true,
+                Option(event.message).getOrElse(""),
+                Set(event.messageId),
+                "",
+              ).flatMap {
                 case false =>
                   ZIO.succeed(logger.debug("静音裁判：不回"))
                 case true =>
-                  runReply(event, c, sxdlReference = "") *>
-                    replyGate().markLullSpoken(chat)
+                  runReply(
+                    event,
+                    c,
+                    sxdlReference = "",
+                    pace = true,
+                    replyGeneration = Some(seen),
+                    markLull = true,
+                  )
               }
           }
       }
   }
+
+  private def currentGen(chat: ChatInfo): Long =
+    Option(replyGen.get(chat.serialize)).map(_.get()).getOrElse(0L)
 
   private def runFocusCoplan(
     event: ChatMessage,
     chat: ChatInfo,
     members: List[ChatInfo],
     c: LlmChatConfig,
+    turnText: Option[String] = None,
+    pace: Boolean = false,
+    replyGeneration: Option[Long] = None,
   ): Task[Unit] = {
-    val triggerText = Option(event.message).getOrElse("")
+    val triggerText = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
       _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
@@ -188,15 +294,33 @@ class ChatFallbackService(
       _ <-
         if (actions.isEmpty)
           ZIO.succeed(logger.debug("Focus 共规划无动作，跳过发送"))
-        else
-          FocusCoplan.deliver(actions, event) *>
-            replyGate().recordSpoke(chat, System.currentTimeMillis())
+        else {
+          val sample = actions.iterator.map(_.say).mkString
+          val delay =
+            if (pace) TypingDelay.millis(sample, c.typingCharsPerSec, c.typingMaxMs) else 0L
+          debouncer.schedule(sendKey(chat), delay) {
+            if (!stillCurrent(chat, replyGeneration))
+              ZIO.succeed(logger.debug("已有更新的回复，丢掉这次共规划"))
+            else
+              FocusCoplan.deliver(actions, event) *>
+                replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId)
+          }
+        }
     } yield ()
   }
 
-  private def runReply(event: ChatMessage, c: LlmChatConfig, sxdlReference: String): Task[Unit] = {
+  private def runReply(
+    event: ChatMessage,
+    c: LlmChatConfig,
+    sxdlReference: String,
+    turnText: Option[String] = None,
+    excludeIds: Set[Long] = Set.empty,
+    pace: Boolean = false,
+    replyGeneration: Option[Long] = None,
+    markLull: Boolean = false,
+  ): Task[Unit] = {
     val chat = ChatInfo(event)
-    val currentText = Option(event.message).getOrElse("")
+    val currentText = turnText.getOrElse(Option(event.message).getOrElse(""))
     val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
     for {
       _ <- maybeLearnJargon(chat, currentText, c)
@@ -207,8 +331,9 @@ class ChatFallbackService(
       note <- personNoteLookup(chat.chatType, event.senderId)
       bits <- engine.loadForPrompt(chat, event)
       eventMem = bits.eventMemory
+      dropIds = excludeIds + event.messageId
       hist = ChatPromptBuilder
-        .forPrompt(history.filterNot(_.messageId == event.messageId))
+        .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
         .take(ctxSize)
       expr <- loadExpressionHabits(chat, currentText, c)
       jargon <-
@@ -264,30 +389,46 @@ class ChatFallbackService(
         imageDetail = c.visionDetail,
       )
       cleaned = sanitizeReply(reply)
+      ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
       outbound = emoji.map(e => s"$cleaned\n$e").getOrElse(cleaned)
+      delay =
+        if (pace && !shouldReplyImmediately(event, c))
+          TypingDelay.millis(cleaned, c.typingCharsPerSec, c.typingMaxMs)
+        else 0L
       _ <-
-        if (cleaned.isEmpty) ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
+        if (!stillCurrent(chat, replyGeneration))
+          ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
+        else if (cleaned.isEmpty)
+          ZIO.succeed(logger.debug("LLM 返回空内容，跳过发送"))
+        else if (ReplyEcho.tooClose(cleaned, ownLines))
+          ZIO.succeed(logger.debug("和刚说过的太像，丢掉"))
         else
-          ZIO.attempt(event.respond(outbound)).unit *>
-            JamContext.messagePool
-              .recordBotSaid(event, cleaned)
-              .catchAll { err =>
-                ZIO.succeed(logger.debug(s"记下自己说的话失败：${err.getMessage}")).as(false)
-              }
-              .unit *>
-            JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
-            replyGate().recordSpoke(chat, System.currentTimeMillis()) *>
-            PersonMemoryService.shared
-              .observeAfterReply(event, justSaid, cleaned)
-              .catchAll { err =>
-                ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
-              } *>
-            engine
-              .observeAfterReply(event, justSaid, cleaned)
-              .catchAll { err =>
-                ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
-              }
+          debouncer.schedule(sendKey(chat), delay) {
+            if (!stillCurrent(chat, replyGeneration))
+              ZIO.succeed(logger.debug("已有更新的回复，丢掉这句"))
+            else
+              ZIO.attempt(event.respond(outbound)).unit *>
+                JamContext.messagePool
+                  .recordBotSaid(event, cleaned)
+                  .catchAll { err =>
+                    ZIO.succeed(logger.debug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                  }
+                  .unit *>
+                JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
+                replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
+                PersonMemoryService.shared
+                  .observeAfterReply(event, justSaid, cleaned)
+                  .catchAll { err =>
+                    ZIO.succeed(logger.debug(s"人物记忆观察失败：${err.getMessage}"))
+                  } *>
+                engine
+                  .observeAfterReply(event, justSaid, cleaned)
+                  .catchAll { err =>
+                    ZIO.succeed(logger.debug(s"会话记忆观察失败：${err.getMessage}"))
+                  }
+          }
     } yield ()
   }
 

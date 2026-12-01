@@ -84,4 +84,19 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     text should include("吃了吗")
     text should include("你刚说过话。")
   }
+
+  it should "label a burst as one turn" in {
+    val text = ReplyJudge.buildUser(Seq("甲：早"), "上一句\n下一句", lull = false)
+    text should include("对方连着说：上一句\n下一句")
+  }
+
+  "ReplyJudge.asideLine" should "only warn when the last reply was to someone else and still fresh" in {
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) should include(
+      "旁白就别接",
+    )
+    ReplyJudge.asideLine(1L, 1L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 100_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(0L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 90_000L) shouldBe ""
+    ReplyJudge.asideLine(1L, 2L, lastSpokeMs = 1_000L, nowMs = 2_000L, attentionMs = 0L) shouldBe ""
+  }
 }

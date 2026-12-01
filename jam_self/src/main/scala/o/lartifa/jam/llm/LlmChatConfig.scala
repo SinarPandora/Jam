@@ -115,6 +115,14 @@ case class LlmChatConfig(
   maiBotGate: GateSettings = GateSettings.MaiBotDefault,
   /** neuron 开口门禁 */
   neuronGate: GateSettings = GateSettings.NeuronDefault,
+  /** 同一人连发先等再判；0=来一句判一句 */
+  burstMs: Long = 1800L,
+  /** 刚回过别人后，旁白提示持续多久；0=关 */
+  attentionMs: Long = 90_000L,
+  /** 普通群聊按字数延迟时，每秒大约几个字 */
+  typingCharsPerSec: Double = 15.0,
+  /** 按字数延迟的上限（毫秒） */
+  typingMaxMs: Int = 3000,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -216,6 +224,10 @@ object LlmChatConfig extends Reloadable {
           else com.typesafe.config.ConfigFactory.empty(),
           GateSettings.NeuronDefault,
         ),
+        burstMs = math.max(0L, conf.getLongOrElse("burst_ms", 1800L)),
+        attentionMs = math.max(0L, conf.getLongOrElse("attention_ms", 90_000L)),
+        typingCharsPerSec = math.max(1.0, conf.getDoubleOrElse("typing_chars_per_sec", 15.0)),
+        typingMaxMs = math.max(0, conf.getIntOrElse("typing_max_ms", 3000)),
       ),
     )
   }

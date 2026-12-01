@@ -8,6 +8,8 @@ final case class GateSlot(
   humanSinceSpoke: Int = 0,
   /** 自上次人类消息以来，静音补话是否已用过 */
   lullSpoken: Boolean = false,
+  /** 上一次真正发出的回复是在回谁 */
+  lastRepliedSenderId: Long = 0L,
 )
 
 final class SessionGateState(ref: Ref[Map[String, GateSlot]]) {
@@ -21,10 +23,15 @@ final class SessionGateState(ref: Ref[Map[String, GateSlot]]) {
   def markLullSpoken(chatKey: String): UIO[GateSlot] =
     modify(chatKey)(s => s.copy(lullSpoken = true))
 
-  def recordSpoke(chatKey: String, nowMs: Long): UIO[GateSlot] =
+  def recordSpoke(chatKey: String, nowMs: Long, repliedTo: Long): UIO[GateSlot] =
     modify(chatKey) { s =>
       val pruned = (nowMs :: s.spokeTimesMs).filter(_ >= nowMs - 120_000L).take(32)
-      GateSlot(lastSpokeMs = nowMs, spokeTimesMs = pruned, humanSinceSpoke = 0)
+      GateSlot(
+        lastSpokeMs = nowMs,
+        spokeTimesMs = pruned,
+        humanSinceSpoke = 0,
+        lastRepliedSenderId = repliedTo,
+      )
     }
 
   private def modify(chatKey: String)(f: GateSlot => GateSlot): UIO[GateSlot] =
