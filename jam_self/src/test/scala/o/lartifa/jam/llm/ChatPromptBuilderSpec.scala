@@ -145,6 +145,21 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should not include "CQ:image"
   }
 
+  it should "redact image cq in history when asked" in {
+    val image =
+      "[CQ:image,summary=[动画表情],file=a.png,url=https://example.com/a.png]"
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Seq(record(1L, 10002L, image, senderName = "阿花")),
+      current = current("剑来"),
+      botSelfId = 90001L,
+      redactHistoryImages = true,
+    )
+    built.user should include("阿花：[图片]")
+    built.user should not include "CQ:image"
+    built.user should not include "example.com"
+  }
+
   it should "inject SXDL reference and rewrite rule" in {
     val built = ChatPromptBuilder.build(
       persona = "人设A",

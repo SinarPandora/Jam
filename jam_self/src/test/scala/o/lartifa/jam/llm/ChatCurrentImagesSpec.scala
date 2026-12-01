@@ -18,6 +18,64 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     ChatCurrentImages.redactCqImages(raw) shouldBe "看看[图片]这张"
   }
 
+  it should "redact a sticker whose summary contains brackets" in {
+    val raw =
+      "[CQ:image,summary=[动画表情],file=a.png,sub_type=1,url=https://example.com/a.png]好"
+    ChatCurrentImages.redactCqImages(raw) shouldBe "[图片]好"
+  }
+
+  "ChatCurrentImages.imageUrls" should "keep url when summary contains a closing bracket" in {
+    val raw =
+      "[CQ:image,summary=[动画表情],file=a.png,sub_type=1,url=https://example.com/a.png?x=1&y=2]"
+    ChatCurrentImages.imageUrls(raw) shouldBe List("https://example.com/a.png?x=1&y=2")
+  }
+
+  it should "unescape html entities in the url" in {
+    val raw =
+      "[CQ:image,file=a.jpg,url=https://example.com/a.jpg?appid=1&amp;fileid=ab]"
+    ChatCurrentImages.imageUrls(raw) shouldBe List("https://example.com/a.jpg?appid=1&fileid=ab")
+  }
+
+  it should "read url before file, and ignore a non-http file" in {
+    val swapped = "[CQ:image,url=https://example.com/b.jpg,file=b.jpg]"
+    ChatCurrentImages.imageUrls(swapped) shouldBe List("https://example.com/b.jpg")
+    ChatCurrentImages.imageUrls("[CQ:image,file=local.jpg]") shouldBe Nil
+  }
+
+  "ChatCurrentImages.orderedImages" should "keep the file size written on the CQ tag" in {
+    val raw =
+      "[CQ:image,file=a.jpg,sub_type=0,url=https://example.com/a.jpg,file_size=8151845]"
+    ChatCurrentImages.orderedImages(List(raw)) shouldBe List(
+      ChatCurrentImages.ImageRef("https://example.com/a.jpg", Some(8151845L)),
+    )
+  }
+
+  it should "leave size empty when the tag has no file_size" in {
+    val raw = "[CQ:image,file=a.jpg,url=https://example.com/a.jpg]"
+    ChatCurrentImages.orderedImages(List(raw)).head.fileSize shouldBe None
+  }
+
+  "ChatCurrentImages.acceptsReportedSize" should "skip a reported size over the cap without needing a download" in {
+    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024 + 1), 4 * 1024 * 1024) shouldBe false
+    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024), 4 * 1024 * 1024) shouldBe true
+  }
+
+  it should "still allow a picture when size was not recorded" in {
+    ChatCurrentImages.acceptsReportedSize(None, 4 * 1024 * 1024) shouldBe true
+    ChatCurrentImages.acceptsReportedSize(Some(9_000_000L), 0) shouldBe true
+  }
+
+  "ChatCurrentImages.orderedImageUrls" should "prefer earlier messages and drop duplicates" in {
+    val current = "剑来"
+    val newer = "[CQ:image,file=a.jpg,url=https://example.com/new.jpg]"
+    val older = "[CQ:image,summary=[动画表情],file=b.png,url=https://example.com/old.jpg]"
+    val again = "[CQ:image,file=a.jpg,url=https://example.com/new.jpg]"
+    ChatCurrentImages.orderedImageUrls(List(current, newer, older, again)) shouldBe List(
+      "https://example.com/new.jpg",
+      "https://example.com/old.jpg",
+    )
+  }
+
   "ChatCurrentImages.detectMime" should "prefer content-type then sniff magic" in {
     ChatCurrentImages.detectMime(Some("image/png"), Array()) shouldBe "image/png"
     ChatCurrentImages.detectMime(Some("image/jpeg"), Array()) shouldBe "image/jpeg"
