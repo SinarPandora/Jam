@@ -90,7 +90,7 @@ final class NeuronMemoryEngine(
     chatClient
       .complete(prompt.system, prompt.user, reflect = true)
       .map(EventMemorySummarize.sanitizeSummary(_))
-      .flatMap(sum => summaries.insertSummary(chat, sum))
+      .flatMap(sum => summaries.insertSummary(chat, sum, cfg().eventRetainMax))
       .catchAll { err =>
         ZIO.succeed(logger.debug(s"neuron GC 归档失败：${err.getMessage}"))
       }

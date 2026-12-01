@@ -13,18 +13,50 @@ import zio.blocks.sql.*
  */
 class ChatEventSummaryPool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
 
-  def insertSummary(chat: ChatInfo, summary: String): Task[Unit] = {
+  def insertSummary(chat: ChatInfo, summary: String, retainMax: Int = 40): Task[Unit] = {
     val trimmed = summary.trim.take(1000)
     if (trimmed.isEmpty) ZIO.unit
     else {
       val now = LocalDateTime.now()
       val chatType = chat.chatType
       val chatId = chat.chatId
+      for {
+        _ <- transactor
+          .connect {
+            sql"""
+              INSERT INTO chat_event_summaries (chat_type, chat_id, summary, created_at)
+              VALUES ($chatType, $chatId, $trimmed, $now)
+            """.update
+          }
+          .unit
+        _ <- trimToRecent(chat, retainMax)
+      } yield ()
+    }
+  }
+
+  /** 每个会话只留最近 K 条，多的硬删。 */
+  def trimToRecent(chat: ChatInfo, retainMax: Int): Task[Unit] = {
+    val k = math.max(0, retainMax)
+    if (k <= 0) ZIO.unit
+    else {
+      val chatType = chat.chatType
+      val chatId = chat.chatId
+      val lim = SqlLiteral(k.toString)
       transactor
         .connect {
           sql"""
-            INSERT INTO chat_event_summaries (chat_type, chat_id, summary, created_at)
-            VALUES ($chatType, $chatId, $trimmed, $now)
+            DELETE FROM chat_event_summaries
+            WHERE chat_type = $chatType
+              AND chat_id = $chatId
+              AND id NOT IN (
+                SELECT id FROM (
+                  SELECT id
+                  FROM chat_event_summaries
+                  WHERE chat_type = $chatType AND chat_id = $chatId
+                  ORDER BY created_at DESC, id DESC
+                  LIMIT $lim
+                ) kept
+              )
           """.update
         }
         .unit

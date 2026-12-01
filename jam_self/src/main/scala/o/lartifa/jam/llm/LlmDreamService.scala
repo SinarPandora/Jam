@@ -59,7 +59,7 @@ class LlmDreamService(
               val summary = EventMemorySummarize.sanitizeSummary(raw)
               if (summary.isEmpty) ZIO.succeed(None)
               else
-                eventPool.insertSummary(chat, summary).as(Some(s"${chat.serialize}：$summary"))
+                eventPool.insertSummary(chat, summary, c.eventRetainMax).as(Some(s"${chat.serialize}：$summary"))
             }
         }
       }

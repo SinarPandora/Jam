@@ -71,7 +71,7 @@ class EventMemoryService(
           if (summary.isEmpty)
             ZIO.succeed(logger.debug(s"事件摘要为空，跳过 ${chat.serialize}"))
           else
-            pool.insertSummary(chat, summary) *>
+            pool.insertSummary(chat, summary, c.eventRetainMax) *>
               ZIO.succeed(logger.debug(s"事件摘要已写入 ${chat.serialize}"))
       } yield ()
   }

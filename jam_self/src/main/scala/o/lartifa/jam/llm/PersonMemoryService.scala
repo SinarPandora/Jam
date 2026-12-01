@@ -1,12 +1,15 @@
 package o.lartifa.jam.llm
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.database.PersonNoteFactRecord
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{JamContext, PersonNotesPool}
 import zio.{Task, ZIO}
 
+import java.time.LocalDateTime
+
 /**
- * 自动人物记忆：闲聊开口后攒批，达阈值再 LLM 合并写入 person_notes。
+ * 自动人物记忆：闲聊开口后攒批，达阈值再 LLM 合并写入结构化 person_note_facts。
  */
 class PersonMemoryService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -46,25 +49,80 @@ class PersonMemoryService(
   private[llm] def flush(senderId: Long, snippets: List[String], c: LlmChatConfig): Task[Unit] = {
     val usable = snippets.map(_.trim).filter(_.nonEmpty)
     if (usable.isEmpty) ZIO.unit
-    else
+    else {
+      val now = LocalDateTime.now()
+      val grace = PersonNoteLifecycle.GraceMs(
+        address = c.personGraceAddressMs,
+        preference = c.personGracePreferenceMs,
+        impression = c.personGraceImpressionMs,
+      )
       for {
-        prior <- notes.getNote(senderId)
-        prompt = PersonMemoryMerge.buildPrompt(prior, usable, c.personMemoryPrompt)
+        _ <- notes.ensureMigrated(senderId, now)
+        existing <- notes.listFacts(senderId)
+        needles <- notes.activeSuppressNeedles(senderId, now)
+        existingLines = existing.map(f => PersonMemoryMerge.formatExistingFact(f.kind, f.content, f.source))
+        prompt = PersonMemoryMerge.buildPrompt(existingLines, usable, needles, c.personMemoryPrompt)
         raw <- client.complete(
           prompt.system,
           prompt.user,
           webSearch = false,
           reflect = true,
         )
-        merged = PersonMemoryMerge.sanitizeNote(raw)
-        _ <-
-          if (merged.isEmpty)
-            ZIO.succeed(logger.debug(s"人物记忆合并为空，跳过 sender=$senderId"))
-          else
-            notes.upsertNote(senderId, merged) *>
-              ZIO.succeed(logger.debug(s"人物记忆已更新 sender=$senderId len=${merged.length}"))
+        drafts = PersonMemoryMerge.parseFacts(raw)
+        incoming = drafts.map { d =>
+          PersonNoteLifecycle.FactView(
+            id = 0L,
+            content = d.content,
+            kind = d.kind,
+            source = d.source,
+            lastConfirmedAt = now,
+          )
+        }
+        existingViews = existing.map(toView)
+        applied = PersonNoteLifecycle.applyLifecycle(
+          existing = existingViews,
+          incoming = incoming,
+          snippets = usable,
+          needles = needles,
+          grace = grace,
+          now = now,
+        )
+        // 合并结果里保留 master：若模型丢掉了，从 existing 补回（除非已进 retired）
+        withMaster = retainMasterFacts(existingViews, applied)
+        _ <- notes.applyLifecycleResult(senderId, withMaster, c.personSuppressTtlMs, now)
+        _ <- ZIO.succeed(
+          logger.debug(
+            s"人物记忆已更新 sender=$senderId kept=${withMaster.kept.size} retired=${withMaster.retired.size}",
+          ),
+        )
       } yield ()
+    }
   }
+
+  private def retainMasterFacts(
+    existing: List[PersonNoteLifecycle.FactView],
+    applied: PersonNoteLifecycle.ApplyResult,
+  ): PersonNoteLifecycle.ApplyResult = {
+    val retiredIds = applied.retired.map(_.id).toSet
+    val keptContents = applied.kept.map(_.content.trim).toSet
+    val missingMasters =
+      existing.filter { f =>
+        PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceMaster &&
+        !retiredIds.contains(f.id) &&
+        !keptContents.contains(f.content.trim)
+      }
+    if (missingMasters.isEmpty) applied
+    else applied.copy(kept = applied.kept ++ missingMasters)
+  }
+
+  private def toView(f: PersonNoteFactRecord): PersonNoteLifecycle.FactView =
+    PersonNoteLifecycle.FactView(
+      id = f.id,
+      content = f.content,
+      kind = f.kind,
+      source = f.source,
+      lastConfirmedAt = f.lastConfirmedAt,
+    )
 
   private def formatLine(userText: String, botReply: String): String = {
     val u = Option(userText).map(_.replace('\n', ' ').trim).getOrElse("")
