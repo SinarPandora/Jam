@@ -74,6 +74,11 @@ object JamLoader {
       _ <- o.lartifa.jam.llm.LlmWebSearchGate.load()
       _ <- o.lartifa.jam.llm.LlmVisionGate.load()
       _ <- o.lartifa.jam.llm.LlmThinkGate.load()
+      _ <- o.lartifa.jam.llm.PersonaFactsSync
+        .sync(o.lartifa.jam.llm.LlmChatConfig.config)
+        .catchAll { err =>
+          ZIO.succeed(logger.debug(s"启动时同步详细设定失败：${err.getMessage}"))
+        }
     } yield {
       ScriptRunner.init()
       o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()

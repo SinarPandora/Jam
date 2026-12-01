@@ -8,7 +8,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
+import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonaFactsPool, PersonNotesPool, SemanticEmojiPool}
 import zio.{Duration, Task, ZIO}
 
 /**
@@ -462,6 +462,7 @@ class ChatFallbackService(
         .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
         .take(ctxSize)
       expr <- loadExpressionHabits(chat, currentText, c)
+      facts <- loadPersonaFacts(currentText, c)
       jargon <-
         if (c.useJargon)
           ExpressionJargonPool.shared.matchJargonHints(
@@ -499,6 +500,7 @@ class ChatFallbackService(
         jargonHints = jargon,
         focusContext = focus,
         eventMemory = eventMem,
+        personaFacts = facts,
         webSearch = searchOn,
         vision = hasVision,
         currentTextOverride = Some(justSaid),
@@ -640,6 +642,23 @@ class ChatFallbackService(
               ZIO.succeed(logger.debug(s"黑话自学习失败：${err.getMessage}"))
             }
       }
+
+  private def loadPersonaFacts(queryText: String, c: LlmChatConfig): Task[String] =
+    if (c.personaFactsTopK <= 0 || c.embeddingModel.isBlank || queryText.isBlank) ZIO.succeed("")
+    else
+      embedder
+        .embed(queryText)
+        .flatMap { vec =>
+          val lit = PgVectorLiteral.fromFloats(vec)
+          val maxDist = 1.0 - c.personaFactsMinScore
+          PersonaFactsPool.shared.recallByVector(lit, c.personaFactsTopK, maxDist).map { hits =>
+            if (hits.isEmpty) ""
+            else hits.map(f => s"- $f").mkString("\n")
+          }
+        }
+        .catchAll { err =>
+          ZIO.succeed(logger.debug(s"详细设定召回失败：${err.getMessage}")).as("")
+        }
 
   private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
     if (!c.useExpression) ZIO.succeed("")

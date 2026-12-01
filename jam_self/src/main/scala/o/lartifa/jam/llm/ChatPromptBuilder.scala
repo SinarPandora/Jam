@@ -12,8 +12,8 @@ object ChatPromptBuilder {
 
   val DefaultRules: String =
     """- 用日常口语回复，1～2 句短句即可
-      |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象或过往事件带偏
-      |- 上面的个人印象、过往事件只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
+      |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象、过往事件或角色设定细节带偏
+      |- 上面的个人印象、过往事件、角色设定细节只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
       |- 一次只接一个话题
       |- 分清谁说了什么：人称只对准当前这条的说话人，不要把别人的话安到他头上
       |- 不要 markdown，不要列表，不要前后缀说明
@@ -60,6 +60,7 @@ object ChatPromptBuilder {
     jargonHints: String = "",
     focusContext: String = "",
     eventMemory: String = "",
+    personaFacts: String = "",
     webSearch: Boolean = false,
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
@@ -74,6 +75,10 @@ object ChatPromptBuilder {
     val eventBlock = optionalBlock(
       "过往发生过的事（仅作静默背景参考，没聊到不要主动提，也不要原样再说）：",
       eventMemory,
+    )
+    val factsBlock = optionalBlock(
+      "角色设定细节（仅作静默背景参考，没聊到不要主动提）：",
+      personaFacts,
     )
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
@@ -94,7 +99,7 @@ object ChatPromptBuilder {
       else ""
     val system =
       s"""$persona
-         |$noteBlock$eventBlock$exprBlock$jargonBlock$focusBlock$refBlock
+         |$noteBlock$eventBlock$factsBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
          |$rulesBody$searchRule$visionRule$rewriteRule
          |""".stripMargin.trim
