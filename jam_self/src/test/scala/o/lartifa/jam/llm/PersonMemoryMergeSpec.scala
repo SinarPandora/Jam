@@ -10,6 +10,12 @@ class PersonMemoryMergeSpec extends AnyFlatSpec with Matchers {
     p.user should include("喜欢猫")
     p.user should include("养了两只猫")
     p.system should include("不要丢掉主人原先写明的事实")
+    p.system should include("一次性玩梗")
+  }
+
+  it should "accept custom system prompt override" in {
+    val p = PersonMemoryMerge.buildPrompt(None, List("对方：喝美式"), systemPrompt = "自定义人物规则")
+    p.system shouldBe "自定义人物规则"
   }
 
   "PersonMemoryMerge.sanitizeNote" should "strip fences and clip length" in {

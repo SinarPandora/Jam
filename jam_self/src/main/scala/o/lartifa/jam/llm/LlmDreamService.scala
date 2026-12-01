@@ -46,7 +46,8 @@ class LlmDreamService(
           .toList
         if (snippets.isEmpty) ZIO.succeed(None)
         else {
-          val prompt = EventMemorySummarize.buildPrompt(snippets.map(s => s"记录：$s"))
+          val prompt =
+            EventMemorySummarize.buildPrompt(snippets.map(s => s"记录：$s"), c.eventMemoryPrompt)
           client
             .complete(
               prompt.system,
@@ -72,7 +73,7 @@ class LlmDreamService(
     if (usable.isEmpty)
       ZIO.succeed(logger.debug("夜间做梦：无可述片段，不推送"))
     else {
-      val prompt = DreamNarrative.buildPrompt(usable)
+      val prompt = DreamNarrative.buildPrompt(usable, c.dreamPrompt)
       client
         .complete(
           prompt.system,

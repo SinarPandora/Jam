@@ -10,6 +10,15 @@ object ChatPromptBuilder {
 
   final case class BuiltPrompt(system: String, user: String)
 
+  val DefaultRules: String =
+    """- 用日常口语回复，1～2 句短句即可
+      |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象或过往事件带偏
+      |- 上面的个人印象、过往事件只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
+      |- 一次只接一个话题
+      |- 不要 markdown，不要列表，不要前后缀说明
+      |- 不要重复你刚刚说过的那一句
+      |- 只输出你要说的话""".stripMargin
+
   /** 占位行（LLM闲聊兜底 / SXDL 捕获等）不进对话上下文 */
   def isPlaceholder(record: MessageRecord): Boolean =
     record.messageId == -1L ||
@@ -33,13 +42,21 @@ object ChatPromptBuilder {
     currentTextOverride: Option[String] = None,
     sxdlReference: String = "",
     redactHistoryImages: Boolean = false,
+    replyRules: String = DefaultRules,
   ): BuiltPrompt = {
-    val noteBlock = optionalBlock("关于当前说话的人，你还记得：", personNote.getOrElse(""))
-    val eventBlock = optionalBlock("这些是已经发生过的，不要原样再说：", eventMemory)
+    val noteBlock = optionalBlock(
+      "关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：",
+      personNote.getOrElse(""),
+    )
+    val eventBlock = optionalBlock(
+      "过往发生过的事（仅作静默背景参考，没聊到不要主动提，也不要原样再说）：",
+      eventMemory,
+    )
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
     val refBlock = optionalBlock("脚本参考（请改写成你的口吻，不要照抄）：", sxdlReference)
+    val rulesBody = Option(replyRules).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultRules)
     val searchRule =
       if (webSearch)
         "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
@@ -56,11 +73,7 @@ object ChatPromptBuilder {
       s"""$persona
          |$noteBlock$eventBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
-         |- 用日常口语回复，1～2 句短句即可
-         |- 一次只接一个话题
-         |- 不要 markdown，不要列表，不要前后缀说明
-         |- 不要重复你刚刚说过的那一句
-         |- 只输出你要说的话$searchRule$visionRule$rewriteRule
+         |$rulesBody$searchRule$visionRule$rewriteRule
          |""".stripMargin.trim
 
     val lines = forPrompt(history).reverseIterator

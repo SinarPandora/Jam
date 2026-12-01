@@ -446,6 +446,7 @@ class ChatFallbackService(
         currentTextOverride = Some(justSaid),
         sxdlReference = sxdlReference,
         redactHistoryImages = visionOn,
+        replyRules = c.replyRulesPrompt,
       )
       reply <- client.complete(
         prompt.system,

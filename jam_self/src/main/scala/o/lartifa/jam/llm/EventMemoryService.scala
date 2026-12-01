@@ -59,7 +59,7 @@ class EventMemoryService(
     if (usable.isEmpty) ZIO.unit
     else
       for {
-        prompt <- ZIO.succeed(EventMemorySummarize.buildPrompt(usable))
+        prompt <- ZIO.succeed(EventMemorySummarize.buildPrompt(usable, c.eventMemoryPrompt))
         raw <- client.complete(
           prompt.system,
           prompt.user,

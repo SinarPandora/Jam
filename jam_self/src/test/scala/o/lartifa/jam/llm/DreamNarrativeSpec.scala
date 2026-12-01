@@ -11,6 +11,11 @@ class DreamNarrativeSpec extends AnyFlatSpec with Matchers {
     p.system should include("第一人称短梦")
   }
 
+  it should "accept custom system prompt override" in {
+    val p = DreamNarrative.buildPrompt(List("group_1：散步"), systemPrompt = "自定义梦境规则")
+    p.system shouldBe "自定义梦境规则"
+  }
+
   it should "sanitize dream text" in {
     val d = DreamNarrative.sanitizeDream("```\n梦见猫\n```", maxChars = 20)
     d shouldBe "梦见猫"

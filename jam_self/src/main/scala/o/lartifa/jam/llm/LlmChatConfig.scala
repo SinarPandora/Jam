@@ -125,6 +125,14 @@ case class LlmChatConfig(
   typingMaxMs: Int = 3000,
   /** 正在生成或打字等待时遇到新消息的处理策略：immediate_only | newer_approved */
   replyInterruptMode: String = LlmChatConfig.ReplyInterruptImmediateOnly,
+  /** 闲聊回复规则提示；`!R` 时随 reply_rules_file 重读 */
+  replyRulesPrompt: String = ChatPromptBuilder.DefaultRules,
+  /** 人物印象笔记合并提示；`!R` 时随 person_memory_file 重读 */
+  personMemoryPrompt: String = PersonMemoryMerge.DefaultPrompt,
+  /** 会话事件摘要提示；`!R` 时随 event_memory_file 重读 */
+  eventMemoryPrompt: String = EventMemorySummarize.DefaultPrompt,
+  /** 夜间做梦提示；`!R` 时随 dream_file 重读 */
+  dreamPrompt: String = DreamNarrative.DefaultPrompt,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -241,6 +249,30 @@ object LlmChatConfig extends Reloadable {
         typingMaxMs = math.max(0, conf.getIntOrElse("typing_max_ms", 3000)),
         replyInterruptMode = normalizeReplyInterruptMode(
           conf.getStringOrElse("reply_interrupt_mode", ReplyInterruptImmediateOnly),
+        ),
+        replyRulesPrompt = resolveTextFile(
+          conf,
+          fileKey = "reply_rules_file",
+          inlineKey = "reply_rules",
+          defaultText = ChatPromptBuilder.DefaultRules,
+        ),
+        personMemoryPrompt = resolveTextFile(
+          conf,
+          fileKey = "person_memory_file",
+          inlineKey = "person_memory",
+          defaultText = PersonMemoryMerge.DefaultPrompt,
+        ),
+        eventMemoryPrompt = resolveTextFile(
+          conf,
+          fileKey = "event_memory_file",
+          inlineKey = "event_memory",
+          defaultText = EventMemorySummarize.DefaultPrompt,
+        ),
+        dreamPrompt = resolveTextFile(
+          conf,
+          fileKey = "dream_file",
+          inlineKey = "dream",
+          defaultText = DreamNarrative.DefaultPrompt,
         ),
       ),
     )

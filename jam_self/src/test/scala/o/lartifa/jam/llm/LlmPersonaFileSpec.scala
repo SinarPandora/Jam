@@ -31,4 +31,19 @@ class LlmPersonaFileSpec extends AnyFlatSpec with Matchers {
       LlmChatConfig.resolvePersona(conf, "/tmp/jam_config.conf")
     }.getMessage should include("不存在")
   }
+
+  "LlmChatConfig.resolveTextFile" should "resolve shipped reply/memory/dream prompt files from jam_config.conf" in {
+    val confPath = Seq(
+      "jam_self/conf/ssdl/config/jam_config.conf",
+      "conf/ssdl/config/jam_config.conf",
+    ).map(p => java.nio.file.Paths.get(p).toAbsolutePath).find(Files.isRegularFile(_))
+    confPath shouldBe defined
+    val root = ConfigFactory.parseFile(confPath.get.toFile).resolve()
+    val llm = root.getConfig("llm_chat")
+    val p = confPath.get.toString
+    LlmChatConfig.resolveTextFile(llm, "reply_rules_file", "reply_rules", "fallback", p) should include("静默背景")
+    LlmChatConfig.resolveTextFile(llm, "person_memory_file", "person_memory", "fallback", p) should include("一次性玩梗")
+    LlmChatConfig.resolveTextFile(llm, "event_memory_file", "event_memory", "fallback", p) should include("短摘要")
+    LlmChatConfig.resolveTextFile(llm, "dream_file", "dream", "fallback", p) should include("第一人称短梦")
+  }
 }

@@ -172,4 +172,28 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("早上好呀～")
     built.system should include("不要照抄")
   }
+
+  it should "frame person note and event memory as quiet background and allow custom replyRules" in {
+    val defaultBuilt = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("在干嘛"),
+      botSelfId = 90001L,
+      personNote = Some("喜欢猫"),
+      eventMemory = "1. 聊过天气",
+    )
+    defaultBuilt.system should include("静默背景参考")
+    defaultBuilt.system should include("不要主动翻旧账")
+    defaultBuilt.system should include("优先跟着当前「最近的聊天」整体话题接话")
+
+    val customBuilt = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("在干嘛"),
+      botSelfId = 90001L,
+      replyRules = "- 只用两个字回复",
+    )
+    customBuilt.system should include("只用两个字回复")
+    customBuilt.system should not include "优先跟着当前「最近的聊天」"
+  }
 }
