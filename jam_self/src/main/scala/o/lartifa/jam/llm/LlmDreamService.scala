@@ -20,7 +20,7 @@ class LlmDreamService(
 
   def runNightly(): Task[Unit] = {
     val c = cfg()
-    if (!c.enabled || !c.autoDream || c.apiKey.isBlank) {
+    if (!c.enabled || !c.autoDream || c.resolvedReflectApiKey.isBlank) {
       ZIO.succeed(logger.debug("夜间做梦跳过：未启用或无密钥"))
     } else {
       val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
@@ -52,8 +52,8 @@ class LlmDreamService(
             .complete(
               prompt.system,
               prompt.user,
-              maxTokensOverride = Some(math.max(60, math.min(160, c.maxTokens * 2))),
               webSearch = false,
+              reflect = true,
             )
             .flatMap { raw =>
               val summary = EventMemorySummarize.sanitizeSummary(raw)
@@ -78,8 +78,8 @@ class LlmDreamService(
         .complete(
           prompt.system,
           prompt.user,
-          maxTokensOverride = Some(math.max(80, math.min(220, c.maxTokens * 2))),
           webSearch = false,
+          reflect = true,
         )
         .map(DreamNarrative.sanitizeDream(_))
         .flatMap { dream =>

@@ -11,6 +11,19 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import scala.util.Try
 
+/** 单路 Chat Completions 端点与思考参数。 */
+final case class LlmEndpoint(
+  baseUrl: String,
+  apiKey: String,
+  model: String,
+  temperature: Double,
+  timeoutMs: Int,
+  maxTokens: Int,
+  thinking: Boolean,
+  reasoningEffort: String,
+  thinkingParamStyle: String,
+)
+
 /**
  * SXDL 未命中时的 LLM 闲聊兜底配置（JAM-59）。
  * 默认关闭，避免无密钥时影响现网。
@@ -133,6 +146,24 @@ case class LlmChatConfig(
   eventMemoryPrompt: String = EventMemorySummarize.DefaultPrompt,
   /** 夜间做梦提示；`!R` 时随 dream_file 重读 */
   dreamPrompt: String = DreamNarrative.DefaultPrompt,
+  /** 聊天主力是否开启思考；默认 false 保证快速与短回复预算不被思考吃掉 */
+  thinking: Boolean = false,
+  /** 反思（人物笔记、事件摘要、做梦）专用端点；空则回落到 baseUrl */
+  reflectBaseUrl: String = "",
+  /** 反思专用密钥；空则回落到 apiKey */
+  reflectApiKey: String = "",
+  /** 反思专用模型；空则回落到 model */
+  reflectModel: String = "",
+  /** 反思（记忆整理、做梦）是否开启思考；默认 true */
+  reflectThinking: Boolean = true,
+  /** 反思思考深度：low | medium | high | max */
+  reflectReasoningEffort: String = "low",
+  /** 反思单次最大 token（思考过程计入其中） */
+  reflectMaxTokens: Int = 2048,
+  /** 反思请求超时毫秒 */
+  reflectTimeoutMs: Int = 60000,
+  /** 思考参数风格：auto | deepseek | openai | none */
+  thinkingParamStyle: String = LlmChatConfig.ThinkingStyleAuto,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -144,6 +175,46 @@ case class LlmChatConfig(
   /** 实际请求 embedding 用的密钥（可含 Ollama 占位） */
   def resolvedEmbeddingApiKey: String =
     Option(embeddingApiKey).map(_.trim).filter(_.nonEmpty).getOrElse(apiKey)
+
+  /** 实际请求反思（记忆/做梦）用的根路径（已去尾斜杠） */
+  def resolvedReflectBaseUrl: String = {
+    val raw = Option(reflectBaseUrl).map(_.trim).filter(_.nonEmpty).getOrElse(baseUrl)
+    raw.stripSuffix("/")
+  }
+
+  /** 实际请求反思用的密钥 */
+  def resolvedReflectApiKey: String =
+    Option(reflectApiKey).map(_.trim).filter(_.nonEmpty).getOrElse(apiKey)
+
+  /** 实际请求反思用的模型名 */
+  def resolvedReflectModel: String =
+    Option(reflectModel).map(_.trim).filter(_.nonEmpty).getOrElse(model)
+
+  def chatEndpoint: LlmEndpoint =
+    LlmEndpoint(
+      baseUrl = baseUrl,
+      apiKey = apiKey,
+      model = model,
+      temperature = temperature,
+      timeoutMs = timeoutMs,
+      maxTokens = maxTokens,
+      thinking = thinking,
+      reasoningEffort = "",
+      thinkingParamStyle = thinkingParamStyle,
+    )
+
+  def reflectEndpoint: LlmEndpoint =
+    LlmEndpoint(
+      baseUrl = resolvedReflectBaseUrl,
+      apiKey = resolvedReflectApiKey,
+      model = resolvedReflectModel,
+      temperature = temperature,
+      timeoutMs = reflectTimeoutMs,
+      maxTokens = reflectMaxTokens,
+      thinking = reflectThinking,
+      reasoningEffort = reflectReasoningEffort,
+      thinkingParamStyle = thinkingParamStyle,
+    )
 }
 
 object LlmChatConfig extends Reloadable {
@@ -154,6 +225,26 @@ object LlmChatConfig extends Reloadable {
     Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
       case "newer_approved" | "newer" => ReplyInterruptNewerApproved
       case _                          => ReplyInterruptImmediateOnly
+    }
+
+  val ThinkingStyleAuto: String = "auto"
+  val ThinkingStyleDeepSeek: String = "deepseek"
+  val ThinkingStyleOpenAI: String = "openai"
+  val ThinkingStyleNone: String = "none"
+
+  private[llm] def normalizeThinkingStyle(raw: String): String =
+    Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
+      case "deepseek"     => ThinkingStyleDeepSeek
+      case "openai"       => ThinkingStyleOpenAI
+      case "none" | "off" => ThinkingStyleNone
+      case _              => ThinkingStyleAuto
+    }
+
+  private[llm] def normalizeReasoningEffort(raw: String): String =
+    Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
+      case v @ ("low" | "medium" | "high" | "max" | "minimal" | "xhigh") => v
+      case ""                                                             => ""
+      case _                                                              => "low"
     }
 
   private var _config: Option[LlmChatConfig] = None
@@ -273,6 +364,22 @@ object LlmChatConfig extends Reloadable {
           fileKey = "dream_file",
           inlineKey = "dream",
           defaultText = DreamNarrative.DefaultPrompt,
+        ),
+        thinking = conf.getBooleanOrElse("thinking", default = false),
+        reflectBaseUrl = conf.getStringOrElse("reflect_base_url", "").stripSuffix("/"),
+        reflectApiKey = sys.env
+          .get("JAM_LLM_REFLECT_API_KEY")
+          .filter(_.nonEmpty)
+          .getOrElse(conf.getStringOrElse("reflect_api_key", "")),
+        reflectModel = conf.getStringOrElse("reflect_model", ""),
+        reflectThinking = conf.getBooleanOrElse("reflect_thinking", default = true),
+        reflectReasoningEffort = normalizeReasoningEffort(
+          conf.getStringOrElse("reflect_reasoning_effort", "low"),
+        ),
+        reflectMaxTokens = math.max(64, conf.getIntOrElse("reflect_max_tokens", 2048)),
+        reflectTimeoutMs = math.max(1000, conf.getIntOrElse("reflect_timeout_ms", 60000)),
+        thinkingParamStyle = normalizeThinkingStyle(
+          conf.getStringOrElse("thinking_param_style", ThinkingStyleAuto),
         ),
       ),
     )

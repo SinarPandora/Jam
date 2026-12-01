@@ -19,21 +19,23 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     webSearch: Boolean = false,
     images: List[String] = Nil,
     imageDetail: String = "low",
+    reflect: Boolean = false,
   ): Task[String] =
     ZIO.attemptBlocking {
       val c = cfg()
-      if (c.apiKey.isBlank) throw new IllegalStateException("llm_chat.api_key 未配置")
+      val ep = if (reflect) c.reflectEndpoint else c.chatEndpoint
+      if (ep.apiKey.isBlank) throw new IllegalStateException("llm_chat.api_key 未配置")
       val tokens = maxTokensOverride.map(math.max(16, _)).getOrElse {
-        if (webSearch) math.max(c.maxTokens, 240) else c.maxTokens
+        if (webSearch) math.max(ep.maxTokens, 240) else ep.maxTokens
       }
-      val timeoutMs = if (webSearch) math.max(c.timeoutMs, 45000) else c.timeoutMs
-      val body = compact(render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail)))
+      val timeoutMs = if (webSearch) math.max(ep.timeoutMs, 45000) else ep.timeoutMs
+      val body = compact(render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect)))
       val resp = requests.post(
-        s"${c.baseUrl}/chat/completions",
+        s"${ep.baseUrl}/chat/completions",
         data = body,
         headers = Map(
           "Content-Type" -> "application/json",
-          "Authorization" -> s"Bearer ${c.apiKey}",
+          "Authorization" -> s"Bearer ${ep.apiKey}",
         ),
         readTimeout = timeoutMs,
         connectTimeout = math.min(timeoutMs, 10000),
@@ -45,7 +47,7 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
       extractContent(resp.text())
     }
 
-  /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段） */
+  /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段 / 思考开关） */
   def buildPayload(
     c: LlmChatConfig,
     system: String,
@@ -54,7 +56,9 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
     webSearch: Boolean,
     images: List[String] = Nil,
     imageDetail: String = "low",
+    reflect: Boolean = false,
   ): JValue = {
+    val ep = if (reflect) c.reflectEndpoint else c.chatEndpoint
     val userContent: JValue =
       if (images.isEmpty) JString(user)
       else {
@@ -67,14 +71,17 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
             }
         JArray(parts)
       }
-    val base: JObject =
-      ("model" -> c.model) ~
-        ("temperature" -> c.temperature) ~
+    var base: JObject =
+      ("model" -> ep.model) ~
         ("max_tokens" -> tokens) ~
         ("messages" -> List(
           ("role" -> "system") ~ ("content" -> system),
           ("role" -> "user") ~ ("content" -> userContent),
         ))
+    if (!ep.thinking) {
+      base = base ~ ("temperature" -> ep.temperature)
+    }
+    base = applyThinkingParams(base, ep)
     if (!webSearch) base
     else
       base ~
@@ -83,6 +90,30 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
           ("type" -> "deepseek_read_url"),
         )) ~
         ("safety_check" -> ("level" -> "high"))
+  }
+
+  private def applyThinkingParams(base: JObject, ep: LlmEndpoint): JObject = {
+    val isDeepSeek =
+      ep.baseUrl.toLowerCase.contains("deepseek") || ep.model.toLowerCase.contains("deepseek")
+    val style = ep.thinkingParamStyle match {
+      case LlmChatConfig.ThinkingStyleAuto =>
+        if (isDeepSeek) LlmChatConfig.ThinkingStyleDeepSeek else LlmChatConfig.ThinkingStyleOpenAI
+      case other => other
+    }
+    style match {
+      case LlmChatConfig.ThinkingStyleDeepSeek =>
+        val withToggle = base ~ ("thinking" -> ("type" -> (if (ep.thinking) "enabled" else "disabled")))
+        if (ep.thinking && ep.reasoningEffort.nonEmpty)
+          withToggle ~ ("reasoning_effort" -> ep.reasoningEffort)
+        else withToggle
+      case LlmChatConfig.ThinkingStyleOpenAI =>
+        if (ep.thinking) {
+          val effort = if (ep.reasoningEffort.nonEmpty) ep.reasoningEffort else "low"
+          base ~ ("reasoning_effort" -> effort)
+        } else base
+      case _ =>
+        base
+    }
   }
 
   /** 测试可直接调用的解析入口 */

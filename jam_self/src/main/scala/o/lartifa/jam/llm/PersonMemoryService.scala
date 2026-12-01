@@ -22,7 +22,7 @@ class PersonMemoryService(
    */
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {
     val c = cfg()
-    if (!c.enabled || !c.autoPersonMemory || c.apiKey.isBlank) ZIO.unit
+    if (!c.enabled || !c.autoPersonMemory || c.resolvedReflectApiKey.isBlank) ZIO.unit
     else {
       val line = formatLine(userText, botReply)
       buffer.observe(
@@ -53,8 +53,8 @@ class PersonMemoryService(
         raw <- client.complete(
           prompt.system,
           prompt.user,
-          maxTokensOverride = Some(math.max(80, math.min(220, c.maxTokens * 2))),
           webSearch = false,
+          reflect = true,
         )
         merged = PersonMemoryMerge.sanitizeNote(raw)
         _ <-

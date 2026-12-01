@@ -104,6 +104,81 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     json should include("\"detail\":\"low\"")
   }
 
+  it should "explicitly disable thinking for DeepSeek chat calls and enable it for reflect calls" in {
+    val cfg = clientCfg.copy(
+      baseUrl = "https://api.deepseek.com/v1",
+      model = "deepseek-flash",
+      thinking = false,
+      reflectModel = "deepseek-v4-pro",
+      reflectThinking = true,
+      reflectReasoningEffort = "high",
+    )
+    val chatJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 64, webSearch = false, reflect = false),
+      ),
+    )
+    chatJson should include("\"thinking\":{\"type\":\"disabled\"}")
+    chatJson should include("\"temperature\":0.5")
+    chatJson should include("\"model\":\"deepseek-flash\"")
+
+    val reflectJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", cfg.reflectMaxTokens, webSearch = false, reflect = true),
+      ),
+    )
+    reflectJson should include("\"thinking\":{\"type\":\"enabled\"}")
+    reflectJson should include("\"reasoning_effort\":\"high\"")
+    reflectJson should include("\"model\":\"deepseek-v4-pro\"")
+    reflectJson should include("\"max_tokens\":2048")
+    reflectJson should not include "\"temperature\""
+  }
+
+  it should "use OpenAI reasoning_effort only on thinking calls for non-DeepSeek endpoints in auto mode" in {
+    val cfg = clientCfg.copy(
+      baseUrl = "https://proxy.example.com/v1",
+      model = "gpt-5-mini",
+      thinking = false,
+      reflectThinking = true,
+      reflectReasoningEffort = "low",
+    )
+    val chatJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 64, webSearch = false, reflect = false),
+      ),
+    )
+    chatJson should not include "thinking"
+    chatJson should not include "reasoning_effort"
+
+    val reflectJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", cfg.reflectMaxTokens, webSearch = false, reflect = true),
+      ),
+    )
+    reflectJson should not include "\"thinking\""
+    reflectJson should include("\"reasoning_effort\":\"low\"")
+  }
+
+  "LlmChatConfig reflect endpoints" should "fall back to main chat endpoint when reflect fields empty" in {
+    val cfg = clientCfg.copy(
+      baseUrl = "https://api.deepseek.com/v1",
+      apiKey = "main-key",
+      model = "deepseek-flash",
+    )
+    cfg.resolvedReflectBaseUrl shouldBe "https://api.deepseek.com/v1"
+    cfg.resolvedReflectApiKey shouldBe "main-key"
+    cfg.resolvedReflectModel shouldBe "deepseek-flash"
+
+    val custom = cfg.copy(
+      reflectBaseUrl = "https://reflect.example.com/v1/",
+      reflectApiKey = "reflect-key",
+      reflectModel = "deepseek-v4-pro",
+    )
+    custom.resolvedReflectBaseUrl shouldBe "https://reflect.example.com/v1"
+    custom.resolvedReflectApiKey shouldBe "reflect-key"
+    custom.resolvedReflectModel shouldBe "deepseek-v4-pro"
+  }
+
   private def clientCfg: LlmChatConfig =
     LlmChatConfig(
       enabled = true,
