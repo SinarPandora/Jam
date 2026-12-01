@@ -6,6 +6,8 @@ final case class GateSlot(
   lastSpokeMs: Long = 0L,
   spokeTimesMs: List[Long] = Nil,
   humanSinceSpoke: Int = 0,
+  /** 自上次人类消息以来，静音补话是否已用过 */
+  lullSpoken: Boolean = false,
 )
 
 final class SessionGateState(ref: Ref[Map[String, GateSlot]]) {
@@ -14,7 +16,10 @@ final class SessionGateState(ref: Ref[Map[String, GateSlot]]) {
     ref.get.map(_.getOrElse(chatKey, GateSlot()))
 
   def noteHuman(chatKey: String): UIO[GateSlot] =
-    modify(chatKey)(s => s.copy(humanSinceSpoke = s.humanSinceSpoke + 1))
+    modify(chatKey)(s => s.copy(humanSinceSpoke = s.humanSinceSpoke + 1, lullSpoken = false))
+
+  def markLullSpoken(chatKey: String): UIO[GateSlot] =
+    modify(chatKey)(s => s.copy(lullSpoken = true))
 
   def recordSpoke(chatKey: String, nowMs: Long): UIO[GateSlot] =
     modify(chatKey) { s =>

@@ -25,6 +25,12 @@ case class LlmChatConfig(
   temperature: Double,
   timeoutMs: Int,
   maxTokens: Int,
+  /** 点名 / 私聊 / @ / 带图 时的回复上限 */
+  maxTokensRich: Int = 320,
+  /** 无人说话后再判要不要补一句；0=关闭 */
+  lullMs: Long = 90_000L,
+  /** 接话裁判系统提示；`!R` 时随 reply_judge_file 重读 */
+  replyJudgePrompt: String = ReplyJudge.DefaultPrompt,
   /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
   debounceMs: Int,
   /** @deprecated 闲聊主路径已改用 ReplyGate；保留配置兼容，不再参与决策 */
@@ -146,6 +152,14 @@ object LlmChatConfig extends Reloadable {
           .getOrElse(conf.getStringOrElse("api_key", "")),
         model = conf.getStringOrElse("model", "deepseek-flash"),
         persona = resolvePersona(conf),
+        maxTokensRich = math.max(16, conf.getIntOrElse("max_tokens_rich", 320)),
+        lullMs = math.max(0L, conf.getLongOrElse("lull_ms", 90_000L)),
+        replyJudgePrompt = resolveTextFile(
+          conf,
+          fileKey = "reply_judge_file",
+          inlineKey = "reply_judge",
+          defaultText = ReplyJudge.DefaultPrompt,
+        ),
         contextSize = readMaiBotContextSize(
           conf,
           fallback = math.max(1, conf.getIntOrElse("context_size", 12)),
@@ -260,18 +274,31 @@ object LlmChatConfig extends Reloadable {
    * 优先读 `persona_file`（相对 jam_config.conf 所在目录，或绝对路径），
    * 方便长人设用 markdown 维护，避免 HOCON 多行双引号炸解析。
    */
-  private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String = {
-    val fileRef = conf.getStringOrElse("persona_file", "").trim
+  private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String =
+    resolveTextFile(conf, "persona_file", "persona", DefaultPersona, jamConfigPath)
+
+  /**
+   * 优先读文件（相对 jam_config.conf 所在目录，或绝对路径）。
+   * `LlmChatConfig.reload` 在 `!R` 时调用，因此改文件后再加载即生效。
+   */
+  private[llm] def resolveTextFile(
+    conf: Config,
+    fileKey: String,
+    inlineKey: String,
+    defaultText: String,
+    jamConfigPath: String = BotConfig.jamConfigFile,
+  ): String = {
+    val fileRef = conf.getStringOrElse(fileKey, "").trim
     if (fileRef.nonEmpty) {
       val path = resolvePersonaPath(fileRef, jamConfigPath)
       if (!Files.isRegularFile(path)) {
-        throw ParseFailException(s"llm_chat.persona_file 不存在：$path")
+        throw ParseFailException(s"llm_chat.$fileKey 不存在：$path")
       }
       val text = Files.readString(path, StandardCharsets.UTF_8).trim
-      if (text.isEmpty) throw ParseFailException(s"llm_chat.persona_file 为空：$path")
+      if (text.isEmpty) throw ParseFailException(s"llm_chat.$fileKey 为空：$path")
       text
     } else {
-      conf.getStringOrElse("persona", DefaultPersona)
+      conf.getStringOrElse(inlineKey, defaultText)
     }
   }
 

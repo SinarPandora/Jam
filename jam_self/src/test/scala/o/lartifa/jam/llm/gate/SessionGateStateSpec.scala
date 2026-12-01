@@ -23,4 +23,12 @@ class SessionGateStateSpec extends AnyFlatSpec with Matchers {
     after.lastSpokeMs shouldBe 1000L
     after.spokeTimesMs.head shouldBe 1000L
   }
+
+  it should "allow one lull follow-up until the next human message" in {
+    val st = run(SessionGateState.make)
+    run(st.markLullSpoken("g1"))
+    run(st.get("g1")).lullSpoken shouldBe true
+    run(st.noteHuman("g1"))
+    run(st.get("g1")).lullSpoken shouldBe false
+  }
 }

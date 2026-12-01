@@ -17,6 +17,10 @@ trait ReplyGate {
 
   def recordSpoke(chat: ChatInfo, nowMs: Long): Task[Unit]
 
-  /** 非立即入站计入「自上次开口以来的人类消息」 */
+  /** 人类消息：累计条数，并允许下一轮静音再补一句 */
   def noteHumanMessage(chat: ChatInfo): Task[Unit]
+
+  def lullAlreadySpoken(chat: ChatInfo): Task[Boolean]
+
+  def markLullSpoken(chat: ChatInfo): Task[Unit]
 }
