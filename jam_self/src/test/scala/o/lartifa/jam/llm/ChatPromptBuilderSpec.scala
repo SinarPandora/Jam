@@ -23,14 +23,23 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     ): Unit = ()
   }
 
-  private def record(id: Long, sender: Long, text: String): MessageRecord =
+  private def record(
+    id: Long,
+    sender: Long,
+    text: String,
+    senderName: String = "",
+    messageId: Long = -2L,
+    postType: String = "message",
+  ): MessageRecord =
     MessageRecord(
       id = id,
       message = text,
-      messageId = id,
+      messageId = if (messageId == -2L) id else messageId,
       messageType = MessageType.PRIVATE,
+      postType = postType,
       senderId = sender,
       selfId = 90001L,
+      senderName = senderName,
       timestamp = LocalDateTime.now(),
     )
 
@@ -75,6 +84,24 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should include("用户10001：在吗")
     built.user should include("对方刚说：吃了吗")
     built.user should include("现在，你说：")
+  }
+
+  it should "prefer sender display name and drop placeholders" in {
+    val history = Seq(
+      record(3, 90001L, "LLM闲聊兜底 deadbeef", messageId = -1L, postType = "placeholder"),
+      record(2, 10001L, "在吗", senderName = "喵君"),
+      record(1, 10002L, "路过", senderName = "  "),
+    )
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = history,
+      current = current("吃了吗"),
+      botSelfId = 90001L,
+    )
+    built.user should include("喵君：在吗")
+    built.user should include("用户10002：路过")
+    built.user should not include "LLM闲聊兜底"
+    built.user should not include "deadbeef"
   }
 
   it should "inject event memory block when provided" in {

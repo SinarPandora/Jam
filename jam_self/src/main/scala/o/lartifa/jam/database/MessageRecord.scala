@@ -23,6 +23,8 @@ final case class MessageRecord(
   senderId: Long = 0L,
   groupId: Long = -1L,
   font: Long = 0L,
+  /** 入库时的群名片 / QQ 昵称；旧行可能为空 */
+  senderName: String = "",
   timestamp: LocalDateTime,
 )
 

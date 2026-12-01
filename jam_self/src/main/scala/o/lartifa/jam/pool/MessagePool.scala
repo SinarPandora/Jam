@@ -138,57 +138,65 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
       """.update
     }
 
+  private def displayNameOf(msg: ChatMessage): String =
+    Option(msg.sender).map(_.displayName).map(_.trim).getOrElse("")
+
   private def recordPrivateMessage(msg: PrivateMessage): Task[Int] = {
     val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
+    val name = displayNameOf(msg)
     transactor.connect {
       sql"""
         INSERT INTO message_records
           (message, message_id, message_type, message_sub_type, post_type,
-           raw_message, self_id, sender_id, font)
+           raw_message, self_id, sender_id, font, sender_name)
         VALUES
           (${msg.message}, ${msg.messageId}, ${msg.messageType}, $sub, ${msg.postType},
-           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, ${msg.font})
+           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, ${msg.font}, $name)
       """.update
     }
   }
 
-  private def recordGroupMessage(msg: ChatMessage, groupId: Long): Task[Int] =
+  private def recordGroupMessage(msg: ChatMessage, groupId: Long): Task[Int] = {
+    val name = displayNameOf(msg)
     transactor.connect {
       sql"""
         INSERT INTO message_records
           (message, message_id, message_type, message_sub_type, post_type,
-           raw_message, self_id, sender_id, group_id, font)
+           raw_message, self_id, sender_id, group_id, font, sender_name)
         VALUES
           (${msg.message}, ${msg.messageId}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${msg.postType},
-           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, $groupId, ${msg.font})
+           ${msg.rawMessage}, ${msg.selfId}, ${msg.senderId}, $groupId, ${msg.font}, $name)
       """.update
     }
+  }
 
   private def recordPrivatePlaceholder(msg: PrivateMessage, content: String): Task[Int] = {
     val placeholderMessage = s"$content ${UUID.randomUUID().toString}"
     val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
+    val emptyName = ""
     transactor.connect {
       sql"""
         INSERT INTO message_records
           (message, message_id, message_type, message_sub_type, post_type,
-           raw_message, self_id, sender_id, font)
+           raw_message, self_id, sender_id, font, sender_name)
         VALUES
           ($placeholderMessage, ${-1L}, ${msg.messageType}, $sub, ${"placeholder"},
-           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, ${msg.font})
+           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, ${msg.font}, $emptyName)
       """.update
     }
   }
 
   private def recordGroupPlaceholder(msg: ChatMessage, groupId: Long, content: String): Task[Int] = {
     val placeholderMessage = s"$content ${UUID.randomUUID().toString}"
+    val emptyName = ""
     transactor.connect {
       sql"""
         INSERT INTO message_records
           (message, message_id, message_type, message_sub_type, post_type,
-           raw_message, self_id, sender_id, group_id, font)
+           raw_message, self_id, sender_id, group_id, font, sender_name)
         VALUES
           ($placeholderMessage, ${-1L}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${"placeholder"},
-           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, $groupId, ${msg.font})
+           $placeholderMessage, ${msg.selfId}, ${msg.selfId}, $groupId, ${msg.font}, $emptyName)
       """.update
     }
   }

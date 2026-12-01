@@ -65,13 +65,18 @@ object FocusCoplan {
     else
       ZIO
         .foreach(members) { member =>
-          JamContext.messagePool.lastsForChat(member, perChatLimit, 1).map { rows =>
-            val lines = rows.reverseIterator
-              .map(r => s"用户${r.senderId}：${clip(Option(r.message).getOrElse(""), 120)}")
-              .mkString("\n")
-            if (lines.isEmpty) None
-            else Some(s"[${member.serialize}]\n$lines")
-          }
+          JamContext.messagePool
+            .lastsForChat(member, math.min(80, perChatLimit * 2 + 4), 1)
+            .map { rows =>
+              val lines = ChatPromptBuilder
+                .forPrompt(rows)
+                .take(perChatLimit)
+                .reverseIterator
+                .map(r => ChatPromptBuilder.formatRecord(r, r.selfId))
+                .mkString("\n")
+              if (lines.isEmpty) None
+              else Some(s"[${member.serialize}]\n$lines")
+            }
         }
         .map(_.flatten.mkString("\n\n"))
   }
