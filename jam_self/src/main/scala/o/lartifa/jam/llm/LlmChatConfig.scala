@@ -50,6 +50,16 @@ case class LlmChatConfig(
    * 开启且当前会话在 focus_groups 内时走共规划，不再单聊兜底。
    */
   focusCoplan: Boolean,
+  /**
+   * Embedding 专用 OpenAI 兼容根路径（勿末尾 `/embeddings`）。
+   * 空则回落到 [[baseUrl]]（与闲聊同端点）。
+   */
+  embeddingBaseUrl: String = "",
+  /**
+   * Embedding 专用密钥；Ollama 等可填占位如 `ollama`。
+   * 空则回落到 [[apiKey]]。
+   */
+  embeddingApiKey: String = "",
   /** OpenAI 兼容 embedding 模型名；空则关闭向量召回 */
   embeddingModel: String,
   /** 表达习惯走 pgvector 余弦召回（需 embedding_model + 库内向量） */
@@ -99,7 +109,18 @@ case class LlmChatConfig(
   maiBotGate: GateSettings = GateSettings.MaiBotDefault,
   /** neuron 开口门禁 */
   neuronGate: GateSettings = GateSettings.NeuronDefault,
-)
+) {
+
+  /** 实际请求 embedding 用的根路径（已去尾斜杠） */
+  def resolvedEmbeddingBaseUrl: String = {
+    val raw = Option(embeddingBaseUrl).map(_.trim).filter(_.nonEmpty).getOrElse(baseUrl)
+    raw.stripSuffix("/")
+  }
+
+  /** 实际请求 embedding 用的密钥（可含 Ollama 占位） */
+  def resolvedEmbeddingApiKey: String =
+    Option(embeddingApiKey).map(_.trim).filter(_.nonEmpty).getOrElse(apiKey)
+}
 
 object LlmChatConfig extends Reloadable {
   private var _config: Option[LlmChatConfig] = None
@@ -143,6 +164,11 @@ object LlmChatConfig extends Reloadable {
         focusGroups = readFocusGroups(conf),
         focusContextSize = math.max(0, conf.getIntOrElse("focus_context_size", 6)),
         focusCoplan = conf.getBooleanOrElse("focus_coplan", default = false),
+        embeddingBaseUrl = conf.getStringOrElse("embedding_base_url", "").stripSuffix("/"),
+        embeddingApiKey = sys.env
+          .get("JAM_LLM_EMBEDDING_API_KEY")
+          .filter(_.nonEmpty)
+          .getOrElse(conf.getStringOrElse("embedding_api_key", "")),
         embeddingModel = conf.getStringOrElse("embedding_model", ""),
         useVectorExpression = conf.getBooleanOrElse("use_vector_expression", default = false),
         useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),

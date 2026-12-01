@@ -44,7 +44,7 @@ final class NeuronMemoryEngine(
     val settings = c.neuron
     if (c.embeddingModel.isBlank) {
       ZIO.succeed(logger.debug("neuron 引擎需要 embedding_model，跳过观察"))
-    } else if (c.apiKey.isBlank) ZIO.unit
+    } else if (c.resolvedEmbeddingApiKey.isBlank) ZIO.unit
     else {
       val chat = ChatInfo(event)
       val key = chat.serialize
