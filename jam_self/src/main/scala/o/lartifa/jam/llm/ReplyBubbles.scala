@@ -37,6 +37,64 @@ object ReplyBubbles {
     }
   }
 
+  /** 普通闲聊（非认真思考）分段后相邻两句合并发送的默认概率。 */
+  val DefaultMergeAdjacentProb: Double = 0.35
+  private val MaxMergedSegmentChars: Int = 80
+
+  /**
+   * 闲聊按分割标点切成多句话，并按概率将相邻两句合并发送以增加呼吸感
+   * （括号、引号、书名号、CQ 码等成对符号内部除外）。
+   *
+   * 例：`香菜啊，还行，不讨厌也不至于专门去夹`
+   * 可能产出：
+   * - `["香菜啊，还行", "不讨厌也不至于专门去夹"]`
+   * - `["香菜啊", "还行", "不讨厌也不至于专门去夹"]`
+   * - `["香菜啊", "还行，不讨厌也不至于专门去夹"]`
+   */
+  def splitWithBreathing(
+    raw: String,
+    mergeProb: Double = DefaultMergeAdjacentProb,
+    nextDouble: () => Double = () => scala.util.Random.nextDouble(),
+  ): List[String] = {
+    val src = Option(raw).getOrElse("").trim
+    if (src.isEmpty) Nil
+    else {
+      val protectedMask = computeProtectedMask(src)
+      val candidates = collectSplitPoints(src, protectedMask)
+      val segs = buildSegments(src, candidates)
+      if (segs.size <= 1) {
+        segs.headOption.map(s => sliceTrimmed(src, s.start, s.cutEnd)).filter(_.nonEmpty).toList match {
+          case Nil => List(src)
+          case one => one
+        }
+      } else {
+        val p = math.max(0.0, math.min(1.0, mergeProb))
+        val out = scala.collection.mutable.ListBuffer.empty[String]
+        var idx = 0
+        while (idx < segs.length) {
+          val cur = segs(idx)
+          val canMergeNext =
+            idx + 1 < segs.length &&
+              !cur.isNewlineAfter &&
+              segs(idx + 1).cutEnd - cur.start <= MaxMergedSegmentChars &&
+              p > 0.0 &&
+              (p >= 1.0 || nextDouble() < p)
+          if (canMergeNext) {
+            val merged = sliceTrimmed(src, cur.start, segs(idx + 1).cutEnd)
+            if (merged.nonEmpty) out += merged
+            idx += 2
+          } else {
+            val single = sliceTrimmed(src, cur.start, cur.cutEnd)
+            if (single.nonEmpty) out += single
+            idx += 1
+          }
+        }
+        val res = out.toList
+        if (res.isEmpty) List(src) else res
+      }
+    }
+  }
+
   /**
    * 闲聊按分割标点切成最多两句话发送（括号、引号、书名号、CQ 码等成对符号内部除外）。
    * 找不到合适切点时返回单元素列表。
@@ -72,12 +130,37 @@ object ReplyBubbles {
     }
   }
 
+  private final case class Segment(start: Int, cutEnd: Int, isNewlineAfter: Boolean)
+
   private final case class SplitPoint(
     cutEndExclusive: Int,
     nextStart: Int,
     dropTrailingPunct: Boolean,
     strong: Boolean,
+    isNewline: Boolean = false,
   )
+
+  private def buildSegments(src: String, candidates: List[SplitPoint]): Vector[Segment] = {
+    val out = scala.collection.mutable.ArrayBuffer.empty[Segment]
+    var segStart = 0
+    for (sp <- candidates) {
+      if (sp.cutEndExclusive > segStart) {
+        val piece = sliceTrimmed(src, segStart, sp.cutEndExclusive)
+        if (piece.nonEmpty) {
+          out += Segment(segStart, sp.cutEndExclusive, sp.isNewline)
+        }
+      }
+      segStart = math.max(segStart, sp.nextStart)
+    }
+    if (segStart < src.length && src.substring(segStart).trim.nonEmpty) {
+      out += Segment(segStart, src.length, isNewlineAfter = false)
+    }
+    out.toVector
+  }
+
+  private def sliceTrimmed(src: String, start: Int, end: Int): String =
+    if (start >= end || start < 0 || end > src.length) ""
+    else src.substring(start, end).trim
 
   private def buildLeft(src: String, sp: SplitPoint): String = {
     val rawLeft = src.substring(0, sp.cutEndExclusive).trim
@@ -149,7 +232,7 @@ object ReplyBubbles {
         if (ch == '\n') {
           var j = i + 1
           while (j < s.length && s.charAt(j) == '\n') j += 1
-          out += SplitPoint(cutEndExclusive = i, nextStart = j, dropTrailingPunct = true, strong = true)
+          out += SplitPoint(cutEndExclusive = i, nextStart = j, dropTrailingPunct = true, strong = true, isNewline = true)
           i = j
         } else if (ch == '…' || (ch == '.' && i + 1 < s.length && s.charAt(i + 1) == '.')) {
           var j = i
@@ -188,8 +271,10 @@ object ReplyBubbles {
           if (ch == ',' && prevDigit && nextDigit) {
             i += 1
           } else {
-            out += SplitPoint(cutEndExclusive = i, nextStart = i + 1, dropTrailingPunct = true, strong = false)
-            i += 1
+            var j = i + 1
+            while (j < s.length && "，,、".indexOf(s.charAt(j)) >= 0) j += 1
+            out += SplitPoint(cutEndExclusive = i, nextStart = j, dropTrailingPunct = true, strong = false)
+            i = j
           }
         } else {
           i += 1

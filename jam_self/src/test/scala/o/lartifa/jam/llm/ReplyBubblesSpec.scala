@@ -54,6 +54,38 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.splitInTwo("it's fine，真的没事") shouldBe List("it's fine", "真的没事")
   }
 
+  "ReplyBubbles.splitWithBreathing" should "split by all outer separators and probabilistically merge adjacent pairs" in {
+    val sample = "香菜啊，还行，不讨厌也不至于专门去夹"
+    // 全切分
+    ReplyBubbles.splitWithBreathing(sample, mergeProb = 0.0) shouldBe List(
+      "香菜啊",
+      "还行",
+      "不讨厌也不至于专门去夹",
+    )
+    // 前两段合并
+    ReplyBubbles.splitWithBreathing(sample, mergeProb = 0.35, nextDouble = () => 0.1) shouldBe List(
+      "香菜啊，还行",
+      "不讨厌也不至于专门去夹",
+    )
+    // 第一段独立、后两段合并
+    val seq = Iterator(0.8, 0.1)
+    ReplyBubbles.splitWithBreathing(sample, mergeProb = 0.35, nextDouble = () => seq.next()) shouldBe List(
+      "香菜啊",
+      "还行，不讨厌也不至于专门去夹",
+    )
+    // 成对括号/引号/CQ 码/千分位/小数点保护，且跨换行不合并
+    ReplyBubbles.splitWithBreathing(
+      "今天下雨。他说“别急，慢慢来”，我点点头！",
+      mergeProb = 0.0,
+    ) shouldBe List("今天下雨。", "他说“别急，慢慢来”", "我点点头！")
+    ReplyBubbles.splitWithBreathing(
+      "[CQ:at,qq=123] 价格是3.14元，差不多1,000块吧，反正不便宜",
+      mergeProb = 0.0,
+    ) shouldBe List("[CQ:at,qq=123] 价格是3.14元", "差不多1,000块吧", "反正不便宜")
+    ReplyBubbles.splitWithBreathing("第一行\n第二行", mergeProb = 1.0) shouldBe List("第一行", "第二行")
+    ReplyBubbles.splitWithBreathing("A，，B", mergeProb = 0.0) shouldBe List("A", "B")
+  }
+
   "ReplyBubbles.stripTrailingPunctuation" should "strip ending punctuation while preserving closing parens/quotes" in {
     ReplyBubbles.stripTrailingPunctuation("今天天气不错！") shouldBe "今天天气不错"
     ReplyBubbles.stripTrailingPunctuation("哈哈。") shouldBe "哈哈"

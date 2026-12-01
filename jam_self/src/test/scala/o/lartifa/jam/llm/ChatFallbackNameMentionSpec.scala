@@ -67,12 +67,20 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ) shouldBe Nil
   }
 
-  "ChatFallbackService.formatPlainReply" should "clip to maxChars, split into two, and strip trailing punctuation" in {
+  "ChatFallbackService.formatPlainReply" should "clip to maxChars, split with breathing, and strip trailing punctuation" in {
     ChatFallbackService.formatPlainReply(
       "今天天气真不错！不过我还是想在家里摸鱼。",
       maxChars = 60,
       splitInTwo = true,
+      mergeProb = 0.0,
     ) shouldBe List("今天天气真不错", "不过我还是想在家里摸鱼")
+
+    ChatFallbackService.formatPlainReply(
+      "香菜啊，还行，不讨厌也不至于专门去夹。",
+      maxChars = 60,
+      splitInTwo = true,
+      mergeProb = 0.0,
+    ) shouldBe List("香菜啊", "还行", "不讨厌也不至于专门去夹")
 
     ChatFallbackService.formatPlainReply(
       "今天天气真不错！不过我还是想在家里摸鱼。",
@@ -81,7 +89,7 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ) shouldBe List("今天天气真不错！不过我还是想在家里摸鱼")
 
     val long = "第一句已经说完。第二句稍微凑一点字数好触发六十字符的上限限制然后看看会不会顺利截断成前面那句。"
-    val out = ChatFallbackService.formatPlainReply(long, maxChars = 60, splitInTwo = true)
+    val out = ChatFallbackService.formatPlainReply(long, maxChars = 60, splitInTwo = true, mergeProb = 0.0)
     out.map(_.length).sum should be <= 60
     out.last should not endWith "。"
 
