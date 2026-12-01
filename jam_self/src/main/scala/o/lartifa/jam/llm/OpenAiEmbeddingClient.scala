@@ -15,8 +15,8 @@ class OpenAiEmbeddingClient(cfg: () => LlmChatConfig = () => LlmChatConfig.confi
     val embKey = c.resolvedEmbeddingApiKey
     val embBase = c.resolvedEmbeddingBaseUrl
     if (embKey.isBlank)
-      throw new IllegalStateException("llm_chat.embedding_api_key / api_key 未配置")
-    if (c.embeddingModel.isBlank) throw new IllegalStateException("llm_chat.embedding_model 未配置")
+      throw new IllegalStateException("llm_chat.embedding.api_key / chat.api_key 未配置")
+    if (c.embeddingModel.isBlank) throw new IllegalStateException("llm_chat.embedding.model 未配置")
     val input = Option(text).getOrElse("").take(8000)
     if (input.isBlank) throw new IllegalArgumentException("embedding 输入为空")
     val payload: JValue =

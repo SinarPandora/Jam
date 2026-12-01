@@ -31,7 +31,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     ).map(p => Paths.get(p).toAbsolutePath).find(p => Files.isRegularFile(p))
     path shouldBe defined
     val conf = ConfigFactory.parseFile(path.get.toFile).resolve()
-    val raw = conf.getString("llm_chat.reply_interrupt_mode")
+    val raw = conf.getString("llm_chat.reply.interrupt_mode")
     LlmChatConfig.normalizeReplyInterruptMode(raw) shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
   }
 

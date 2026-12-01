@@ -1,0 +1,210 @@
+package o.lartifa.jam.llm
+
+import com.typesafe.config.ConfigFactory
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import java.nio.file.{Files, Paths}
+
+class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
+
+  "LlmChatConfig.fromRoot" should "parse shipped jam_config.conf across all 8 blocks" in {
+    val confPath = Seq(
+      "jam_self/conf/ssdl/config/jam_config.conf",
+      "conf/ssdl/config/jam_config.conf",
+    ).map(p => Paths.get(p).toAbsolutePath).find(Files.isRegularFile(_))
+    confPath shouldBe defined
+
+    val root = ConfigFactory.parseFile(confPath.get.toFile).resolve()
+    val cfg = LlmChatConfig.fromRoot(root, confPath.get.toString)
+
+    cfg.enabled shouldBe false
+    cfg.baseUrl shouldBe "https://api.deepseek.com/v1"
+    cfg.model shouldBe "deepseek-flash"
+    cfg.thinking shouldBe false
+    cfg.thinkingParamStyle shouldBe LlmChatConfig.ThinkingStyleAuto
+    cfg.contextSize shouldBe 12
+    cfg.maxTokens shouldBe 120
+    cfg.maxTokensRich shouldBe 320
+    cfg.persona should include("机器人")
+    cfg.replyJudgePrompt should include("接话")
+    cfg.replyRulesPrompt should include("静默背景")
+    cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    cfg.visionMaxBytes shouldBe 4 * 1024 * 1024
+    cfg.visionDetail shouldBe "low"
+    cfg.memoryEngine shouldBe "mai_bot"
+    cfg.autoPersonMemory shouldBe true
+    cfg.personMemoryPrompt should include("一次性玩梗")
+    cfg.autoEventMemory shouldBe true
+    cfg.eventMemoryPrompt should include("短摘要")
+    cfg.autoDream shouldBe true
+    cfg.dreamPrompt should include("第一人称短梦")
+    cfg.reflectThinking shouldBe true
+    cfg.reflectReasoningEffort shouldBe "low"
+    cfg.reflectMaxTokens shouldBe 2048
+    cfg.reflectTimeoutMs shouldBe 60000
+    cfg.focusGroups shouldBe Nil
+  }
+
+  it should "read custom values from all nested blocks" in {
+    val hocon =
+      """llm_chat {
+        |  enabled = true
+        |  chat {
+        |    base_url = "https://example.com/v1/"
+        |    api_key = "sk-chat"
+        |    model = "chat-model"
+        |    thinking = true
+        |    thinking_param_style = "openai"
+        |    temperature = 0.6
+        |    timeout_ms = 15000
+        |    max_tokens = 200
+        |    max_tokens_rich = 500
+        |    persona = "测试人设"
+        |    context_size = 20
+        |  }
+        |  reply {
+        |    judge = "测试裁判"
+        |    rules = "测试规矩"
+        |    burst_ms = 500
+        |    attention_ms = 30000
+        |    lull_ms = 60000
+        |    typing_chars_per_sec = 20
+        |    typing_max_ms = 1500
+        |    interrupt_mode = "newer_approved"
+        |    immediate_on_private = false
+        |    immediate_on_at = false
+        |    debounce_ms = 800
+        |  }
+        |  style {
+        |    use_expression = false
+        |    expression_sample_size = 5
+        |    use_jargon = false
+        |    auto_learn_jargon = false
+        |    append_emoji = true
+        |    use_vector_expression = true
+        |    use_vector_emoji = true
+        |    vector_min_score = 0.72
+        |  }
+        |  vision {
+        |    max_bytes = 2097152
+        |    max_side = 1024
+        |    max_count = 2
+        |    detail = "high"
+        |  }
+        |  memory {
+        |    engine = "neuron"
+        |    mai_bot.gate { cooldown_ms = 5000, max_replies_per_min = 6 }
+        |    neuron {
+        |      context_size = 10
+        |      new_topic_min_score = 0.5
+        |      active_time_limit = 40
+        |      activation_keep = 5
+        |      temp_gc_limit = 80
+        |      wall_idle_ms = 600000
+        |      recall_top_k = 15
+        |      max_active = 4
+        |      gate { cooldown_ms = 3000, max_replies_per_min = 7 }
+        |    }
+        |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
+        |    event { enabled = false, batch_size = 12, batch_ms = 120000, inject_limit = 2, prompt = "记事" }
+        |    dream { enabled = false, context_size = 16, prompt = "做梦" }
+        |  }
+        |  reflect {
+        |    base_url = "https://reflect.example.com/v1/"
+        |    api_key = "sk-reflect"
+        |    model = "reflect-model"
+        |    thinking = false
+        |    reasoning_effort = "high"
+        |    max_tokens = 4096
+        |    timeout_ms = 90000
+        |  }
+        |  embedding {
+        |    base_url = "http://127.0.0.1:11434/v1/"
+        |    api_key = "ollama"
+        |    model = "bge-m3"
+        |  }
+        |  focus {
+        |    groups = [["group_1", "private_2"]]
+        |    context_size = 9
+        |    coplan = true
+        |  }
+        |}""".stripMargin
+
+    val cfg = LlmChatConfig.fromRoot(ConfigFactory.parseString(hocon), "/tmp/jam_config.conf")
+
+    cfg.enabled shouldBe true
+    cfg.baseUrl shouldBe "https://example.com/v1"
+    cfg.model shouldBe "chat-model"
+    cfg.thinking shouldBe true
+    cfg.thinkingParamStyle shouldBe LlmChatConfig.ThinkingStyleOpenAI
+    cfg.temperature shouldBe 0.6
+    cfg.timeoutMs shouldBe 15000
+    cfg.maxTokens shouldBe 200
+    cfg.maxTokensRich shouldBe 500
+    cfg.persona shouldBe "测试人设"
+    cfg.contextSize shouldBe 20
+
+    cfg.replyJudgePrompt shouldBe "测试裁判"
+    cfg.replyRulesPrompt shouldBe "测试规矩"
+    cfg.burstMs shouldBe 500L
+    cfg.attentionMs shouldBe 30000L
+    cfg.lullMs shouldBe 60000L
+    cfg.typingCharsPerSec shouldBe 20.0
+    cfg.typingMaxMs shouldBe 1500
+    cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptNewerApproved
+    cfg.immediateOnPrivate shouldBe false
+    cfg.immediateOnAt shouldBe false
+    cfg.debounceMs shouldBe 800
+
+    cfg.useExpression shouldBe false
+    cfg.expressionSampleSize shouldBe 5
+    cfg.useJargon shouldBe false
+    cfg.autoLearnJargon shouldBe false
+    cfg.appendEmoji shouldBe true
+    cfg.useVectorExpression shouldBe true
+    cfg.useVectorEmoji shouldBe true
+    cfg.vectorMinScore shouldBe 0.72
+
+    cfg.visionMaxBytes shouldBe 2097152
+    cfg.visionMaxSide shouldBe 1024
+    cfg.visionMaxCount shouldBe 2
+    cfg.visionDetail shouldBe "high"
+
+    cfg.memoryEngine shouldBe "neuron"
+    cfg.maiBotGate.cooldownMs shouldBe 5000L
+    cfg.maiBotGate.maxRepliesPerMin shouldBe 6
+    cfg.neuron.contextSize shouldBe 10
+    cfg.neuron.newTopicMinScore shouldBe 0.5
+    cfg.neuronGate.cooldownMs shouldBe 3000L
+    cfg.neuronGate.maxRepliesPerMin shouldBe 7
+    cfg.autoPersonMemory shouldBe false
+    cfg.personMemoryBatchSize shouldBe 10
+    cfg.personMemoryBatchMs shouldBe 60000
+    cfg.personMemoryPrompt shouldBe "记人"
+    cfg.autoEventMemory shouldBe false
+    cfg.eventMemoryBatchSize shouldBe 12
+    cfg.eventMemoryBatchMs shouldBe 120000
+    cfg.eventMemoryInjectLimit shouldBe 2
+    cfg.eventMemoryPrompt shouldBe "记事"
+    cfg.autoDream shouldBe false
+    cfg.dreamContextSize shouldBe 16
+    cfg.dreamPrompt shouldBe "做梦"
+
+    cfg.reflectBaseUrl shouldBe "https://reflect.example.com/v1"
+    cfg.reflectApiKey shouldBe "sk-reflect"
+    cfg.reflectModel shouldBe "reflect-model"
+    cfg.reflectThinking shouldBe false
+    cfg.reflectReasoningEffort shouldBe "high"
+    cfg.reflectMaxTokens shouldBe 4096
+    cfg.reflectTimeoutMs shouldBe 90000
+
+    cfg.embeddingBaseUrl shouldBe "http://127.0.0.1:11434/v1"
+    cfg.embeddingApiKey shouldBe "ollama"
+    cfg.embeddingModel shouldBe "bge-m3"
+
+    cfg.focusGroups shouldBe List(List("group_1", "private_2"))
+    cfg.focusContextSize shouldBe 9
+    cfg.focusCoplan shouldBe true
+  }
+}

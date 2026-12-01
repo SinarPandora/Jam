@@ -252,136 +252,156 @@ object LlmChatConfig extends Reloadable {
   def config: LlmChatConfig =
     _config.getOrElse(throw ParseFailException("在配置尚未初始化前获取了 LLM 闲聊配置，是 BUG，请上报"))
 
+  private def sub(conf: Config, path: String): Config =
+    if (conf.hasPath(path)) conf.getConfig(path)
+    else com.typesafe.config.ConfigFactory.empty()
+
   override def reload(): Unit = {
-    val root = DynamicConfigLoader.config
-    val conf: Config =
-      if (root.hasPath("llm_chat")) root.getConfig("llm_chat")
-      else com.typesafe.config.ConfigFactory.empty()
-    _config = Some(
-      LlmChatConfig(
-        enabled = conf.getBooleanOrElse("enabled", default = false),
-        // 默认 DeepSeek OpenAI 兼容根路径；换他家时改 base_url / model 即可
-        baseUrl = conf.getStringOrElse("base_url", "https://api.deepseek.com/v1").stripSuffix("/"),
-        // 生产可用环境变量 JAM_LLM_API_KEY / OPENAI_API_KEY，避免密钥进 SXDL 仓库
-        apiKey = sys.env
-          .get("JAM_LLM_API_KEY")
-          .orElse(sys.env.get("OPENAI_API_KEY"))
-          .filter(_.nonEmpty)
-          .getOrElse(conf.getStringOrElse("api_key", "")),
-        model = conf.getStringOrElse("model", "deepseek-flash"),
-        persona = resolvePersona(conf),
-        maxTokensRich = math.max(16, conf.getIntOrElse("max_tokens_rich", 320)),
-        lullMs = math.max(0L, conf.getLongOrElse("lull_ms", 90_000L)),
-        replyJudgePrompt = resolveTextFile(
-          conf,
-          fileKey = "reply_judge_file",
-          inlineKey = "reply_judge",
-          defaultText = ReplyJudge.DefaultPrompt,
-        ),
-        contextSize = readMaiBotContextSize(
-          conf,
-          fallback = math.max(1, conf.getIntOrElse("context_size", 12)),
-        ),
-        temperature = conf.getDoubleOrElse("temperature", 0.85),
-        timeoutMs = math.max(1000, conf.getIntOrElse("timeout_ms", 20000)),
-        maxTokens = math.max(16, conf.getIntOrElse("max_tokens", 120)),
-        debounceMs = math.max(0, conf.getIntOrElse("debounce_ms", 1200)),
-        replyFrequency = math.max(0, math.min(100, conf.getIntOrElse("reply_frequency", 100))),
-        immediateOnAt = conf.getBooleanOrElse("immediate_on_at", default = true),
-        immediateOnPrivate = conf.getBooleanOrElse("immediate_on_private", default = true),
-        useExpression = conf.getBooleanOrElse("use_expression", default = true),
-        useJargon = conf.getBooleanOrElse("use_jargon", default = true),
-        expressionSampleSize = math.max(0, conf.getIntOrElse("expression_sample_size", 3)),
-        appendEmoji = conf.getBooleanOrElse("append_emoji", default = false),
-        focusGroups = readFocusGroups(conf),
-        focusContextSize = math.max(0, conf.getIntOrElse("focus_context_size", 6)),
-        focusCoplan = conf.getBooleanOrElse("focus_coplan", default = false),
-        embeddingBaseUrl = conf.getStringOrElse("embedding_base_url", "").stripSuffix("/"),
-        embeddingApiKey = sys.env
-          .get("JAM_LLM_EMBEDDING_API_KEY")
-          .filter(_.nonEmpty)
-          .getOrElse(conf.getStringOrElse("embedding_api_key", "")),
-        embeddingModel = conf.getStringOrElse("embedding_model", ""),
-        useVectorExpression = conf.getBooleanOrElse("use_vector_expression", default = false),
-        useVectorEmoji = conf.getBooleanOrElse("use_vector_emoji", default = false),
-        vectorMinScore = math.max(0.0, math.min(1.0, conf.getDoubleOrElse("vector_min_score", 0.35))),
-        autoLearnJargon = conf.getBooleanOrElse("auto_learn_jargon", default = true),
-        visionMaxBytes = math.max(0, conf.getIntOrElse("vision_max_bytes", 4 * 1024 * 1024)),
-        visionMaxSide = math.max(0, conf.getIntOrElse("vision_max_side", 2048)),
-        visionMaxCount = math.max(0, conf.getIntOrElse("vision_max_count", 3)),
-        visionDetail = {
-          val d = conf.getStringOrElse("vision_detail", "low").trim.toLowerCase
-          if (Set("low", "high", "original", "auto").contains(d)) d else "low"
-        },
-        autoPersonMemory = conf.getBooleanOrElse("auto_person_memory", default = true),
-        personMemoryBatchSize = math.max(1, conf.getIntOrElse("person_memory_batch_size", 6)),
-        personMemoryBatchMs = math.max(0, conf.getIntOrElse("person_memory_batch_ms", 180_000)),
-        autoEventMemory = conf.getBooleanOrElse("auto_event_memory", default = true),
-        eventMemoryBatchSize = math.max(1, conf.getIntOrElse("event_memory_batch_size", 8)),
-        eventMemoryBatchMs = math.max(0, conf.getIntOrElse("event_memory_batch_ms", 300_000)),
-        eventMemoryInjectLimit = math.max(0, conf.getIntOrElse("event_memory_inject_limit", 4)),
-        autoDream = conf.getBooleanOrElse("auto_dream", default = true),
-        dreamContextSize = math.max(2, conf.getIntOrElse("dream_context_size", 12)),
-        memoryEngine = readMemoryEngine(conf),
-        neuron = readNeuronSettings(conf),
-        maiBotGate = readGateSettings(
-          if (conf.hasPath("memory.mai_bot.gate")) conf.getConfig("memory.mai_bot.gate")
-          else com.typesafe.config.ConfigFactory.empty(),
-          GateSettings.MaiBotDefault,
-        ),
-        neuronGate = readGateSettings(
-          if (conf.hasPath("memory.neuron.gate")) conf.getConfig("memory.neuron.gate")
-          else com.typesafe.config.ConfigFactory.empty(),
-          GateSettings.NeuronDefault,
-        ),
-        burstMs = math.max(0L, conf.getLongOrElse("burst_ms", 1800L)),
-        attentionMs = math.max(0L, conf.getLongOrElse("attention_ms", 90_000L)),
-        typingCharsPerSec = math.max(1.0, conf.getDoubleOrElse("typing_chars_per_sec", 15.0)),
-        typingMaxMs = math.max(0, conf.getIntOrElse("typing_max_ms", 3000)),
-        replyInterruptMode = normalizeReplyInterruptMode(
-          conf.getStringOrElse("reply_interrupt_mode", ReplyInterruptImmediateOnly),
-        ),
-        replyRulesPrompt = resolveTextFile(
-          conf,
-          fileKey = "reply_rules_file",
-          inlineKey = "reply_rules",
-          defaultText = ChatPromptBuilder.DefaultRules,
-        ),
-        personMemoryPrompt = resolveTextFile(
-          conf,
-          fileKey = "person_memory_file",
-          inlineKey = "person_memory",
-          defaultText = PersonMemoryMerge.DefaultPrompt,
-        ),
-        eventMemoryPrompt = resolveTextFile(
-          conf,
-          fileKey = "event_memory_file",
-          inlineKey = "event_memory",
-          defaultText = EventMemorySummarize.DefaultPrompt,
-        ),
-        dreamPrompt = resolveTextFile(
-          conf,
-          fileKey = "dream_file",
-          inlineKey = "dream",
-          defaultText = DreamNarrative.DefaultPrompt,
-        ),
-        thinking = conf.getBooleanOrElse("thinking", default = false),
-        reflectBaseUrl = conf.getStringOrElse("reflect_base_url", "").stripSuffix("/"),
-        reflectApiKey = sys.env
-          .get("JAM_LLM_REFLECT_API_KEY")
-          .filter(_.nonEmpty)
-          .getOrElse(conf.getStringOrElse("reflect_api_key", "")),
-        reflectModel = conf.getStringOrElse("reflect_model", ""),
-        reflectThinking = conf.getBooleanOrElse("reflect_thinking", default = true),
-        reflectReasoningEffort = normalizeReasoningEffort(
-          conf.getStringOrElse("reflect_reasoning_effort", "low"),
-        ),
-        reflectMaxTokens = math.max(64, conf.getIntOrElse("reflect_max_tokens", 2048)),
-        reflectTimeoutMs = math.max(1000, conf.getIntOrElse("reflect_timeout_ms", 60000)),
-        thinkingParamStyle = normalizeThinkingStyle(
-          conf.getStringOrElse("thinking_param_style", ThinkingStyleAuto),
-        ),
+    _config = Some(fromRoot(DynamicConfigLoader.config))
+  }
+
+  private[llm] def fromRoot(
+    root: Config,
+    jamConfigPath: String = BotConfig.jamConfigFile,
+  ): LlmChatConfig = {
+    val conf: Config = sub(root, "llm_chat")
+    val chat = sub(conf, "chat")
+    val reply = sub(conf, "reply")
+    val style = sub(conf, "style")
+    val vision = sub(conf, "vision")
+    val memory = sub(conf, "memory")
+    val person = sub(memory, "person")
+    val event = sub(memory, "event")
+    val dream = sub(memory, "dream")
+    val reflect = sub(conf, "reflect")
+    val embedding = sub(conf, "embedding")
+    val focus = sub(conf, "focus")
+
+    LlmChatConfig(
+      enabled = conf.getBooleanOrElse("enabled", default = false),
+      // 默认 DeepSeek OpenAI 兼容根路径；换他家时改 chat.base_url / chat.model 即可
+      baseUrl = chat.getStringOrElse("base_url", "https://api.deepseek.com/v1").stripSuffix("/"),
+      // 生产可用环境变量 JAM_LLM_API_KEY / OPENAI_API_KEY，避免密钥进 SXDL 仓库
+      apiKey = sys.env
+        .get("JAM_LLM_API_KEY")
+        .orElse(sys.env.get("OPENAI_API_KEY"))
+        .filter(_.nonEmpty)
+        .getOrElse(chat.getStringOrElse("api_key", "")),
+      model = chat.getStringOrElse("model", "deepseek-flash"),
+      persona = resolvePersona(chat, jamConfigPath),
+      contextSize = readMaiBotContextSize(
+        conf,
+        fallback = math.max(1, chat.getIntOrElse("context_size", 12)),
       ),
+      temperature = chat.getDoubleOrElse("temperature", 0.85),
+      timeoutMs = math.max(1000, chat.getIntOrElse("timeout_ms", 20000)),
+      maxTokens = math.max(16, chat.getIntOrElse("max_tokens", 120)),
+      maxTokensRich = math.max(16, chat.getIntOrElse("max_tokens_rich", 320)),
+      thinking = chat.getBooleanOrElse("thinking", default = false),
+      thinkingParamStyle = normalizeThinkingStyle(
+        chat.getStringOrElse("thinking_param_style", ThinkingStyleAuto),
+      ),
+      replyJudgePrompt = resolveTextFile(
+        reply,
+        fileKey = "judge_file",
+        inlineKey = "judge",
+        defaultText = ReplyJudge.DefaultPrompt,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.reply",
+      ),
+      replyRulesPrompt = resolveTextFile(
+        reply,
+        fileKey = "rules_file",
+        inlineKey = "rules",
+        defaultText = ChatPromptBuilder.DefaultRules,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.reply",
+      ),
+      lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 90_000L)),
+      burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
+      attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
+      typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),
+      typingMaxMs = math.max(0, reply.getIntOrElse("typing_max_ms", 3000)),
+      replyInterruptMode = normalizeReplyInterruptMode(
+        reply.getStringOrElse("interrupt_mode", ReplyInterruptImmediateOnly),
+      ),
+      immediateOnAt = reply.getBooleanOrElse("immediate_on_at", default = true),
+      immediateOnPrivate = reply.getBooleanOrElse("immediate_on_private", default = true),
+      debounceMs = math.max(0, reply.getIntOrElse("debounce_ms", 1200)),
+      replyFrequency = 100,
+      useExpression = style.getBooleanOrElse("use_expression", default = true),
+      expressionSampleSize = math.max(0, style.getIntOrElse("expression_sample_size", 3)),
+      useJargon = style.getBooleanOrElse("use_jargon", default = true),
+      autoLearnJargon = style.getBooleanOrElse("auto_learn_jargon", default = true),
+      appendEmoji = style.getBooleanOrElse("append_emoji", default = false),
+      useVectorExpression = style.getBooleanOrElse("use_vector_expression", default = false),
+      useVectorEmoji = style.getBooleanOrElse("use_vector_emoji", default = false),
+      vectorMinScore = math.max(0.0, math.min(1.0, style.getDoubleOrElse("vector_min_score", 0.35))),
+      visionMaxBytes = math.max(0, vision.getIntOrElse("max_bytes", 4 * 1024 * 1024)),
+      visionMaxSide = math.max(0, vision.getIntOrElse("max_side", 2048)),
+      visionMaxCount = math.max(0, vision.getIntOrElse("max_count", 3)),
+      visionDetail = {
+        val d = vision.getStringOrElse("detail", "low").trim.toLowerCase
+        if (Set("low", "high", "original", "auto").contains(d)) d else "low"
+      },
+      memoryEngine = readMemoryEngine(conf),
+      neuron = readNeuronSettings(conf),
+      maiBotGate = readGateSettings(sub(memory, "mai_bot.gate"), GateSettings.MaiBotDefault),
+      neuronGate = readGateSettings(sub(memory, "neuron.gate"), GateSettings.NeuronDefault),
+      autoPersonMemory = person.getBooleanOrElse("enabled", default = true),
+      personMemoryBatchSize = math.max(1, person.getIntOrElse("batch_size", 6)),
+      personMemoryBatchMs = math.max(0, person.getIntOrElse("batch_ms", 180_000)),
+      personMemoryPrompt = resolveTextFile(
+        person,
+        fileKey = "file",
+        inlineKey = "prompt",
+        defaultText = PersonMemoryMerge.DefaultPrompt,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.memory.person",
+      ),
+      autoEventMemory = event.getBooleanOrElse("enabled", default = true),
+      eventMemoryBatchSize = math.max(1, event.getIntOrElse("batch_size", 8)),
+      eventMemoryBatchMs = math.max(0, event.getIntOrElse("batch_ms", 300_000)),
+      eventMemoryInjectLimit = math.max(0, event.getIntOrElse("inject_limit", 4)),
+      eventMemoryPrompt = resolveTextFile(
+        event,
+        fileKey = "file",
+        inlineKey = "prompt",
+        defaultText = EventMemorySummarize.DefaultPrompt,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.memory.event",
+      ),
+      autoDream = dream.getBooleanOrElse("enabled", default = true),
+      dreamContextSize = math.max(2, dream.getIntOrElse("context_size", 12)),
+      dreamPrompt = resolveTextFile(
+        dream,
+        fileKey = "file",
+        inlineKey = "prompt",
+        defaultText = DreamNarrative.DefaultPrompt,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.memory.dream",
+      ),
+      reflectBaseUrl = reflect.getStringOrElse("base_url", "").stripSuffix("/"),
+      reflectApiKey = sys.env
+        .get("JAM_LLM_REFLECT_API_KEY")
+        .filter(_.nonEmpty)
+        .getOrElse(reflect.getStringOrElse("api_key", "")),
+      reflectModel = reflect.getStringOrElse("model", ""),
+      reflectThinking = reflect.getBooleanOrElse("thinking", default = true),
+      reflectReasoningEffort = normalizeReasoningEffort(
+        reflect.getStringOrElse("reasoning_effort", "low"),
+      ),
+      reflectMaxTokens = math.max(64, reflect.getIntOrElse("max_tokens", 2048)),
+      reflectTimeoutMs = math.max(1000, reflect.getIntOrElse("timeout_ms", 60000)),
+      embeddingBaseUrl = embedding.getStringOrElse("base_url", "").stripSuffix("/"),
+      embeddingApiKey = sys.env
+        .get("JAM_LLM_EMBEDDING_API_KEY")
+        .filter(_.nonEmpty)
+        .getOrElse(embedding.getStringOrElse("api_key", "")),
+      embeddingModel = embedding.getStringOrElse("model", ""),
+      focusGroups = readFocusGroups(focus),
+      focusContextSize = math.max(0, focus.getIntOrElse("context_size", 6)),
+      focusCoplan = focus.getBooleanOrElse("coplan", default = false),
     )
   }
 
@@ -389,15 +409,14 @@ object LlmChatConfig extends Reloadable {
     GateSettings(
       cooldownMs = math.max(0L, g.getLongOrElse("cooldown_ms", defaults.cooldownMs)),
       maxRepliesPerMin = math.max(1, g.getIntOrElse("max_replies_per_min", defaults.maxRepliesPerMin)),
-      silenceHumanMsgs = math.max(1, g.getIntOrElse("silence_human_msgs", defaults.silenceHumanMsgs)),
-      useWeakRelevance = g.getBooleanOrElse("use_weak_relevance", defaults.useWeakRelevance),
-      useNeuronRelevance = g.getBooleanOrElse("use_neuron_relevance", defaults.useNeuronRelevance),
+      silenceHumanMsgs = defaults.silenceHumanMsgs,
+      useWeakRelevance = defaults.useWeakRelevance,
+      useNeuronRelevance = defaults.useNeuronRelevance,
     )
 
   private[llm] def readMemoryEngine(conf: Config): String = {
     val raw =
       if (conf.hasPath("memory.engine")) conf.getString("memory.engine")
-      else if (conf.hasPath("memory_engine")) conf.getString("memory_engine")
       else "mai_bot"
     val n = raw.trim.toLowerCase
     n match {
@@ -415,9 +434,7 @@ object LlmChatConfig extends Reloadable {
   }
 
   private def readNeuronSettings(conf: Config): NeuronMemorySettings = {
-    val n =
-      if (conf.hasPath("memory.neuron")) conf.getConfig("memory.neuron")
-      else com.typesafe.config.ConfigFactory.empty()
+    val n = sub(conf, "memory.neuron")
     NeuronMemorySettings(
       contextSize = math.max(1, n.getIntOrElse("context_size", 8)),
       newTopicMinScore =
@@ -440,7 +457,7 @@ object LlmChatConfig extends Reloadable {
    * 方便长人设放在旁边的 txt 里，避免 HOCON 多行双引号炸解析。
    */
   private[llm] def resolvePersona(conf: Config, jamConfigPath: String = BotConfig.jamConfigFile): String =
-    resolveTextFile(conf, "persona_file", "persona", DefaultPersona, jamConfigPath)
+    resolveTextFile(conf, "persona_file", "persona", DefaultPersona, jamConfigPath, "llm_chat.chat")
 
   /**
    * 优先读文件（相对 jam_config.conf 所在目录，或绝对路径）。
@@ -452,15 +469,16 @@ object LlmChatConfig extends Reloadable {
     inlineKey: String,
     defaultText: String,
     jamConfigPath: String = BotConfig.jamConfigFile,
+    scopePrefix: String = "llm_chat",
   ): String = {
     val fileRef = conf.getStringOrElse(fileKey, "").trim
     if (fileRef.nonEmpty) {
       val path = resolvePersonaPath(fileRef, jamConfigPath)
       if (!Files.isRegularFile(path)) {
-        throw ParseFailException(s"llm_chat.$fileKey 不存在：$path")
+        throw ParseFailException(s"$scopePrefix.$fileKey 不存在：$path")
       }
       val text = Files.readString(path, StandardCharsets.UTF_8).trim
-      if (text.isEmpty) throw ParseFailException(s"llm_chat.$fileKey 为空：$path")
+      if (text.isEmpty) throw ParseFailException(s"$scopePrefix.$fileKey 为空：$path")
       text
     } else {
       conf.getStringOrElse(inlineKey, defaultText)
@@ -477,12 +495,12 @@ object LlmChatConfig extends Reloadable {
     }
   }
 
-  private def readFocusGroups(conf: Config): List[List[String]] = {
+  private def readFocusGroups(focus: Config): List[List[String]] = {
     import scala.jdk.CollectionConverters.*
-    if (!conf.hasPath("focus_groups")) Nil
+    if (!focus.hasPath("groups")) Nil
     else
-      conf
-        .getList("focus_groups")
+      focus
+        .getList("groups")
         .asScala
         .toList
         .flatMap { v =>

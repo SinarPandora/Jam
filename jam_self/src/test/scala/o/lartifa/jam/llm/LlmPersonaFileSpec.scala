@@ -41,9 +41,9 @@ class LlmPersonaFileSpec extends AnyFlatSpec with Matchers {
     val root = ConfigFactory.parseFile(confPath.get.toFile).resolve()
     val llm = root.getConfig("llm_chat")
     val p = confPath.get.toString
-    LlmChatConfig.resolveTextFile(llm, "reply_rules_file", "reply_rules", "fallback", p) should include("静默背景")
-    LlmChatConfig.resolveTextFile(llm, "person_memory_file", "person_memory", "fallback", p) should include("一次性玩梗")
-    LlmChatConfig.resolveTextFile(llm, "event_memory_file", "event_memory", "fallback", p) should include("短摘要")
-    LlmChatConfig.resolveTextFile(llm, "dream_file", "dream", "fallback", p) should include("第一人称短梦")
+    LlmChatConfig.resolveTextFile(llm.getConfig("reply"), "rules_file", "rules", "fallback", p) should include("静默背景")
+    LlmChatConfig.resolveTextFile(llm.getConfig("memory.person"), "file", "prompt", "fallback", p) should include("一次性玩梗")
+    LlmChatConfig.resolveTextFile(llm.getConfig("memory.event"), "file", "prompt", "fallback", p) should include("短摘要")
+    LlmChatConfig.resolveTextFile(llm.getConfig("memory.dream"), "file", "prompt", "fallback", p) should include("第一人称短梦")
   }
 }
