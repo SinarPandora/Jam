@@ -46,7 +46,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.reflectReasoningEffort shouldBe "high"
     cfg.reflectMaxTokens shouldBe 4096
     cfg.reflectTimeoutMs shouldBe 90000
-    cfg.maxChars shouldBe 80
+    cfg.maxChars shouldBe 60
     cfg.maxCharsRich shouldBe 160
     cfg.thinkCooldownMs shouldBe 120_000L
     cfg.splitReplyInTwo shouldBe true
@@ -67,6 +67,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    timeout_ms = 15000
         |    max_tokens = 200
         |    max_tokens_rich = 500
+        |    max_chars = 45
+        |    max_chars_rich = 220
         |    persona = "测试人设"
         |    context_size = 20
         |  }
@@ -151,6 +153,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.timeoutMs shouldBe 15000
     cfg.maxTokens shouldBe 200
     cfg.maxTokensRich shouldBe 500
+    cfg.maxChars shouldBe 45
+    cfg.maxCharsRich shouldBe 220
     cfg.persona shouldBe "测试人设"
     cfg.contextSize shouldBe 20
 

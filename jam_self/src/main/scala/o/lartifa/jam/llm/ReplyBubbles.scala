@@ -16,6 +16,27 @@ object ReplyBubbles {
     else pack(splitSentences(cleaned))
   }
 
+  /** 普通闲聊（非认真思考）允许剥除的句末标点（保留右括号、右引号、CQ 码 `]` 等闭合符号）。 */
+  private val TrailingPunctChars: Set[Char] = Set(
+    '。', '.', '，', ',', '、', '；', ';', '：', ':', '？', '?', '！', '!', '…', '～', '~', '—',
+  )
+
+  /**
+   * 去掉普通闲聊单条消息结尾的标点符号（例如 `。！？，；…～`）。
+   * 若整条消息全是标点导致剥完为空，保留原文避免丢消息。
+   */
+  def stripTrailingPunctuation(raw: String): String = {
+    val src = Option(raw).getOrElse("").trim
+    if (src.isEmpty) ""
+    else {
+      var end = src.length
+      while (end > 0 && (TrailingPunctChars.contains(src.charAt(end - 1)) || src.charAt(end - 1).isWhitespace)) {
+        end -= 1
+      }
+      if (end <= 0) src else src.substring(0, end)
+    }
+  }
+
   /**
    * 闲聊按分割标点切成最多两句话发送（括号、引号、书名号、CQ 码等成对符号内部除外）。
    * 找不到合适切点时返回单元素列表。

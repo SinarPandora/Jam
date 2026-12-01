@@ -543,12 +543,7 @@ class ChatFallbackService(
       )
       parts =
         if (deepThink) ReplyBubbles.bubbles(reply)
-        else {
-          val one = sanitizeReply(reply, charBudget)
-          if (one.isEmpty) Nil
-          else if (c.splitReplyInTwo) ReplyBubbles.splitInTwo(one)
-          else List(one)
-        }
+        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo)
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
@@ -714,17 +709,6 @@ class ChatFallbackService(
             SemanticEmojiPool.shared.pickForText(cleaned)
         }
     } else SemanticEmojiPool.shared.pickForText(cleaned)
-
-  private def sanitizeReply(raw: String, maxChars: Int): String = {
-    val body =
-      raw
-        .linesIterator
-        .map(_.trim)
-        .filter(_.nonEmpty)
-        .take(4)
-        .mkString("\n")
-    ReplyBubbles.clipAtSentence(body, maxChars)
-  }
 }
 
 object ChatFallbackService {
@@ -740,6 +724,24 @@ object ChatFallbackService {
     val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
     if (name.isEmpty) false
     else Option(message).exists(_.contains(name))
+  }
+
+  /** 普通闲聊回复后处理：整理空白 → 按 maxChars 截断 → 可选切两句 → 去掉每句结尾标点。 */
+  def formatPlainReply(raw: String, maxChars: Int, splitInTwo: Boolean): List[String] = {
+    val body =
+      Option(raw)
+        .getOrElse("")
+        .linesIterator
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .take(4)
+        .mkString("\n")
+    val one = ReplyBubbles.clipAtSentence(body, maxChars)
+    if (one.isEmpty) Nil
+    else {
+      val parts = if (splitInTwo) ReplyBubbles.splitInTwo(one) else List(one)
+      parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
+    }
   }
 
   /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索至少 max(maxTokensRich, 240)。 */

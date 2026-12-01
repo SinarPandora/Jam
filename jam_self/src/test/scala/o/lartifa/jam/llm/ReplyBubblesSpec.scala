@@ -53,4 +53,17 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.splitInTwo("就这一句没法切") shouldBe List("就这一句没法切")
     ReplyBubbles.splitInTwo("it's fine，真的没事") shouldBe List("it's fine", "真的没事")
   }
+
+  "ReplyBubbles.stripTrailingPunctuation" should "strip ending punctuation while preserving closing parens/quotes" in {
+    ReplyBubbles.stripTrailingPunctuation("今天天气不错！") shouldBe "今天天气不错"
+    ReplyBubbles.stripTrailingPunctuation("哈哈。") shouldBe "哈哈"
+    ReplyBubbles.stripTrailingPunctuation("真的吗？？") shouldBe "真的吗"
+    ReplyBubbles.stripTrailingPunctuation("好吧……") shouldBe "好吧"
+    ReplyBubbles.stripTrailingPunctuation("他说“别急”。") shouldBe "他说“别急”"
+    ReplyBubbles.stripTrailingPunctuation("他说“别急。”") shouldBe "他说“别急。”"
+    ReplyBubbles.stripTrailingPunctuation("（小声）") shouldBe "（小声）"
+    ReplyBubbles.stripTrailingPunctuation("100%") shouldBe "100%"
+    ReplyBubbles.stripTrailingPunctuation("……") shouldBe "……"
+    ReplyBubbles.stripTrailingPunctuation("   ") shouldBe ""
+  }
 }
