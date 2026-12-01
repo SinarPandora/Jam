@@ -123,6 +123,8 @@ case class LlmChatConfig(
   typingCharsPerSec: Double = 15.0,
   /** 按字数延迟的上限（毫秒） */
   typingMaxMs: Int = 3000,
+  /** 正在生成或打字等待时遇到新消息的处理策略：immediate_only | newer_approved */
+  replyInterruptMode: String = LlmChatConfig.ReplyInterruptImmediateOnly,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -137,6 +139,15 @@ case class LlmChatConfig(
 }
 
 object LlmChatConfig extends Reloadable {
+  val ReplyInterruptImmediateOnly: String = "immediate_only"
+  val ReplyInterruptNewerApproved: String = "newer_approved"
+
+  private[llm] def normalizeReplyInterruptMode(raw: String): String =
+    Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
+      case "newer_approved" | "newer" => ReplyInterruptNewerApproved
+      case _                          => ReplyInterruptImmediateOnly
+    }
+
   private var _config: Option[LlmChatConfig] = None
 
   def config: LlmChatConfig =
@@ -228,6 +239,9 @@ object LlmChatConfig extends Reloadable {
         attentionMs = math.max(0L, conf.getLongOrElse("attention_ms", 90_000L)),
         typingCharsPerSec = math.max(1.0, conf.getDoubleOrElse("typing_chars_per_sec", 15.0)),
         typingMaxMs = math.max(0, conf.getIntOrElse("typing_max_ms", 3000)),
+        replyInterruptMode = normalizeReplyInterruptMode(
+          conf.getStringOrElse("reply_interrupt_mode", ReplyInterruptImmediateOnly),
+        ),
       ),
     )
   }

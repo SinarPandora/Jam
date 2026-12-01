@@ -1,0 +1,221 @@
+package o.lartifa.jam.llm
+
+import com.typesafe.config.ConfigFactory
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+
+import java.nio.file.{Files, Paths}
+import java.util.concurrent.CopyOnWriteArrayList
+import scala.jdk.CollectionConverters.*
+
+class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
+
+  private def run[A](task: Task[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
+    }
+
+  "LlmChatConfig.normalizeReplyInterruptMode" should "default unknown values to immediate_only" in {
+    LlmChatConfig.normalizeReplyInterruptMode("") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    LlmChatConfig.normalizeReplyInterruptMode("unknown") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    LlmChatConfig.normalizeReplyInterruptMode("immediate_only") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    LlmChatConfig.normalizeReplyInterruptMode("NEWER_APPROVED") shouldBe LlmChatConfig.ReplyInterruptNewerApproved
+    LlmChatConfig.normalizeReplyInterruptMode(" newer ") shouldBe LlmChatConfig.ReplyInterruptNewerApproved
+  }
+
+  it should "parse reply_interrupt_mode from jam_config.conf as immediate_only by default" in {
+    val path = Seq(
+      "jam_self/conf/ssdl/config/jam_config.conf",
+      "conf/ssdl/config/jam_config.conf",
+    ).map(p => Paths.get(p).toAbsolutePath).find(p => Files.isRegularFile(p))
+    path shouldBe defined
+    val conf = ConfigFactory.parseFile(path.get.toFile).resolve()
+    val raw = conf.getString("llm_chat.reply_interrupt_mode")
+    LlmChatConfig.normalizeReplyInterruptMode(raw) shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+  }
+
+  "ReplyCoordinator (immediate_only)" should "keep an approved reply alive when chatter arrives" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val sent = new CopyOnWriteArrayList[String]()
+    val chat = "group_100"
+
+    run {
+      for {
+        token <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ = token shouldBe defined
+        _ <- coord
+          .runWithRelease(chat, token) { handoff =>
+            handoff.scheduleSend(debouncer, 100L) {
+              ZIO.when(coord.stillCurrent(chat, token))(ZIO.succeed(sent.add("reply-1"))).unit
+            }
+          }
+          .forkDaemon
+        _ <- ZIO.sleep(Duration.fromMillis(20))
+        _ <- coord.noteHuman(chat)
+        _ <- coord.noteHuman(chat)
+        _ <- ZIO.sleep(Duration.fromMillis(140))
+      } yield ()
+    }
+
+    sent.asScala.toList shouldBe List("reply-1")
+    run(coord.isBusy(chat)) shouldBe false
+  }
+
+  it should "refuse a second normal reply while the first is generating or typing" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val sent = new CopyOnWriteArrayList[String]()
+    val chat = "group_101"
+
+    val (secondDuringGen, secondDuringTyping, afterDone) = run {
+      for {
+        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ = t1 shouldBe defined
+        busyInside <- coord.isBusy(chat)
+        _ = busyInside shouldBe true
+        // 阶段一：还在生成中
+        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        // 阶段二：进入打字等待中
+        _ <- coord.runWithRelease(chat, t1) { handoff =>
+          handoff.scheduleSend(debouncer, 100L) {
+            ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("reply-1"))).unit
+          }
+        }
+        t3 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ <- ZIO.sleep(Duration.fromMillis(140))
+        t4 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ <- coord.releaseActive(chat, t4)
+      } yield (t2, t3, t4)
+    }
+
+    secondDuringGen shouldBe None
+    secondDuringTyping shouldBe None
+    afterDone shouldBe defined
+    sent.asScala.toList shouldBe List("reply-1")
+    run(coord.isBusy(chat)) shouldBe false
+  }
+
+  it should "release busy slot when generation ends without scheduling send" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val chat = "group_102"
+
+    run {
+      for {
+        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ <- coord.runWithRelease(chat, t1)(_ => ZIO.fail(new RuntimeException("boom"))).ignore
+        busy <- coord.isBusy(chat)
+        _ = busy shouldBe false
+        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ = t2 shouldBe defined
+        _ <- coord.releaseActive(chat, t2)
+      } yield ()
+    }
+
+    run(coord.isBusy(chat)) shouldBe false
+  }
+
+  it should "let immediate (@/DM/name) interrupt a pending normal reply" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val sent = new CopyOnWriteArrayList[String]()
+    val chat = "group_103"
+
+    run {
+      for {
+        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ <- coord.runWithRelease(chat, t1) { handoff =>
+          handoff.scheduleSend(debouncer, 150L) {
+            ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("stale"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(20))
+        imm <- coord.beginImmediate(chat)
+        _ <- coord.runWithRelease(chat, Some(imm)) { handoff =>
+          handoff.scheduleSend(debouncer, 0L) {
+            ZIO.when(coord.stillCurrent(chat, Some(imm)))(ZIO.succeed(sent.add("immediate"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(180))
+      } yield ()
+    }
+
+    sent.asScala.toList shouldBe List("immediate")
+    run(coord.isBusy(chat)) shouldBe false
+  }
+
+  "ReplyCoordinator (newer_approved)" should "supersede an unsent reply only when a newer reply is approved" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val sent = new CopyOnWriteArrayList[String]()
+    val chat = "group_104"
+
+    run {
+      for {
+        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved)
+        _ <- coord.runWithRelease(chat, t1) { handoff =>
+          handoff.scheduleSend(debouncer, 150L) {
+            ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("first"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(20))
+        // 纯路人插话（未被裁判通过）不打断
+        _ <- coord.noteHuman(chat)
+        _ = coord.stillCurrent(chat, t1) shouldBe true
+        // 新的已通过裁判的回复才顶掉上一句
+        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved)
+        _ = t2 shouldBe defined
+        _ <- coord.runWithRelease(chat, t2) { handoff =>
+          handoff.scheduleSend(debouncer, 20L) {
+            ZIO.when(coord.stillCurrent(chat, t2))(ZIO.succeed(sent.add("second"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(180))
+      } yield ()
+    }
+
+    sent.asScala.toList shouldBe List("second")
+    run(coord.isBusy(chat)) shouldBe false
+  }
+
+  "ReplyCoordinator (lull)" should "abort lull and free busy slot when any human message arrives" in {
+    val debouncer = new ChatDebouncer()
+    val coord = new ReplyCoordinator(debouncer)
+    val sent = new CopyOnWriteArrayList[String]()
+    val chat = "group_105"
+
+    val (lateLull, normalAfterHuman) = run {
+      for {
+        snap1 <- coord.snapshotForLull(chat)
+        _ <- coord.noteHuman(chat)
+        deniedLull <- coord.tryBeginLull(chat, snap1._1, snap1._2)
+        snap2 <- coord.snapshotForLull(chat)
+        lullTok <- coord.tryBeginLull(chat, snap2._1, snap2._2)
+        _ = lullTok shouldBe defined
+        _ <- coord.runWithRelease(chat, lullTok) { handoff =>
+          handoff.scheduleSend(debouncer, 150L) {
+            ZIO.when(coord.stillCurrent(chat, lullTok))(ZIO.succeed(sent.add("lull"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(20))
+        _ <- coord.noteHuman(chat)
+        busyAfterHuman <- coord.isBusy(chat)
+        _ = busyAfterHuman shouldBe false
+        norm <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        _ <- coord.runWithRelease(chat, norm) { handoff =>
+          handoff.scheduleSend(debouncer, 10L) {
+            ZIO.when(coord.stillCurrent(chat, norm))(ZIO.succeed(sent.add("normal"))).unit
+          }
+        }
+        _ <- ZIO.sleep(Duration.fromMillis(180))
+      } yield (deniedLull, norm)
+    }
+
+    lateLull shouldBe None
+    normalAfterHuman shouldBe defined
+    sent.asScala.toList shouldBe List("normal")
+    run(coord.isBusy(chat)) shouldBe false
+  }
+}
