@@ -73,7 +73,10 @@ class ChatFallbackService(
                     }
                 }
             }
-        decided *> armLull(event, chat, c)
+        // Die / NoClassDefFoundError 等不会进 catchAll；缺类时旧逻辑会整段静默
+        (decided *> armLull(event, chat, c)).catchAllCause { cause =>
+          ZIO.succeed(logger.warning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}"))
+        }
       }
     }
   }
@@ -204,8 +207,8 @@ class ChatFallbackService(
               handoff = Some(handoff),
             )
         }
-        .catchAll { err =>
-          ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+        .catchAllCause { cause =>
+          ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${cause.prettyPrint.take(800)}"))
         }
     debouncer.schedule(workKey, 0L)(work)
   }
