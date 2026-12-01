@@ -1,0 +1,26 @@
+package o.lartifa.jam.llm.gate
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.{Runtime, Unsafe}
+
+class SessionGateStateSpec extends AnyFlatSpec with Matchers {
+
+  private def run[A](io: zio.UIO[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(io).getOrThrowFiberFailure()
+    }
+
+  "SessionGateState" should "count humans and reset on spoke" in {
+    val st = run(SessionGateState.make)
+    run(st.noteHuman("g1"))
+    run(st.noteHuman("g1"))
+    val mid = run(st.get("g1"))
+    mid.humanSinceSpoke shouldBe 2
+    run(st.recordSpoke("g1", 1000L))
+    val after = run(st.get("g1"))
+    after.humanSinceSpoke shouldBe 0
+    after.lastSpokeMs shouldBe 1000L
+    after.spokeTimesMs.head shouldBe 1000L
+  }
+}

@@ -5,11 +5,10 @@ import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
+import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonNotesPool, SemanticEmojiPool}
 import zio.{Task, ZIO}
-
-import java.security.SecureRandom
 
 /**
  * LLM 闲聊：未命中兜底 + SXDL 软命中改写（含防抖 / Focus 共规划）。
@@ -21,7 +20,7 @@ class ChatFallbackService(
   debouncer: ChatDebouncer = ChatDebouncer.shared,
   personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
-  random: SecureRandom = new SecureRandom(),
+  replyGate: () => ReplyGate = () => ReplyGates.current(),
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[ChatFallbackService])
@@ -42,23 +41,28 @@ class ChatFallbackService(
         val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
         val debounceKey = if (members.sizeIs >= 2) FocusGroups.scopeKey(members) else chat.serialize
         val immediate = shouldReplyImmediately(event, c)
-        if (!immediate && !passFrequency(c.replyFrequency)) {
-          ZIO.succeed(logger.debug("LLM 闲聊受 reply_frequency 影响被跳过"))
-        } else {
-          val delay = if (immediate) 0L else c.debounceMs.toLong
-          val work =
-            (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
-             else runReply(event, c, sxdlReference = "")).catchAll { err =>
-              ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
-            }
-          debouncer.schedule(debounceKey, delay)(work)
+        val nowMs = System.currentTimeMillis()
+        val gate: Task[GateDecision] =
+          if (immediate) ZIO.succeed(Engage)
+          else replyGate().noteHumanMessage(chat) *> replyGate().decide(event, chat, nowMs)
+        gate.flatMap {
+          case Skip(reason) =>
+            ZIO.succeed(logger.debug(s"LLM 闲聊门禁跳过：$reason"))
+          case Engage =>
+            val delay = if (immediate) 0L else c.debounceMs.toLong
+            val work =
+              (if (members.sizeIs >= 2) runFocusCoplan(event, chat, members, c)
+               else runReply(event, c, sxdlReference = "")).catchAll { err =>
+                ZIO.succeed(logger.warning(s"LLM 闲聊兜底失败：${err.getMessage}"))
+              }
+            debouncer.schedule(debounceKey, delay)(work)
         }
       }
     }
   }
 
   /**
-   * SXDL 软命中改写：不过 reply_frequency，仍防抖；参考为空时由调用方静默。
+   * SXDL 软命中改写：不过 ReplyGate，仍防抖；参考为空时由调用方静默。
    */
   def maybeRewriteFromSxdl(event: ChatMessage, references: List[String]): Task[Unit] = {
     val ref = references.map(_.trim).filter(_.nonEmpty).mkString("\n")
@@ -84,9 +88,6 @@ class ChatFallbackService(
 
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
     ChatFallbackService.isImmediateTrigger(event, c)
-
-  private def passFrequency(frequency: Int): Boolean =
-    frequency >= 100 || (frequency > 0 && random.nextInt(100) < frequency)
 
   private def runFocusCoplan(
     event: ChatMessage,
@@ -127,7 +128,9 @@ class ChatFallbackService(
       _ <-
         if (actions.isEmpty)
           ZIO.succeed(logger.debug("Focus 共规划无动作，跳过发送"))
-        else FocusCoplan.deliver(actions, event)
+        else
+          FocusCoplan.deliver(actions, event) *>
+            replyGate().recordSpoke(chat, System.currentTimeMillis())
     } yield ()
   }
 
@@ -201,6 +204,7 @@ class ChatFallbackService(
         else
           ZIO.attempt(event.respond(outbound)).unit *>
             JamContext.messagePool.recordAPlaceholder(event, placeholder).unit *>
+            replyGate().recordSpoke(chat, System.currentTimeMillis()) *>
             PersonMemoryService.shared
               .observeAfterReply(event, justSaid, cleaned)
               .catchAll { err =>
@@ -293,7 +297,7 @@ object ChatFallbackService {
   }
 
   /**
-   * 私聊 / @机器人 / 点名 → 应跳过抽签并尽快回。
+   * 私聊 / @机器人 / 点名 → 跳过 ReplyGate 与防抖并尽快回。
    * SXDL 软命中无参考文案时，调用方可用此判断是否回落 LLM 兜底，避免点名静默。
    */
   def isImmediateTrigger(
