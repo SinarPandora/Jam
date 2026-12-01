@@ -15,7 +15,7 @@ final class NeuronReplyGate(
 
   override protected def neuronRelevant(event: ChatMessage, chat: ChatInfo): Task[Boolean] = {
     val c = cfg()
-    if (c.embeddingModel.isBlank || c.apiKey.isBlank) ZIO.succeed(false)
+    if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank) ZIO.succeed(false)
     else {
       val text = Option(event.message).getOrElse("").take(500)
       if (text.isBlank) ZIO.succeed(false)

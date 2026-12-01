@@ -12,7 +12,10 @@ class OpenAiEmbeddingClient(cfg: () => LlmChatConfig = () => LlmChatConfig.confi
 
   def embed(text: String): Task[Array[Float]] = ZIO.attemptBlocking {
     val c = cfg()
-    if (c.apiKey.isBlank) throw new IllegalStateException("llm_chat.api_key 未配置")
+    val embKey = c.resolvedEmbeddingApiKey
+    val embBase = c.resolvedEmbeddingBaseUrl
+    if (embKey.isBlank)
+      throw new IllegalStateException("llm_chat.embedding_api_key / api_key 未配置")
     if (c.embeddingModel.isBlank) throw new IllegalStateException("llm_chat.embedding_model 未配置")
     val input = Option(text).getOrElse("").take(8000)
     if (input.isBlank) throw new IllegalArgumentException("embedding 输入为空")
@@ -21,11 +24,11 @@ class OpenAiEmbeddingClient(cfg: () => LlmChatConfig = () => LlmChatConfig.confi
         ("input" -> input)
     val body = compact(render(payload))
     val resp = requests.post(
-      s"${c.baseUrl}/embeddings",
+      s"$embBase/embeddings",
       data = body,
       headers = Map(
         "Content-Type" -> "application/json",
-        "Authorization" -> s"Bearer ${c.apiKey}",
+        "Authorization" -> s"Bearer $embKey",
       ),
       readTimeout = c.timeoutMs,
       connectTimeout = math.min(c.timeoutMs, 10000),
