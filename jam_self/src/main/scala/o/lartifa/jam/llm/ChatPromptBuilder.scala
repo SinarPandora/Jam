@@ -46,7 +46,7 @@ object ChatPromptBuilder {
       else ""
     val visionRule =
       if (vision)
-        "\n- 最近聊天里附带的图片请结合内容短评；看不清就当没看到，不要编细节"
+        "\n- 附带的图片请结合对方在说的事短评；看不清就当没看到，不要编细节"
       else ""
     val rewriteRule =
       if (sxdlReference.trim.nonEmpty)

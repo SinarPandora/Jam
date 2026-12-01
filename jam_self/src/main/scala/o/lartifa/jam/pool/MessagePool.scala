@@ -91,6 +91,26 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
   def lastsForChat(chatInfo: ChatInfo, take: Int, from: Int = 1): Task[Seq[MessageRecord]] =
     this.lastMessages(take, from, chatInfo)
 
+  /**
+   * 按 OneBot message_id 取最近一条记录（引用回复展开用）。
+   * message_id ≤ 0（自己说的话 / 占位）直接空。
+   */
+  def findByMessageId(messageId: Long): Task[Option[MessageRecord]] =
+    if (messageId <= 0L) ZIO.succeed(None)
+    else {
+      val one = SqlLiteral("1")
+      transactor
+        .connect {
+          sql"""
+            SELECT * FROM message_records
+            WHERE message_id = $messageId
+            ORDER BY id DESC
+            LIMIT $one
+          """.query[MessageRecord]
+        }
+        .map(_.headOption)
+    }
+
   @throws[ExecutionException]
   private def lastMessages(take: Int, from: Int, chatInfo: ChatInfo): Task[Seq[MessageRecord]] = {
     if (from < 1) ZIO.fail(ExecutionException("倒数条数必须大于或等于1"))
