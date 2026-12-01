@@ -88,7 +88,7 @@ final class NeuronMemoryEngine(
       else List(Option(n.topicLabel).filter(_.nonEmpty).getOrElse("（空话题）"))
     val prompt = EventMemorySummarize.buildPrompt(snippets, cfg().eventMemoryPrompt)
     chatClient
-      .complete(prompt.system, prompt.user)
+      .complete(prompt.system, prompt.user, reflect = true)
       .map(EventMemorySummarize.sanitizeSummary(_))
       .flatMap(sum => summaries.insertSummary(chat, sum))
       .catchAll { err =>

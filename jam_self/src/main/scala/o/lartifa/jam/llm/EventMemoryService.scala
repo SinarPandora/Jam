@@ -32,7 +32,7 @@ class EventMemoryService(
 
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {
     val c = cfg()
-    if (!c.enabled || !c.autoEventMemory || c.apiKey.isBlank) ZIO.unit
+    if (!c.enabled || !c.autoEventMemory || c.resolvedReflectApiKey.isBlank) ZIO.unit
     else {
       val chat = ChatInfo(event)
       val line = formatLine(userText, botReply)
@@ -63,8 +63,8 @@ class EventMemoryService(
         raw <- client.complete(
           prompt.system,
           prompt.user,
-          maxTokensOverride = Some(math.max(60, math.min(160, c.maxTokens * 2))),
           webSearch = false,
+          reflect = true,
         )
         summary = EventMemorySummarize.sanitizeSummary(raw)
         _ <-
