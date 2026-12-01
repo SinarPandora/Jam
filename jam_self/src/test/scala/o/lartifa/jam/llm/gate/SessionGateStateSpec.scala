@@ -17,11 +17,12 @@ class SessionGateStateSpec extends AnyFlatSpec with Matchers {
     run(st.noteHuman("g1"))
     val mid = run(st.get("g1"))
     mid.humanSinceSpoke shouldBe 2
-    run(st.recordSpoke("g1", 1000L))
+    run(st.recordSpoke("g1", 1000L, repliedTo = 42L))
     val after = run(st.get("g1"))
     after.humanSinceSpoke shouldBe 0
     after.lastSpokeMs shouldBe 1000L
     after.spokeTimesMs.head shouldBe 1000L
+    after.lastRepliedSenderId shouldBe 42L
   }
 
   it should "allow one lull follow-up until the next human message" in {

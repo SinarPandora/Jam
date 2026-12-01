@@ -37,21 +37,46 @@ object ReplyJudge {
     else if (humanSinceSpoke <= 1) "你刚说过话。"
     else s"你已经连续 $humanSinceSpoke 句没有说话。"
 
+  /**
+   * 刚回过别人、窗口还没过、这句又不是那个人说的，就提醒裁判别接旁白。
+   * 静音补话不要加这句。
+   */
+  def asideLine(
+    lastSenderId: Long,
+    currentSenderId: Long,
+    lastSpokeMs: Long,
+    nowMs: Long,
+    attentionMs: Long,
+  ): String = {
+    val active =
+      attentionMs > 0 &&
+        lastSenderId > 0 &&
+        lastSpokeMs > 0 &&
+        lastSenderId != currentSenderId &&
+        nowMs >= lastSpokeMs &&
+        nowMs - lastSpokeMs < attentionMs
+    if (active) "你刚在回另一个人。这句不是那个人说的，旁白就别接。"
+    else ""
+  }
+
   def buildUser(
     historyLines: Seq[String],
     current: String,
     lull: Boolean,
     silence: String = "",
+    turnLabel: String = "对方刚说",
   ): String = {
     val scene = if (lull) "群里静了一会儿，没人接话。" else "有人刚说了一句。"
     val hist =
       if (historyLines.isEmpty) "(暂无更早的聊天)"
       else historyLines.mkString("\n")
     val quiet = Option(silence).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
+    val said = Option(current).getOrElse("")
+    val label = if (said.contains('\n')) "对方连着说" else turnLabel
     s"""最近的聊天：
        |$hist
        |
-       |对方刚说：${Option(current).getOrElse("")}
+       |$label：$said
        |$scene$quiet
        |只输出：回 或 不回""".stripMargin
   }
@@ -60,22 +85,26 @@ object ReplyJudge {
     event: ChatMessage,
     lull: Boolean,
     silenceHint: String = "",
+    currentText: Option[String] = None,
+    excludeMessageIds: Set[Long] = Set.empty,
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   ): Task[Boolean] = {
     val c = cfg()
     val system =
       Option(c.replyJudgePrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
+    val current = currentText.map(_.trim).filter(_.nonEmpty).getOrElse(Option(event.message).getOrElse(""))
+    val drop = excludeMessageIds + event.messageId
     JamContext.messagePool
       .lasts(event, 8, 1)
       .catchAll(_ => ZIO.succeed(Seq.empty))
       .flatMap { history =>
         val lines = ChatPromptBuilder
-          .forPrompt(history.filterNot(_.messageId == event.messageId))
+          .forPrompt(history.filterNot(record => drop.contains(record.messageId)))
           .reverseIterator
           .map(r => ChatPromptBuilder.formatRecord(r, event.selfId))
           .toList
-        val user = buildUser(lines, Option(event.message).getOrElse(""), lull, silenceHint)
+        val user = buildUser(lines, current, lull, silenceHint)
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(false))

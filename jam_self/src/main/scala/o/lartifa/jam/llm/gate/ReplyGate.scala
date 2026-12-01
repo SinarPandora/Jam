@@ -15,7 +15,10 @@ trait ReplyGate {
 
   def decide(event: ChatMessage, chat: ChatInfo, nowMs: Long): Task[GateDecision]
 
-  def recordSpoke(chat: ChatInfo, nowMs: Long): Task[Unit]
+  def recordSpoke(chat: ChatInfo, nowMs: Long, repliedTo: Long): Task[Unit]
+
+  /** 上一次回复的是谁，以及当时的时间。没开过口时发送者为 0。 */
+  def lastReplied(chat: ChatInfo): Task[(Long, Long)]
 
   /** 人类消息：累计条数，并允许下一轮静音再补一句 */
   def noteHumanMessage(chat: ChatInfo): Task[Unit]

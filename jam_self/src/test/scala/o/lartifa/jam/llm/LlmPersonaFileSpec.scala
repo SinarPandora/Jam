@@ -13,10 +13,10 @@ class LlmPersonaFileSpec extends AnyFlatSpec with Matchers {
   "LlmChatConfig.resolvePersona" should "read persona_file relative to jam_config dir" in {
     val dir = Files.createTempDirectory("jam-persona")
     val confPath = dir.resolve("jam_config.conf")
-    val personaPath = dir.resolve("persona.md")
+    val personaPath = dir.resolve("persona.txt")
     Files.writeString(personaPath, "【名字】测试\n短人设\n", StandardCharsets.UTF_8)
     Files.writeString(confPath, "llm_chat {}\n", StandardCharsets.UTF_8)
-    val conf = ConfigFactory.parseString("""persona_file = "persona.md"""")
+    val conf = ConfigFactory.parseString("""persona_file = "persona.txt"""")
     LlmChatConfig.resolvePersona(conf, confPath.toString) shouldBe "【名字】测试\n短人设"
   }
 
@@ -26,7 +26,7 @@ class LlmPersonaFileSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "fail when persona_file missing" in {
-    val conf = ConfigFactory.parseString("""persona_file = "missing.md"""")
+    val conf = ConfigFactory.parseString("""persona_file = "missing.txt"""")
     intercept[ParseFailException] {
       LlmChatConfig.resolvePersona(conf, "/tmp/jam_config.conf")
     }.getMessage should include("不存在")
