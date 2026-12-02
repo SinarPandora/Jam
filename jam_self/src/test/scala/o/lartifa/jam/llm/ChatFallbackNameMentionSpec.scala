@@ -103,6 +103,22 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     h should not include "展开把理由和要点说透"
   }
 
+  "ChatFallbackService.formatPlainReply" should "replace 毛肚-style tiny multi bubbles with soft fallback" in {
+    ChatFallbackService.formatPlainReply(
+      "毛，毛，毛肚",
+      maxChars = 60,
+      splitInTwo = true,
+      mergeProb = 0.0,
+    ) shouldBe List(ReplyBubbles.SoftJunkFallback)
+
+    ChatFallbackService.formatPlainReply(
+      "？",
+      maxChars = 60,
+      splitInTwo = true,
+      mergeProb = 0.0,
+    ) shouldBe List("？")
+  }
+
   "ChatFallbackService.formatDeepThinkReply" should "strip thinking then apply plain reply caps" in {
     val essay =
       "<think>长篇推理不要发出去</think>" +

@@ -9,12 +9,54 @@ object ReplyBubbles {
   val MaxBubbleChars: Int = 140
   val DefaultMaxTotalChars: Int = 800
 
+  /** 毛肚问题：整轮碎成无意义短气泡时发出的可读兜底。 */
+  val SoftJunkFallback: String = "一时说不清"
+
+  /** 单气泡不超过这个字数，视为碎词候选（「毛」「毛肚」）。 */
+  val TinyPartMaxChars: Int = 2
+
+  /** 碎词条数占比达到该比例（百分）才整轮换成兜底。 */
+  val TinyPartRatioPercent: Int = 80
+
+  /** 故意叠字情绪（「啊啊啊」被切成多条）不按毛肚处理。 */
+  private val EmotionStackChars: Set[Char] =
+    Set('啊', '哈', '嗯', '哦', '呜', '呵', '嘿', '哇', '唉', '呀', '哎')
+
   /** 剥掉思考标记后按 2～3 句分气泡打包（不设总字数截断）。剥完为空则返回空列表。 */
   def bubbles(raw: String): List[String] = {
     val cleaned = stripThinking(raw)
     if (cleaned.isEmpty) Nil
-    else pack(splitSentences(cleaned))
+    else guardTinyJunkParts(pack(splitSentences(cleaned)))
   }
+
+  /** 单条是否碎词：空，或去空白后长度 ≤ [[TinyPartMaxChars]]。 */
+  def isTinyJunkPart(raw: String): Boolean = {
+    val t = Option(raw).map(_.trim).getOrElse("")
+    t.isEmpty || t.length <= TinyPartMaxChars
+  }
+
+  /** 是否故意情绪叠字（整段同一情绪字）。 */
+  def isEmotionStackPart(raw: String): Boolean = {
+    val t = Option(raw).map(_.trim).getOrElse("")
+    t.nonEmpty && EmotionStackChars.contains(t.head) && t.forall(_ == t.head)
+  }
+
+  /**
+   * 毛肚护栏：切成 ≥2 条，且几乎全是碎词时，换成一句可读兜底。
+   * 单条短接（「？」「草」）原样放行；全是情绪叠字也不替换。
+   */
+  def needsSoftJunkFallback(parts: List[String]): Boolean = {
+    val cleaned = parts.map(_.trim).filter(_.nonEmpty)
+    if (cleaned.size < 2) false
+    else if (cleaned.forall(isEmotionStackPart)) false
+    else {
+      val tiny = cleaned.count(isTinyJunkPart)
+      tiny * 100 >= cleaned.size * TinyPartRatioPercent
+    }
+  }
+
+  def guardTinyJunkParts(parts: List[String]): List[String] =
+    if (needsSoftJunkFallback(parts)) List(SoftJunkFallback) else parts
 
   /** 普通闲聊（非认真思考）允许剥除的句末标点（保留右括号、右引号、CQ 码 `]` 等闭合符号）。 */
   private val TrailingPunctChars: Set[Char] = Set(
