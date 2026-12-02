@@ -209,7 +209,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       botSelfId = 90001L,
       redactHistoryImages = true,
     )
-    built.user should include("阿花：[图片]")
+    built.user should include("阿花：[表情]")
     built.user should not include "CQ:image"
     built.user should not include "example.com"
   }

@@ -13,6 +13,7 @@ import scala.util.{Failure, Try}
 /**
  * 从消息里抽出可送给 vision 的图：CQ:image → 下载 → 体积/边长超限则跳过。
  * 最近几条历史里的图也算，不只有当前这一句。
+ * 表情 / 动画表情（sub_type≠0 或 summary 含「动画表情」）不送看图，只留正常发的图。
  * CQ 里已有 file_size 且超过体积上限的，不下载。
  * `summary=[动画表情]` 解码后括号里还有 `]`，不能用「遇到第一个 ] 就截断」。
  */
@@ -28,7 +29,13 @@ object ChatCurrentImages {
   private val NextKey: Regex =
     """,\s*(file|url|sub_type|subtype|summary|file_size|type|id|cache)\s*=""".r
 
-  private final case class CqImageTag(url: Option[String], fileSize: Option[Long], start: Int, end: Int)
+  private final case class CqImageTag(
+    url: Option[String],
+    fileSize: Option[Long],
+    start: Int,
+    end: Int,
+    sticker: Boolean,
+  )
 
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(ChatCurrentImages.getClass)
@@ -70,18 +77,31 @@ object ChatCurrentImages {
   private[llm] def orderedImageUrls(messages: Seq[String]): List[String] =
     orderedImages(messages).map(_.url)
 
-  /** 带上 CQ 里的 file_size。同一链接只留第一次出现的大小。 */
+  /** 带上 CQ 里的 file_size。同一链接只留第一次出现的大小。表情图不进看图队列。 */
   private[llm] def orderedImages(messages: Seq[String]): List[ImageRef] = {
     val seen = mutable.LinkedHashSet.empty[String]
     val out = List.newBuilder[ImageRef]
     messages.foreach { message =>
       tags(message).foreach { tag =>
-        tag.url.foreach { url =>
-          if (seen.add(url)) out += ImageRef(url, tag.fileSize)
+        if (!tag.sticker) {
+          tag.url.foreach { url =>
+            if (seen.add(url)) out += ImageRef(url, tag.fileSize)
+          }
         }
       }
     }
     out.result()
+  }
+
+  /**
+   * NapCat / OneBot：sub_type=0 普通图；非 0（常见 1）表情包。
+   * summary 含「动画表情」也当表情，避免漏标 sub_type 时仍送看图。
+   */
+  private[llm] def isStickerParams(params: mutable.Map[String, String]): Boolean = {
+    val sub =
+      params.get("sub_type").orElse(params.get("subtype")).map(_.trim).filter(_.nonEmpty)
+    val summary = params.get("summary").map(_.trim).getOrElse("")
+    sub.flatMap(_.toIntOption).exists(_ != 0) || summary.contains("动画表情")
   }
 
   /**
@@ -99,7 +119,7 @@ object ChatCurrentImages {
   def containsCqImage(message: String): Boolean =
     message != null && message.contains(Tag)
 
-  /** 文案里的 CQ 图换成「[图片]」，避免模型读到原始 CQ */
+  /** 文案里的 CQ 图换成「[图片]」/「[表情]」，避免模型读到原始 CQ */
   def redactCqImages(message: String): String = {
     if (message == null || message.isEmpty) ""
     else {
@@ -111,7 +131,7 @@ object ChatCurrentImages {
         found.foreach { tag =>
           if (tag.start >= cursor) {
             sb.append(message.substring(cursor, tag.start))
-            sb.append("[图片]")
+            sb.append(if (tag.sticker) "[表情]" else "[图片]")
             cursor = tag.end
           }
         }
@@ -145,7 +165,7 @@ object ChatCurrentImages {
   private def parseTag(message: String, start: Int): Option[CqImageTag] = {
     var i = start + Tag.length
     if (i >= message.length) None
-    else if (message.charAt(i) == ']') Some(CqImageTag(None, None, start, i + 1))
+    else if (message.charAt(i) == ']') Some(CqImageTag(None, None, start, i + 1, sticker = false))
     else if (message.charAt(i) != ',') None
     else {
       i += 1
@@ -173,7 +193,16 @@ object ChatCurrentImages {
         }
       }
       if (closed < 0) None
-      else Some(CqImageTag(pickUrl(params), fileSizeOf(params), start, closed + 1))
+      else
+        Some(
+          CqImageTag(
+            pickUrl(params),
+            fileSizeOf(params),
+            start,
+            closed + 1,
+            sticker = isStickerParams(params),
+          ),
+        )
     }
   }
 
