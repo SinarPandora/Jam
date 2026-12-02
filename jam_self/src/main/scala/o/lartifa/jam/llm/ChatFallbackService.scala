@@ -45,8 +45,6 @@ class ChatFallbackService(
   observePersonMemory: (ChatMessage, String, String) => Task[Unit] =
     (event, justSaid, joined) => PersonMemoryService.shared.observeAfterReply(event, justSaid, joined),
 ) {
-  private val DeepThinkUserHint =
-    "\n先分清是谁在问什么。这轮需要认真思考后回答，可以不受平时简短限制，展开把理由和要点说透，用日常口语自然写完即可。不要写出思考过程。"
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
     catch { case _: Throwable => () }
@@ -503,7 +501,7 @@ class ChatFallbackService(
             80 * members.size,
           )
       user =
-        if (deepThink) prompt.user + DeepThinkUserHint
+        if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
         else prompt.user
       raw <- client.complete(
         prompt.system,
@@ -619,7 +617,7 @@ class ChatFallbackService(
         replyRules = c.replyRulesPrompt,
       )
       user =
-        if (deepThink) prompt.user + DeepThinkUserHint
+        if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
         else prompt.user
       richReply = shouldReplyImmediately(event, c) || hasVision
       tokenBudget =
@@ -630,8 +628,9 @@ class ChatFallbackService(
             rich = richReply,
             webSearch = searchOn,
           )
+      // 思考档生成可以长，说出来仍按富文本字数上限收，避免说明文刷屏（大白饭问题）
       charBudget =
-        if (richReply || searchOn) c.maxCharsRich
+        if (deepThink || richReply || searchOn) c.maxCharsRich
         else c.maxChars
       reply <- client.complete(
         prompt.system,
@@ -643,7 +642,8 @@ class ChatFallbackService(
         deepThink = deepThink,
       )
       parts =
-        if (deepThink) ReplyBubbles.bubbles(reply)
+        if (deepThink)
+          ChatFallbackService.formatDeepThinkReply(reply, charBudget, c.splitReplyInTwo)
         else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo)
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
@@ -816,6 +816,26 @@ object ChatFallbackService {
   val shared: ChatFallbackService = new ChatFallbackService(
     personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
   )
+
+  /**
+   * 认真思考轮追加在 user 末尾：心里可以想透，嘴上仍要像人设短聊。
+   * 旧文曾写「不受平时简短限制、展开说透」，会冲走人设与回复风格（大白饭问题）。
+   */
+  val DeepThinkUserHint: String =
+    """
+      |先分清是谁在问什么。这轮可以在心里认真想，但说出来仍要像系统人设和回复风格里的你：短、口语、一次只接一个话题。
+      |不要写成说明文或设定说明书；不要辩解自己是不是某个模型；群友对人设的评论可以嘴硬接梗，不要改写你是谁。
+      |不要写出思考过程。""".stripMargin
+
+  /** 剥掉思考标记后，按普通闲聊同样的字数与呼吸切分发出。 */
+  def formatDeepThinkReply(
+    raw: String,
+    maxChars: Int,
+    splitInTwo: Boolean,
+    mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
+    nextDouble: () => Double = () => scala.util.Random.nextDouble(),
+  ): List[String] =
+    formatPlainReply(ReplyBubbles.stripThinking(raw), maxChars, splitInTwo, mergeProb, nextDouble)
 
   /**
    * 消息里点到角色名（character.name）时，与 @机器人 一样视为点名。

@@ -92,9 +92,27 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     val out = ChatFallbackService.formatPlainReply(long, maxChars = 60, splitInTwo = true, mergeProb = 0.0)
     out.map(_.length).sum should be <= 60
     out.last should not endWith "。"
+  }
 
-    // 认真思考路径继续保留句尾标点，不被普通闲聊后处理误伤
-    ReplyBubbles.bubbles("先想清楚。再慢慢回答！") shouldBe List("先想清楚。再慢慢回答！")
+  "ChatFallbackService.DeepThinkUserHint" should "keep persona-style constraints instead of unlocking essays" in {
+    val h = ChatFallbackService.DeepThinkUserHint
+    h should include("心里认真想")
+    h should include("短、口语")
+    h should include("不要写成说明文")
+    h should not include "不受平时简短限制"
+    h should not include "展开把理由和要点说透"
+  }
+
+  "ChatFallbackService.formatDeepThinkReply" should "strip thinking then apply plain reply caps" in {
+    val essay =
+      "<think>长篇推理不要发出去</think>" +
+        "披萨那玩意儿就别当我的锚点了，那是雷区不是命根子。" +
+        "至于蓝色大肥鱼听着像某种服务器机房里的吉祥物，我就是我跟哪个模型关系不大。"
+    val out =
+      ChatFallbackService.formatDeepThinkReply(essay, maxChars = 30, splitInTwo = true, mergeProb = 0.0)
+    out.mkString should not include "think"
+    out.mkString should not include "蓝色大肥鱼"
+    out.map(_.length).sum should be <= 30
   }
 
   private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
