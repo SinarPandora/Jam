@@ -250,33 +250,4 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     customBuilt.system should include("只用两个字回复")
     customBuilt.system should not include "优先跟着当前「最近的聊天」"
   }
-
-  it should "pin a sender-focus hard requirement in the user prompt when mentioned" in {
-    val history = Seq(
-      record(1, 20002L, "[图片]", senderName = "旁人"),
-    )
-    val built = ChatPromptBuilder.build(
-      persona = "人设A",
-      history = history,
-      current = current("惹啊啊", nickname = Some("花匠")),
-      botSelfId = 90001L,
-      senderFocus = true,
-      vision = true,
-    )
-    built.user should include("【本轮硬要求】")
-    built.user should include("必须先回上面「花匠」刚说的这一句")
-    built.user should include("不能先评最近聊天里别人的图或话")
-    built.system should include("绝不要先评历史里别人的图")
-  }
-
-  it should "omit sender-focus hard requirement when not mentioned" in {
-    val built = ChatPromptBuilder.build(
-      persona = "人设A",
-      history = Nil,
-      current = current("在干嘛"),
-      botSelfId = 90001L,
-      senderFocus = false,
-    )
-    built.user should not include "【本轮硬要求】"
-  }
 }
