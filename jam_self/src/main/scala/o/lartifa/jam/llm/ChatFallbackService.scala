@@ -555,8 +555,6 @@ class ChatFallbackService(
     val replyScopedVision =
       ReplyExpand.containsReply(Option(event.message).getOrElse("")) ||
         ReplyExpand.containsReply(rawCurrent)
-    // @ / 叫名：发送者权重最高，看图也不带历史图，避免先去评场内抢眼梗图
-    val mentionFocus = ChatFallbackService.isAtOrNameMention(event, c, characterName())
     for {
       currentText <- expandReplies(rawCurrent)
       _ <- maybeLearnJargon(chat, currentText, c)
@@ -588,7 +586,6 @@ class ChatFallbackService(
         replyScoped = replyScopedVision,
         currentText = currentText,
         historyMessages = hist.iterator.map(record => Option(record.message).getOrElse("")).toSeq,
-        senderFocus = mentionFocus,
       )
       images =
         ChatCurrentImages.extractAll(
@@ -618,7 +615,6 @@ class ChatFallbackService(
         sxdlReference = sxdlReference,
         redactHistoryImages = visionOn,
         replyRules = c.replyRulesPrompt,
-        senderFocus = mentionFocus,
       )
       user =
         if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
@@ -887,7 +883,7 @@ object ChatFallbackService {
   }
 
   /**
-   * 看图取哪些正文：有明确引用、或 @/叫名点名时，只看本轮（不带历史图）；
+   * 看图取哪些正文：有明确引用时只看本轮（展开后含引用里的图）；
    * 否则当前这句优先，再带最近历史（上一条是图、这一条是字也能看图）。
    * 文字历史始终另带，不在这里砍。
    */
@@ -896,33 +892,10 @@ object ChatFallbackService {
     replyScoped: Boolean,
     currentText: String,
     historyMessages: Seq[String],
-    senderFocus: Boolean = false,
   ): List[String] =
     if (!visionOn) Nil
-    else if (replyScoped || senderFocus) List(currentText)
+    else if (replyScoped) List(currentText)
     else currentText :: historyMessages.toList
-
-  /** 消息里是否 @ 了本机器人（CQ:at）。 */
-  def mentionsBotAt(event: ChatMessage): Boolean = {
-    val msg = Option(event.message).getOrElse("")
-    msg.contains(Cq.At(event.selfId).toCq)
-  }
-
-  /**
-   * @ 机器人或叫到角色名（且配置允许 immediate_on_at）。
-   * 与私聊立即回分开：点名硬约束（看图不带历史、提示词强制先回发送者）只用这一支。
-   */
-  def isAtOrNameMention(
-    event: ChatMessage,
-    c: LlmChatConfig = LlmChatConfig.config,
-    characterName: String = JamConfig.config.name,
-  ): Boolean = {
-    if (!c.immediateOnAt) false
-    else {
-      val msg = Option(event.message).getOrElse("")
-      mentionsBotAt(event) || mentionsCharacterName(msg, characterName)
-    }
-  }
 
   /**
    * 私聊 / @机器人 / 点名 → 跳过裁判与防抖并尽快回。
@@ -934,6 +907,9 @@ object ChatFallbackService {
     characterName: String = JamConfig.config.name,
   ): Boolean = {
     val isPrivate = event.isInstanceOf[PrivateMessage]
-    (c.immediateOnPrivate && isPrivate) || isAtOrNameMention(event, c, characterName)
+    val msg = Option(event.message).getOrElse("")
+    val atBot = msg.contains(Cq.At(event.selfId).toCq)
+    val nameHit = mentionsCharacterName(msg, characterName)
+    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && (atBot || nameHit))
   }
 }
