@@ -70,6 +70,8 @@ object ChatPromptBuilder {
     redactHistoryImages: Boolean = false,
     replyRules: String = DefaultRules,
     clockHint: String = ClockHint.line(),
+    /** @ / 叫名触发：user 侧再钉一句「必须先回发送者」，单靠 system 软规则不够 */
+    senderFocus: Boolean = false,
   ): BuiltPrompt = {
     val noteBlock = optionalBlock(
       "关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：",
@@ -93,7 +95,9 @@ object ChatPromptBuilder {
         "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
       else ""
     val visionRule =
-      if (vision)
+      if (vision && senderFocus)
+        "\n- 本轮被点名：若有附带图片，只结合触发人这一句短评；看不清就当没看到；绝不要先评历史里别人的图"
+      else if (vision)
         "\n- 附带的图片请结合对方在说的事短评；看不清就当没看到，不要编细节；被点名时先回触发人，别放下对方去评别人的图"
       else ""
     val rewriteRule =
@@ -116,12 +120,16 @@ object ChatPromptBuilder {
     val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
     val who = speakerOf(current, botSelfId)
     val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    val focusHard =
+      if (senderFocus)
+        s"【本轮硬要求】你被点名了。必须先回上面「$who」刚说的这一句（哪怕只是吼一声、喊名字），不能先评最近聊天里别人的图或话。\n"
+      else ""
     val user =
       s"""${when}下面是最近的聊天（每行都是「谁：说了什么」）：
          |$dialogue
          |
          |$who：$justSaid
-         |现在，你说：""".stripMargin
+         |${focusHard}现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }
 

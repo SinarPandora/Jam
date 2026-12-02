@@ -36,6 +36,34 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe false
   }
 
+  "ChatFallbackService.isAtOrNameMention" should "hit on CQ at or character name when immediate_on_at" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    ChatFallbackService.isAtOrNameMention(
+      stubPrivate("[CQ:at,qq=90001] 惹啊啊", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+    ) shouldBe true
+    ChatFallbackService.isAtOrNameMention(
+      stubPrivate("艾尔菲斯", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+    ) shouldBe true
+    ChatFallbackService.isAtOrNameMention(
+      stubPrivate("今天吃啥", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+    ) shouldBe false
+  }
+
+  it should "miss when immediate_on_at is off" in {
+    val cfg = stubCfg(immediateOnAt = false, immediateOnPrivate = false)
+    ChatFallbackService.isAtOrNameMention(
+      stubPrivate("[CQ:at,qq=90001] 在吗", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+    ) shouldBe false
+  }
+
   "ChatFallbackService.visionImageTexts" should "keep history images when there is no reply quote" in {
     ChatFallbackService.visionImageTexts(
       visionOn = true,
@@ -56,6 +84,20 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       currentText = "[引用]花匠：梦到寿司\n评价一下",
       historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]", "入被炉"),
     ) shouldBe List("[引用]花匠：梦到寿司\n评价一下")
+  }
+
+  it should "drop history images when @/叫名 senderFocus even if the yell has no image" in {
+    ChatFallbackService.visionImageTexts(
+      visionOn = true,
+      replyScoped = false,
+      currentText = "[CQ:at,qq=90001] 惹啊啊",
+      historyMessages = Seq(
+        "[CQ:image,file=bird.jpg,url=https://x/bird.jpg]",
+        "[CQ:image,file=gap.jpg,url=https://x/gap.jpg]",
+        "嘎嘎",
+      ),
+      senderFocus = true,
+    ) shouldBe List("[CQ:at,qq=90001] 惹啊啊")
   }
 
   it should "return nothing when vision is off" in {
