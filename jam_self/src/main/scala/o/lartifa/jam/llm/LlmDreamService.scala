@@ -2,17 +2,22 @@ package o.lartifa.jam.llm
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.MasterUtil
+import o.lartifa.jam.database.PersonNoteFactRecord
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.{ChatEventSummaryPool, JamContext}
+import o.lartifa.jam.pool.{ChatEventSummaryPool, JamContext, PersonNotesPool}
 import zio.{Task, ZIO}
 
+import java.time.LocalDateTime
+
 /**
- * 夜间 dreaming：就寝后整理开闲聊会话的近期片段 → 事件摘要，并向主人推送梦境。
+ * 夜间 dreaming：就寝后整理开闲聊会话的近期片段 → 事件摘要，
+ * 顺带折叠/合并人物笔记里的近义重复，并向主人推送梦境。
  * 睡觉时 BotMode 已切走 SXDL/LLM 热路径；此处只跑后台整理。
  */
 class LlmDreamService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
   eventPool: ChatEventSummaryPool = ChatEventSummaryPool.shared,
+  notes: PersonNotesPool = PersonNotesPool.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
 ) {
   private lazy val logger: HyLogger =
@@ -24,13 +29,113 @@ class LlmDreamService(
       ZIO.succeed(logger.debug("夜间做梦跳过：未启用或无密钥"))
     } else {
       val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
-      if (chats.isEmpty)
-        ZIO.succeed(logger.debug("夜间做梦：无开闲聊会话"))
+      for {
+        _ <- collapsePersonNotesCheap(c)
+        logs <-
+          if (chats.isEmpty)
+            ZIO.succeed(logger.debug("夜间做梦：无开闲聊会话")).as(Nil: List[String])
+          else
+            ZIO.foreach(chats)(maintainChat(_, c)).map(_.flatten)
+        _ <- consolidatePersonNotes(c)
+        _ <- pushDream(logs, c)
+      } yield ()
+    }
+  }
+
+  /** 先用规则折叠包含/改写重复，不调模型。 */
+  private def collapsePersonNotesCheap(c: LlmChatConfig): Task[Unit] =
+    notes
+      .collapseAllNearDuplicates(c.personSuppressTtlMs)
+      .flatMap { n =>
+        if (n <= 0) ZIO.unit
+        else ZIO.succeed(logger.debug(s"夜间人物笔记规则折叠：$n 条"))
+      }
+      .catchAll { err =>
+        ZIO.succeed(logger.debug(s"夜间人物笔记规则折叠失败：${err.getMessage}"))
+      }
+
+  /**
+   * 对仍可能有语义重复的说话人调一次 LLM：无新聊天，只合并改写项。
+   * 条目少于 2 条的跳过。
+   */
+  private def consolidatePersonNotes(c: LlmChatConfig): Task[Unit] =
+    notes.listAllFacts
+      .flatMap { all =>
+        val groups = all.groupBy(_.senderId).toList
+        ZIO.foreachDiscard(groups) { case (senderId, facts) =>
+          if (facts.size < 2) ZIO.unit
+          else
+            consolidateOne(senderId, facts, c).catchAll { err =>
+              ZIO.succeed(logger.debug(s"夜间人物笔记合并 sender=$senderId 失败：${err.getMessage}"))
+            }
+        }
+      }
+      .catchAll { err =>
+        ZIO.succeed(logger.debug(s"夜间人物笔记合并失败：${err.getMessage}"))
+      }
+
+  private def consolidateOne(
+    senderId: Long,
+    facts: List[PersonNoteFactRecord],
+    c: LlmChatConfig,
+  ): Task[Unit] = {
+    val now = LocalDateTime.now()
+    val existingLines =
+      facts.map(f => PersonMemoryMerge.formatExistingFact(f.kind, f.content, f.source))
+    val prompt = PersonNoteConsolidate.buildPrompt(existingLines)
+    for {
+      raw <- client.complete(
+        prompt.system,
+        prompt.user,
+        webSearch = false,
+        reflect = true,
+      )
+      drafts0 = PersonMemoryMerge.parseFacts(raw)
+      drafts = retainMasters(facts, drafts0)
+      viewsBefore =
+        facts.map { f =>
+          PersonNoteLifecycle.FactView(f.id, f.content, f.kind, f.source, f.lastConfirmedAt)
+        }
+      _ <-
+        if (drafts.isEmpty || PersonNoteConsolidate.sameFactSet(viewsBefore, drafts))
+          ZIO.unit
+        else
+          notes.replaceFacts(senderId, drafts, now) *>
+            ZIO.succeed(
+              logger.debug(
+                s"夜间人物笔记已合并 sender=$senderId before=${facts.size} after=${drafts.size}",
+              ),
+            )
+    } yield ()
+  }
+
+  /** 模型若丢掉 master 条，从库里补回。 */
+  private def retainMasters(
+    existing: List[PersonNoteFactRecord],
+    drafts: List[PersonMemoryMerge.DraftFact],
+  ): List[PersonMemoryMerge.DraftFact] = {
+    val masters =
+      existing.filter(f => PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceMaster)
+    if (masters.isEmpty) drafts
+    else {
+      val missing =
+        masters.filterNot { m =>
+          drafts.exists { d =>
+            PersonNoteKinds.normalizeKind(d.kind) == PersonNoteKinds.normalizeKind(m.kind) &&
+            (PersonNoteLifecycle.normalizeContentForDedupe(d.content) ==
+              PersonNoteLifecycle.normalizeContentForDedupe(m.content) ||
+              PersonNoteLifecycle.isNearDuplicateContent(d.content, m.content))
+          }
+        }
+      if (missing.isEmpty) drafts
       else
-        for {
-          logs <- ZIO.foreach(chats)(maintainChat(_, c)).map(_.flatten)
-          _ <- pushDream(logs, c)
-        } yield ()
+        drafts ++ missing.map { m =>
+          PersonMemoryMerge.DraftFact(
+            kind = m.kind,
+            content = m.content,
+            source = PersonNoteKinds.SourceMaster,
+          )
+        }
     }
   }
 

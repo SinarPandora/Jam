@@ -103,4 +103,69 @@ class PersonNoteLifecycleSpec extends AnyFlatSpec with Matchers {
     applied.kept.count(f => PersonNoteKinds.normalizeKind(f.kind) == PersonNoteKinds.Address) shouldBe 1
     applied.retired.map(_.id).toSet should contain(2L)
   }
+
+  it should "treat same-title paraphrase and reorder as near-duplicates" in {
+    val now = LocalDateTime.now()
+    val a =
+      fact(
+        1,
+        "对方喜欢探索《女王魔域》相关内容，会留意其中的设定与玩法。",
+        PersonNoteKinds.Preference,
+        confirmed = now,
+      )
+    val b =
+      fact(
+        2,
+        "对方对《女王魔域》感兴趣，喜欢探索相关设定。",
+        PersonNoteKinds.Preference,
+        confirmed = now,
+      )
+    val reorderA = fact(3, "对方晚上常玩王国保卫战", PersonNoteKinds.Preference, confirmed = now)
+    val reorderB =
+      fact(4, "对方经常玩王国保卫战，晚上比较多", PersonNoteKinds.Preference, confirmed = now)
+    val unrelated = fact(5, "对方喜欢小笼包", PersonNoteKinds.Preference, confirmed = now)
+    PersonNoteLifecycle.isNearDuplicateContent(a.content, b.content) shouldBe true
+    PersonNoteLifecycle.isNearDuplicateContent(reorderA.content, reorderB.content) shouldBe true
+    PersonNoteLifecycle.isNearDuplicateContent("对方喜欢小笼包", "对方喜欢猫咪") shouldBe false
+    PersonNoteLifecycle.isNearDuplicateContent(
+      "对方喜欢《女王魔域》",
+      "对方讨厌《女王魔域》，不想再玩",
+    ) shouldBe false
+
+    val collapsed =
+      PersonNoteLifecycle.collapseNearDuplicates(List(a, b, reorderA, reorderB, unrelated))
+    collapsed.kept.count(_.content.contains("女王魔域")) shouldBe 1
+    collapsed.kept.count(_.content.contains("王国保卫战")) shouldBe 1
+    collapsed.kept.map(_.id).toSet should contain(5L)
+  }
+}
+
+class PersonNoteConsolidateSpec extends AnyFlatSpec with Matchers {
+
+  "PersonNoteConsolidate" should "ask to merge duplicates without inventing facts" in {
+    val p =
+      PersonNoteConsolidate.buildPrompt(
+        List(
+          "preference|对方喜欢探索《女王魔域》相关内容，会留意其中的设定与玩法。",
+          "preference|对方对《女王魔域》感兴趣，喜欢探索相关设定。",
+        ),
+      )
+    p.system should include("禁止发明新事实")
+    p.user should include("女王魔域")
+    p.user should include("重复项合并")
+  }
+
+  it should "detect unchanged fact sets" in {
+    val now = LocalDateTime.now()
+    val views =
+      List(
+        PersonNoteLifecycle.FactView(1, "喜欢猫", PersonNoteKinds.Preference, PersonNoteKinds.SourceAuto, now),
+      )
+    val drafts = List(PersonMemoryMerge.DraftFact(PersonNoteKinds.Preference, "喜欢猫"))
+    PersonNoteConsolidate.sameFactSet(views, drafts) shouldBe true
+    PersonNoteConsolidate.sameFactSet(
+      views,
+      List(PersonMemoryMerge.DraftFact(PersonNoteKinds.Preference, "喜欢狗")),
+    ) shouldBe false
+  }
 }
