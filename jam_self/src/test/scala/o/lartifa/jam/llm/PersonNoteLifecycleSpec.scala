@@ -67,4 +67,40 @@ class PersonNoteLifecycleSpec extends AnyFlatSpec with Matchers {
     )
     applied.kept shouldBe empty
   }
+
+  it should "collapse exact and containment near-duplicates within the same kind" in {
+    val now = LocalDateTime.now()
+    val long =
+      fact(
+        1,
+        "对方对生鸡肉有顾虑，觉得会有鸡腥味，不太能接受生食肉类，对鱼腥味也敏感。",
+        PersonNoteKinds.Preference,
+        confirmed = now,
+      )
+    val short =
+      fact(2, "对方对生鸡肉有顾虑，觉得会有鸡腥味，不太能接受生食肉类。", PersonNoteKinds.Preference, confirmed = now)
+    val twin = fact(3, "称呼对方为“花匠”。", PersonNoteKinds.Address, confirmed = now)
+    val twin2 = fact(4, "称呼对方为「花匠」。", PersonNoteKinds.Address, confirmed = now)
+    val other = fact(5, "对方对鸟类识别有兴趣", PersonNoteKinds.Preference, confirmed = now)
+    val collapsed =
+      PersonNoteLifecycle.collapseNearDuplicates(List(long, short, twin, twin2, other))
+    collapsed.kept.map(_.id).toSet shouldBe Set(1L, 3L, 5L) // or 4 if 3 wins - prefer longer then lower id
+    // address twins: same length after normalize → prefer lower id 3
+    collapsed.kept.exists(_.id == 3L) || collapsed.kept.exists(_.id == 4L) shouldBe true
+    collapsed.kept.count(f => PersonNoteKinds.normalizeKind(f.kind) == PersonNoteKinds.Address) shouldBe 1
+    collapsed.kept.count(_.content.contains("生鸡肉")) shouldBe 1
+    collapsed.dropped.map(_.id).toSet should contain(2L)
+
+    val applied = PersonNoteLifecycle.applyLifecycle(
+      existing = List(long, short, twin, twin2, other),
+      incoming = Nil,
+      snippets = Nil,
+      needles = Nil,
+      grace = grace,
+      now = now,
+    )
+    applied.kept.count(_.content.contains("生鸡肉")) shouldBe 1
+    applied.kept.count(f => PersonNoteKinds.normalizeKind(f.kind) == PersonNoteKinds.Address) shouldBe 1
+    applied.retired.map(_.id).toSet should contain(2L)
+  }
 }

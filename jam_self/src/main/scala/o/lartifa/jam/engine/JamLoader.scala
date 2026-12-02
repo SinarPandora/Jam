@@ -79,6 +79,20 @@ object JamLoader {
         .catchAll { err =>
           ZIO.succeed(logger.debug(s"启动时同步详细设定失败：${err.getMessage}"))
         }
+      _ <- {
+        val ttl = o.lartifa.jam.llm.LlmChatConfig.config.personSuppressTtlMs
+        o.lartifa.jam.pool.PersonNotesPool.shared
+          .collapseAllNearDuplicates(ttl)
+          .flatMap { n =>
+            ZIO.succeed(
+              if (n > 0) logger.log(s"人物笔记近义去重：已折叠 $n 条重复")
+              else logger.debug("人物笔记近义去重：无需折叠"),
+            )
+          }
+          .catchAll { err =>
+            ZIO.succeed(logger.debug(s"人物笔记近义去重失败：${err.getMessage}"))
+          }
+      }
     } yield {
       ScriptRunner.init()
       o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()

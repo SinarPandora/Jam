@@ -113,6 +113,79 @@ object PersonNoteLifecycle {
     }
   }
 
+  /** 去重比较用：去首尾空白，统一常见引号。 */
+  def normalizeContentForDedupe(content: String): String = {
+    val unified =
+      Option(content)
+        .map(_.trim)
+        .getOrElse("")
+        .replace('「', '"')
+        .replace('」', '"')
+        .replace('『', '"')
+        .replace('』', '"')
+        .replace('\u201c', '"')
+        .replace('\u201d', '"')
+        .replace('\u2018', '\'')
+        .replace('\u2019', '\'')
+    // 去掉尾部标点，避免「短句。」被「短句，续写」挡在包含判断外
+    unified.replaceAll("""[\s。．.！!？?，,、；;：:]+$""", "")
+  }
+
+  /**
+   * 同 kind 下是否近义重复：全等，或较长条包含较短条（短条足够长，避免误伤）。
+   */
+  def isNearDuplicateContent(a: String, b: String): Boolean = {
+    val x = normalizeContentForDedupe(a)
+    val y = normalizeContentForDedupe(b)
+    if (x.isEmpty || y.isEmpty) false
+    else if (x == y) true
+    else {
+      val (short, long) = if (x.length <= y.length) (x, y) else (y, x)
+      if (!long.contains(short)) false
+      else if (short.length < 6) false
+      else short.length * 2 >= long.length || short.length >= 12
+    }
+  }
+
+  def isNearDuplicateFact(a: FactView, b: FactView): Boolean =
+    PersonNoteKinds.normalizeKind(a.kind) == PersonNoteKinds.normalizeKind(b.kind) &&
+      isNearDuplicateContent(a.content, b.content)
+
+  final case class CollapseResult(kept: List[FactView], dropped: List[FactView])
+
+  private def preferRank(f: FactView): (Int, Int, Int, Long) =
+    (
+      if (PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceMaster) 0 else 1,
+      -normalizeContentForDedupe(f.content).length,
+      if (f.id > 0) 0 else 1,
+      f.id,
+    )
+
+  /**
+   * 折叠近义/包含重复：每簇保留 master > 更长正文 > 已有 id。
+   * 不跨 kind 合并（称呼不会吃掉偏好）。
+   */
+  def collapseNearDuplicates(facts: List[FactView]): CollapseResult = {
+    if (facts.isEmpty) CollapseResult(Nil, Nil)
+    else {
+      val ordered = facts.sortBy(preferRank)
+      val clusters = scala.collection.mutable.ListBuffer.empty[List[FactView]]
+      ordered.foreach { fact =>
+        val idx = clusters.indexWhere(_.exists(isNearDuplicateFact(fact, _)))
+        if (idx < 0) clusters += List(fact)
+        else clusters(idx) = clusters(idx) :+ fact
+      }
+      val kept = scala.collection.mutable.ListBuffer.empty[FactView]
+      val dropped = scala.collection.mutable.ListBuffer.empty[FactView]
+      clusters.foreach { cluster =>
+        val winner = cluster.minBy(preferRank)
+        kept += winner
+        cluster.foreach { f => if (f != winner) dropped += f }
+      }
+      CollapseResult(kept = kept.toList.sortBy(_.id), dropped = dropped.toList)
+    }
+  }
+
   def shouldConfirm(fact: FactView, snippets: List[String]): Boolean = {
     if (PersonNoteKinds.normalizeSource(fact.source) == PersonNoteKinds.SourceMaster) false
     else {
@@ -192,24 +265,18 @@ object PersonNoteLifecycle {
         }
         .filterNot(f => aliveContents.contains(f.content.trim))
 
-    // 合并：同 content 优先保留 master / 已有 id
-    val merged = (alive ++ incomingKept)
-      .groupBy(_.content.trim)
+    // 先按正文全等折叠，再近义/包含折叠
+    val exactMerged = (alive ++ incomingKept)
+      .groupBy(f => normalizeContentForDedupe(f.content))
       .values
-      .map { group =>
-        group
-          .sortBy(f =>
-            (
-              if (PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceMaster) 0 else 1,
-              if (f.id > 0) 0 else 1,
-            ),
-          )
-          .head
-      }
+      .map(_.minBy(preferRank))
       .toList
-      .sortBy(_.id)
-
-    ApplyResult(kept = merged, retired = retired, confirmedIds = confirmedIds)
+    val collapsed = collapseNearDuplicates(exactMerged)
+    ApplyResult(
+      kept = collapsed.kept.sortBy(_.id),
+      retired = retired ++ collapsed.dropped,
+      confirmedIds = confirmedIds,
+    )
   }
 
   def millisToLocalDateTime(ms: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDateTime =
