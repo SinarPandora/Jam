@@ -23,7 +23,7 @@ object PersonMemoryMerge {
       |- 与旧条目意思相同或只是截断/扩写时，改写旧条，禁止再输出一条近似重复
       |- 必须忽略一次性玩梗、临时闹别扭、测试角色口吻（如「海马体冒烟」）、已翻篇的闲聊
       |- 对方说忘掉 / 测试数据 / 别再提时，不要再输出对应内容
-      |- 总分不超过 8 条；只输出条目行，不要标题、解释、markdown""".stripMargin
+      |- 只输出条目行，不要标题、解释、markdown；条数不设上限，该留的都留""".stripMargin
 
   /**
    * 自动识人不应挂到「当前说话人」名下的全局主从 / Bot 侧身份句。
@@ -103,7 +103,7 @@ object PersonMemoryMerge {
     if (src == PersonNoteKinds.SourceMaster) s"$k|master|$c" else s"$k|$c"
   }
 
-  def parseFacts(raw: String, maxItems: Int = 8): List[DraftFact] =
+  def parseFacts(raw: String): List[DraftFact] =
     dropBotGlobalAutoFacts(
       Option(raw)
         .getOrElse("")
@@ -113,8 +113,7 @@ object PersonMemoryMerge {
         .filterNot(l => l.startsWith("```") || l.startsWith("#"))
         .flatMap(parseLine)
         .foldLeft(List.empty[DraftFact]) { (acc, fact) =>
-          if (acc.size >= maxItems) acc
-          else if (acc.exists(_.content == fact.content)) acc
+          if (acc.exists(_.content == fact.content)) acc
           else acc :+ fact
         },
     )
@@ -143,7 +142,6 @@ object PersonMemoryMerge {
       .map(_.trim)
       .filter(_.nonEmpty)
       .filterNot(l => l.startsWith("```") || l.startsWith("#") || l == "（暂无）" || l.startsWith("暂无"))
-      .take(8)
       .map(c => DraftFact(PersonNoteKinds.Preference, c.take(200), PersonNoteKinds.SourceAuto))
       .toList
 

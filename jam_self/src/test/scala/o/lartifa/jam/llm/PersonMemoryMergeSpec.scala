@@ -47,6 +47,11 @@ class PersonMemoryMergeSpec extends AnyFlatSpec with Matchers {
     PersonMemoryMerge.isBotGlobalMisattribution("称对方为⑨姐姐") shouldBe false
   }
 
+  "PersonMemoryMerge.parseFacts" should "keep more than eight rows when present" in {
+    val raw = (1 to 12).map(i => s"preference|条目$i").mkString("\n")
+    PersonMemoryMerge.parseFacts(raw).map(_.content) shouldBe (1 to 12).map(i => s"条目$i").toList
+  }
+
   "PersonMemoryMerge.parseFacts" should "drop auto bot-global misattribution rows" in {
     val facts = PersonMemoryMerge.parseFacts(
       """preference|喜欢猫
