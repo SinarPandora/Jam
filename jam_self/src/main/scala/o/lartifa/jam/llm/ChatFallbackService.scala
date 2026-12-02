@@ -869,7 +869,10 @@ object ChatFallbackService {
       val parts =
         if (splitInTwo) ReplyBubbles.splitWithBreathing(one, mergeProb, nextDouble)
         else List(one)
-      parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
+      val cleaned =
+        parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
+      // 毛肚问题：碎成多条无意义短气泡时换成可读兜底
+      ReplyBubbles.guardTinyJunkParts(cleaned)
     }
   }
 

@@ -86,6 +86,24 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.splitWithBreathing("A，，B", mergeProb = 0.0) shouldBe List("A", "B")
   }
 
+  "ReplyBubbles.guardTinyJunkParts" should "replace multi tiny junk bubbles with soft fallback" in {
+    ReplyBubbles.guardTinyJunkParts(List("毛", "毛", "毛肚")) shouldBe List(ReplyBubbles.SoftJunkFallback)
+    ReplyBubbles.needsSoftJunkFallback(List("毛", "毛", "毛肚")) shouldBe true
+  }
+
+  it should "keep single short replies and normal multi-bubble chat" in {
+    ReplyBubbles.guardTinyJunkParts(List("？")) shouldBe List("？")
+    ReplyBubbles.guardTinyJunkParts(List("草")) shouldBe List("草")
+    ReplyBubbles.guardTinyJunkParts(List("香菜啊", "还行")) shouldBe List("香菜啊", "还行")
+    ReplyBubbles.guardTinyJunkParts(List("毛", "其实葱和习本来就不能同框")) shouldBe
+      List("毛", "其实葱和习本来就不能同框")
+  }
+
+  it should "not replace intentional emotion stacks split into bubbles" in {
+    ReplyBubbles.guardTinyJunkParts(List("啊", "啊", "啊")) shouldBe List("啊", "啊", "啊")
+    ReplyBubbles.needsSoftJunkFallback(List("啊啊啊", "啊啊")) shouldBe false
+  }
+
   "ReplyBubbles.stripTrailingPunctuation" should "strip ending punctuation while preserving closing parens/quotes" in {
     ReplyBubbles.stripTrailingPunctuation("今天天气不错！") shouldBe "今天天气不错"
     ReplyBubbles.stripTrailingPunctuation("哈哈。") shouldBe "哈哈"
