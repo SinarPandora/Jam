@@ -131,19 +131,96 @@ object PersonNoteLifecycle {
     unified.replaceAll("""[\s。．.！!？?，,、；;：:]+$""", "")
   }
 
+  private val BookTitle: Regex = raw"《([^》]{2,40})》".r
+
+  private val OpposingCue: Regex =
+    raw"讨厌|不喜欢|不想|别提|别再|拒绝|反感".r
+
+  private val AffirmCue: Regex =
+    raw"喜欢|爱玩|常玩|感兴趣|会留意|探索".r
+
+  /** 最长连续公共子串长度（去重比较用）。 */
+  def longestCommonSubstringLength(a: String, b: String): Int = {
+    val x = normalizeContentForDedupe(a)
+    val y = normalizeContentForDedupe(b)
+    if (x.isEmpty || y.isEmpty) 0
+    else {
+      val m = x.length
+      val n = y.length
+      var prev = Array.fill(n + 1)(0)
+      var best = 0
+      var i = 1
+      while (i <= m) {
+        val cur = Array.fill(n + 1)(0)
+        var j = 1
+        while (j <= n) {
+          if (x.charAt(i - 1) == y.charAt(j - 1)) {
+            cur(j) = prev(j - 1) + 1
+            if (cur(j) > best) best = cur(j)
+          }
+          j += 1
+        }
+        prev = cur
+        i += 1
+      }
+      best
+    }
+  }
+
+  def sharedBookTitles(a: String, b: String): Set[String] = {
+    val titlesA = BookTitle.findAllMatchIn(Option(a).getOrElse("")).map(_.group(1).trim).filter(_.nonEmpty).toSet
+    val titlesB = BookTitle.findAllMatchIn(Option(b).getOrElse("")).map(_.group(1).trim).filter(_.nonEmpty).toSet
+    titlesA.intersect(titlesB)
+  }
+
+  /** 一正一反（喜欢 vs 讨厌）时不当近义，避免把对立印象捏成一条。 */
+  def hasOpposingPolarity(a: String, b: String): Boolean = {
+    val x = Option(a).getOrElse("")
+    val y = Option(b).getOrElse("")
+    def polarity(s: String): Int = {
+      val neg = OpposingCue.findFirstIn(s).isDefined
+      val pos = AffirmCue.findFirstIn(s).isDefined
+      if (neg && !pos) -1
+      else if (pos && !neg) 1
+      else 0
+    }
+    val px = polarity(x)
+    val py = polarity(y)
+    px != 0 && py != 0 && px != py
+  }
+
   /**
-   * 同 kind 下是否近义重复：全等，或较长条包含较短条（短条足够长，避免误伤）。
+   * 同 kind 下是否近义重复：全等、较长包含较短、语序改写（公共子串够长）、
+   * 或同书名改写（共享《标题》且正文够长）。对立极性（喜欢/讨厌）不合并。
    */
   def isNearDuplicateContent(a: String, b: String): Boolean = {
     val x = normalizeContentForDedupe(a)
     val y = normalizeContentForDedupe(b)
     if (x.isEmpty || y.isEmpty) false
     else if (x == y) true
+    else if (hasOpposingPolarity(x, y)) false
     else {
       val (short, long) = if (x.length <= y.length) (x, y) else (y, x)
-      if (!long.contains(short)) false
-      else if (short.length < 6) false
-      else short.length * 2 >= long.length || short.length >= 12
+      val contained =
+        long.contains(short) && short.length >= 6 &&
+          (short.length * 2 >= long.length || short.length >= 12)
+      if (contained) true
+      else {
+        val lcs = longestCommonSubstringLength(x, y)
+        val minLen = short.length
+        // 语序改写：公共子串够长，且占较短条一半以上
+        val reorder =
+          minLen >= 10 && lcs >= 6 && lcs * 100 >= minLen * 55
+        if (reorder) true
+        else {
+          // 同作品改写：共享《书名/游戏名》，且正文不是一正一反
+          val sameTitle =
+            minLen >= 14 &&
+              lcs >= 4 &&
+              sharedBookTitles(x, y).nonEmpty
+          sameTitle
+        }
+      }
     }
   }
 
