@@ -12,17 +12,24 @@ import o.lartifa.jam.llm.{
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.pool.{BotSchedulePool, ExpressionJargonPool, PersonNotesPool, SemanticEmojiPool}
+import o.lartifa.jam.pool.{
+  BotSchedulePool,
+  ChatTopicCardPool,
+  ExpressionJargonPool,
+  PersonNotesPool,
+  SemanticEmojiPool,
+}
 import zio.{Task, ZIO}
 
 import java.time.format.DateTimeFormatter
 
 /**
- * 闲聊相关主人入口（运营可用 A）：笔记 / 说法 / 黑话 / 表情 / 提醒 / 状态。
+ * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 说法 / 黑话 / 表情 / 提醒 / 状态。
  */
 object LlmMasterCommands {
 
   private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+  private val TopicTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
 
   def commands: List[MasterEverywhereCommand] = List(
     EnableChat,
@@ -36,6 +43,9 @@ object LlmMasterCommands {
     UpsertNote,
     ShowNote,
     DeleteNote,
+    ListTopics,
+    DeleteTopic,
+    ClearTopics,
     AddExpression,
     AddJargon,
     AddEmoji,
@@ -135,6 +145,48 @@ object LlmMasterCommands {
         }
   }
 
+  private object ListTopics extends MasterEverywhereCommand("看话题") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] = {
+      val limit = args.headOption.flatMap(_.toIntOption).getOrElse(8).max(1).min(20)
+      val scope = ChatInfo(chat)
+      ChatTopicCardPool.shared.listLatest(scope, limit).map { rows =>
+        if (rows.isEmpty) "本会话还没有话题卡"
+        else
+          rows
+            .map { r =>
+              val summary = Option(r.summary).map(_.trim).getOrElse("")
+              val short =
+                if (summary.length > 60) summary.take(60) + "…"
+                else summary
+              s"#${r.id} [${r.lastActiveAt.format(TopicTimeFmt)}] ${r.title}（${r.messageCount}句）：$short"
+            }
+            .mkString("\n")
+      }
+    }
+  }
+
+  private object DeleteTopic extends MasterEverywhereCommand("删话题") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：删话题 编号")
+      else
+        args.head.toLongOption match {
+          case None => ZIO.succeed("请写话题编号")
+          case Some(id) =>
+            ChatTopicCardPool.shared.deleteById(ChatInfo(chat), id).map {
+              case true  => s"已删掉话题 #$id"
+              case false => s"本会话没有话题 #$id"
+            }
+        }
+  }
+
+  private object ClearTopics extends MasterEverywhereCommand("清话题") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      ChatTopicCardPool.shared.clearChat(ChatInfo(chat)).map { n =>
+        if (n <= 0) "本会话没有话题卡可清"
+        else s"已清空本会话 $n 张话题卡"
+      }
+  }
+
   private object AddExpression extends MasterEverywhereCommand("记说法") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 2) ZIO.succeed("请这样写：记说法 情境 说法")
@@ -226,6 +278,7 @@ object LlmMasterCommands {
         val chatKey = ChatInfo(chat).serialize
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
+           |记忆引擎：${c.memoryEngine}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}

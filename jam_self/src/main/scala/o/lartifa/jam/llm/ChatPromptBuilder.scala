@@ -62,6 +62,7 @@ object ChatPromptBuilder {
     jargonHints: String = "",
     focusContext: String = "",
     eventMemory: String = "",
+    eventHeaderOverride: Option[String] = None,
     personaFacts: String = "",
     webSearch: Boolean = false,
     vision: Boolean = false,
@@ -75,10 +76,11 @@ object ChatPromptBuilder {
       "关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：",
       personNote.getOrElse(""),
     )
-    val eventBlock = optionalBlock(
-      "过往发生过的事（仅作静默背景参考，没聊到不要主动提，也不要原样再说）：",
-      eventMemory,
-    )
+    val eventHeader = eventHeaderOverride
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("过往发生过的事（仅作静默背景参考，没聊到不要主动提，也不要原样再说）：")
+    val eventBlock = optionalBlock(eventHeader, eventMemory)
     val factsBlock = optionalBlock(
       "角色设定细节（仅作静默背景参考，没聊到不要主动提）：",
       personaFacts,

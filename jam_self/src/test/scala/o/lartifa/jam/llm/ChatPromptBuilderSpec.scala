@@ -134,6 +134,20 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("约周五吃饭")
   }
 
+  it should "use eventHeaderOverride for recap prompts" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("总结一下今天中午"),
+      botSelfId = 90001L,
+      eventMemory = "1. 中午聊了绝区零",
+      eventHeaderOverride = Some("本群今天中午的话题记录（请直接概括）："),
+    )
+    built.system should include("本群今天中午的话题记录")
+    built.system should include("中午聊了绝区零")
+    built.system should not include "不要原样再说"
+  }
+
   it should "inject persona facts as silent background when provided" in {
     val built = ChatPromptBuilder.build(
       persona = "你是艾尔菲斯，群里的群友。",

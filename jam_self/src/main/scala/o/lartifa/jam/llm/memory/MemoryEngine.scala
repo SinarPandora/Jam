@@ -2,10 +2,10 @@ package o.lartifa.jam.llm.memory
 
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
-import zio.Task
+import zio.{Task, ZIO}
 
 /**
- * 闲聊「会话工作记忆」引擎端口：互斥可替换（mai_bot | neuron）。
+ * 闲聊「会话工作记忆」引擎端口：互斥可替换（mai_bot | neuron | topic_card）。
  * 人物笔记 / 做梦不在此端口内。
  */
 trait MemoryEngine {
@@ -16,8 +16,28 @@ trait MemoryEngine {
   /** 注入 prompt 的事件/话题块（对应 ChatPromptBuilder.eventMemory） */
   def loadForPrompt(chat: ChatInfo, event: ChatMessage): Task[MemoryPromptBits]
 
-  /** 回复发出后观察（攒批摘要 / 神经元激活等） */
+  /**
+   * 带近期原文与当前句的召回（topic_card 用；默认回落到无额外上下文版本）。
+   */
+  def loadForPrompt(
+    chat: ChatInfo,
+    event: ChatMessage,
+    recentLines: Seq[String],
+    currentText: String,
+  ): Task[MemoryPromptBits] =
+    loadForPrompt(chat, event)
+
+  /** 回复发出后观察（攒批摘要 / 神经元激活 / 话题卡缓冲等） */
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit]
+
+  /** 旁听入站（默认空实现；topic_card 用于攒批写话题卡） */
+  def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = ZIO.unit
 }
 
-final case class MemoryPromptBits(eventMemory: String = "")
+final case class MemoryPromptBits(
+  eventMemory: String = "",
+  eventHeaderOverride: Option[String] = None,
+  isRecap: Boolean = false,
+  recapMaxTokens: Option[Int] = None,
+  recapMaxChars: Option[Int] = None,
+)

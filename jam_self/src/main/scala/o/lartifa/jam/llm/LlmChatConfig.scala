@@ -6,6 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
+import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -128,16 +129,20 @@ case class LlmChatConfig(
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
   dreamContextSize: Int,
   /**
-   * 会话工作记忆引擎：`mai_bot` | `neuron`（互斥，配置 + !R）。
+   * 会话工作记忆引擎：`mai_bot` | `neuron` | `topic_card`（互斥，配置 + !R）。
    * 人物笔记 / 做梦不随引擎切换。
    */
   memoryEngine: String,
-  /** neuron 引擎参数（mai_bot 忽略） */
+  /** neuron 引擎参数（mai_bot / topic_card 忽略） */
   neuron: NeuronMemorySettings = NeuronMemorySettings(),
+  /** topic_card 引擎参数（mai_bot / neuron 忽略） */
+  topicCard: TopicCardSettings = TopicCardSettings(),
   /** mai_bot 开口门禁 */
   maiBotGate: GateSettings = GateSettings.MaiBotDefault,
   /** neuron 开口门禁 */
   neuronGate: GateSettings = GateSettings.NeuronDefault,
+  /** topic_card 开口门禁 */
+  topicCardGate: GateSettings = GateSettings.TopicCardDefault,
   /** 同一人连发先等再判；0=来一句判一句 */
   burstMs: Long = 1800L,
   /** 刚回过别人后，旁白提示持续多久；0=关 */
@@ -391,8 +396,10 @@ object LlmChatConfig extends Reloadable {
       },
       memoryEngine = readMemoryEngine(conf),
       neuron = readNeuronSettings(conf),
+      topicCard = readTopicCardSettings(conf),
       maiBotGate = readGateSettings(sub(memory, "mai_bot.gate"), GateSettings.MaiBotDefault),
       neuronGate = readGateSettings(sub(memory, "neuron.gate"), GateSettings.NeuronDefault),
+      topicCardGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.TopicCardDefault),
       autoPersonMemory = person.getBooleanOrElse("enabled", default = true),
       personMemoryBatchSize = math.max(1, person.getIntOrElse("batch_size", 6)),
       personMemoryBatchMs = math.max(0, person.getIntOrElse("batch_ms", 180_000)),
@@ -471,6 +478,7 @@ object LlmChatConfig extends Reloadable {
     val n = raw.trim.toLowerCase
     n match {
       case "neuron" => "neuron"
+      case "topic_card" | "topiccard" | "topic-card" => "topic_card"
       case "mai_bot" | "maibot" | "default" | "" => "mai_bot"
       case other => other
     }
@@ -496,6 +504,34 @@ object LlmChatConfig extends Reloadable {
       recallTopK = math.max(0, n.getIntOrElse("recall_top_k", 20)),
       maxActive = math.max(1, n.getIntOrElse("max_active", 8)),
       maxSnippets = math.max(1, n.getIntOrElse("max_snippets", 12)),
+    )
+  }
+
+  private def readTopicCardSettings(conf: Config): TopicCardSettings = {
+    val d = TopicCardSettings()
+    val n = sub(conf, "memory.topic_card")
+    TopicCardSettings(
+      contextSize = math.max(1, n.getIntOrElse("context_size", d.contextSize)),
+      batchSize = math.max(1, n.getIntOrElse("batch_size", d.batchSize)),
+      batchIdleMs = math.max(0L, n.getLongOrElse("batch_idle_ms", d.batchIdleMs)),
+      mergeWindowMs = math.max(0L, n.getLongOrElse("merge_window_ms", d.mergeWindowMs)),
+      maxMergeCandidates = math.max(1, n.getIntOrElse("max_merge_candidates", d.maxMergeCandidates)),
+      recallTopK = math.max(0, n.getIntOrElse("recall_top_k", d.recallTopK)),
+      minSemanticScore =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("min_semantic_score", d.minSemanticScore))),
+      semanticWeight =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("semantic_weight", d.semanticWeight))),
+      recencyWeight =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("recency_weight", d.recencyWeight))),
+      recencyHalfLifeHours =
+        math.max(0.5, n.getDoubleOrElse("recency_half_life_hours", d.recencyHalfLifeHours)),
+      maxPromptChars = math.max(0, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
+      recapMaxPromptChars =
+        math.max(0, n.getIntOrElse("recap_max_prompt_chars", d.recapMaxPromptChars)),
+      recapMaxCards = math.max(0, n.getIntOrElse("recap_max_cards", d.recapMaxCards)),
+      recapMaxTokens = math.max(16, n.getIntOrElse("recap_max_tokens", d.recapMaxTokens)),
+      recapMaxChars = math.max(16, n.getIntOrElse("recap_max_chars", d.recapMaxChars)),
+      drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
     )
   }
 
