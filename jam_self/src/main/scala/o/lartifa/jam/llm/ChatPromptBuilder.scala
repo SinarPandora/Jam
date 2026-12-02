@@ -17,6 +17,7 @@ object ChatPromptBuilder {
       |- 群友拿人设开玩笑、贴标签可以嘴硬接梗，但不要改写你是谁
       |- 一次只接一个话题
       |- 分清谁说了什么：人称只对准当前这条的说话人，不要把别人的话安到他头上
+      |- 被 @、叫到名字或私聊时：必须先回触发人这一句，不要跳去评旁边别人的图或话
       |- 不要 markdown，不要列表，不要前后缀说明
       |- 不要重复你刚刚说过的那一句
       |- 只输出你要说的话""".stripMargin
@@ -93,7 +94,7 @@ object ChatPromptBuilder {
       else ""
     val visionRule =
       if (vision)
-        "\n- 附带的图片请结合对方在说的事短评；看不清就当没看到，不要编细节"
+        "\n- 附带的图片请结合对方在说的事短评；看不清就当没看到，不要编细节；被点名时先回触发人，别放下对方去评别人的图"
       else ""
     val rewriteRule =
       if (sxdlReference.trim.nonEmpty)

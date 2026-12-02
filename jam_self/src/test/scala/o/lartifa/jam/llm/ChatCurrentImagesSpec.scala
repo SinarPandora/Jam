@@ -18,10 +18,10 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     ChatCurrentImages.redactCqImages(raw) shouldBe "看看[图片]这张"
   }
 
-  it should "redact a sticker whose summary contains brackets" in {
+  it should "redact a sticker whose summary contains brackets as [表情]" in {
     val raw =
       "[CQ:image,summary=[动画表情],file=a.png,sub_type=1,url=https://example.com/a.png]好"
-    ChatCurrentImages.redactCqImages(raw) shouldBe "[图片]好"
+    ChatCurrentImages.redactCqImages(raw) shouldBe "[表情]好"
   }
 
   "ChatCurrentImages.imageUrls" should "keep url when summary contains a closing bracket" in {
@@ -65,14 +65,41 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     ChatCurrentImages.acceptsReportedSize(Some(9_000_000L), 0) shouldBe true
   }
 
-  "ChatCurrentImages.orderedImageUrls" should "prefer earlier messages and drop duplicates" in {
+  "ChatCurrentImages.orderedImageUrls" should "prefer earlier messages, drop duplicates, and skip stickers" in {
     val current = "剑来"
     val newer = "[CQ:image,file=a.jpg,url=https://example.com/new.jpg]"
     val older = "[CQ:image,summary=[动画表情],file=b.png,url=https://example.com/old.jpg]"
     val again = "[CQ:image,file=a.jpg,url=https://example.com/new.jpg]"
     ChatCurrentImages.orderedImageUrls(List(current, newer, older, again)) shouldBe List(
       "https://example.com/new.jpg",
-      "https://example.com/old.jpg",
+    )
+  }
+
+  "ChatCurrentImages.isStickerParams" should "treat sub_type!=0 or 动画表情 summary as sticker" in {
+    val sticker = scala.collection.mutable.LinkedHashMap(
+      "sub_type" -> "1",
+      "summary" -> "[动画表情]",
+      "url" -> "https://example.com/a.png",
+    )
+    val photo = scala.collection.mutable.LinkedHashMap(
+      "sub_type" -> "0",
+      "url" -> "https://example.com/a.jpg",
+    )
+    val summaryOnly = scala.collection.mutable.LinkedHashMap(
+      "summary" -> "[动画表情]",
+      "url" -> "https://example.com/b.png",
+    )
+    ChatCurrentImages.isStickerParams(sticker) shouldBe true
+    ChatCurrentImages.isStickerParams(photo) shouldBe false
+    ChatCurrentImages.isStickerParams(summaryOnly) shouldBe true
+  }
+
+  "ChatCurrentImages.orderedImages" should "keep normal photos and drop sticker CQ tags" in {
+    val photo = "[CQ:image,file=a.jpg,sub_type=0,url=https://example.com/a.jpg,file_size=100]"
+    val sticker =
+      "[CQ:image,summary=[动画表情],file=b.png,sub_type=1,url=https://example.com/b.png]"
+    ChatCurrentImages.orderedImages(List(photo, sticker)) shouldBe List(
+      ChatCurrentImages.ImageRef("https://example.com/a.jpg", Some(100L)),
     )
   }
 
