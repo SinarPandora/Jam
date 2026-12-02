@@ -16,7 +16,7 @@ object PersonNoteConsolidate {
       |- 对立信息（喜欢 vs 讨厌）不要合并，分开保留
       |- 每条一行，格式必须是：kind|内容；master 旧条写成 kind|master|内容，且不得丢掉
       |- kind 只能是 address、preference、impression
-      |- 只输出条目行，不要标题、解释、markdown；条数不设上限，该留的都留""".stripMargin
+      |- 只输出条目行，不要标题、解释、markdown""".stripMargin
 
   def buildPrompt(
     existingLines: List[String],
