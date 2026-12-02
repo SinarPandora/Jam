@@ -142,9 +142,11 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       botSelfId = 90001L,
       eventMemory = "1. 中午聊了绝区零",
       eventHeaderOverride = Some("本群今天中午的话题记录（请直接概括）："),
+      recapMode = true,
     )
     built.system should include("本群今天中午的话题记录")
     built.system should include("中午聊了绝区零")
+    built.system should include("不必强行压成一句")
     built.system should not include "不要原样再说"
   }
 

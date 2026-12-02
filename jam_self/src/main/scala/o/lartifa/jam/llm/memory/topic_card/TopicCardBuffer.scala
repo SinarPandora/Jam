@@ -35,10 +35,10 @@ final class TopicCardBuffer(
           }
         }
         .flatMap { flushed =>
-          if (flushed.nonEmpty) ZIO.succeed(flushed)
+          val key = TopicCardBuffer.flushKey(chatKey)
+          if (flushed.nonEmpty) debouncer.cancel(key).as(flushed)
           else {
             val idle = math.max(0L, settings.batchIdleMs)
-            val key = TopicCardBuffer.flushKey(chatKey)
             debouncer
               .schedule(key, idle) {
                 drain(chatKey).flatMap { lines =>
@@ -54,10 +54,11 @@ final class TopicCardBuffer(
   }
 
   def drain(chatKey: String): UIO[List[IncomingLine]] =
-    ref.modify { m =>
-      val lines = m.getOrElse(chatKey, Nil)
-      (lines, m - chatKey)
-    }
+    debouncer.cancel(TopicCardBuffer.flushKey(chatKey)) *>
+      ref.modify { m =>
+        val lines = m.getOrElse(chatKey, Nil)
+        (lines, m - chatKey)
+      }
 }
 
 object TopicCardBuffer {

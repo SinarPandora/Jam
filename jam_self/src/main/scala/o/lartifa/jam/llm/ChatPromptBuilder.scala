@@ -63,6 +63,7 @@ object ChatPromptBuilder {
     focusContext: String = "",
     eventMemory: String = "",
     eventHeaderOverride: Option[String] = None,
+    recapMode: Boolean = false,
     personaFacts: String = "",
     webSearch: Boolean = false,
     vision: Boolean = false,
@@ -102,11 +103,15 @@ object ChatPromptBuilder {
       if (sxdlReference.trim.nonEmpty)
         "\n- 下面「脚本参考」是预设说法，请用你自己的口吻改写成 1～2 句短回复，不要照抄，也不要提脚本/参考"
       else ""
+    val recapRule =
+      if (recapMode)
+        "\n- 本轮是对方明确要求回顾或总结群聊：可以按时间顺序自然概括这几件事，不必强行压成一句，但仍保持日常口语、不要用 markdown"
+      else ""
     val system =
       s"""$persona
          |$noteBlock$eventBlock$factsBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
-         |$rulesBody$searchRule$visionRule$rewriteRule
+         |$rulesBody$searchRule$visionRule$rewriteRule$recapRule
          |""".stripMargin.trim
 
     val lines = forPrompt(history).reverseIterator

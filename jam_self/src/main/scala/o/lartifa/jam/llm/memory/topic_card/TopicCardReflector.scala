@@ -70,26 +70,35 @@ object TopicCardReflector {
     Prompt(DefaultSystem, user)
   }
 
-  def parseActions(raw: String, validIds: Set[Long]): List[TopicCardAction] = {
+  def parseActions(raw: String, validIds: Set[Long]): List[TopicCardAction] =
+    parseActionsStrict(raw, validIds).getOrElse(Nil)
+
+  /**
+   * 区分「模型明确判纯水话返回 `[]`（Some(Nil)）」与「输出非法/不可解析（None，应走降级）」。
+   */
+  def parseActionsStrict(raw: String, validIds: Set[Long]): Option[List[TopicCardAction]] = {
     val cleaned = stripJson(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
-    if (cleaned.isEmpty) Nil
+    if (cleaned.isEmpty) None
     else {
-      val parsed =
-        try parse(cleaned)
-        catch { case _: Throwable =>
-          try parse(extractArray(cleaned).getOrElse(""))
-          catch { case _: Throwable => JArray(Nil) }
+      val parsedOpt: Option[JValue] =
+        try Some(parse(cleaned))
+        catch {
+          case _: Throwable =>
+            extractArray(cleaned).flatMap { arr =>
+              try Some(parse(arr))
+              catch { case _: Throwable => None }
+            }
         }
-      val items = parsed match {
-        case JArray(arr) => arr
-        case obj: JObject => List(obj)
-        case _ => Nil
+      parsedOpt.flatMap {
+        case JArray(Nil) => Some(Nil)
+        case JArray(arr) =>
+          val actions = arr.iterator.flatMap(parseOne(_, validIds)).take(MaxActions).toList
+          if (actions.nonEmpty) Some(actions) else None
+        case obj: JObject =>
+          val actions = parseOne(obj, validIds).toList
+          if (actions.nonEmpty) Some(actions) else None
+        case _ => None
       }
-      items
-        .iterator
-        .flatMap(parseOne(_, validIds))
-        .take(MaxActions)
-        .toList
     }
   }
 

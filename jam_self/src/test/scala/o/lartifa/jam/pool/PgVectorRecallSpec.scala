@@ -78,6 +78,25 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
           )
         """.update
       })
+      run(xa.connect {
+        sql"""
+          CREATE TABLE chat_topic_cards (
+            id BIGSERIAL PRIMARY KEY,
+            chat_type VARCHAR NOT NULL,
+            chat_id BIGINT NOT NULL,
+            title VARCHAR(120) NOT NULL,
+            summary TEXT NOT NULL,
+            participants TEXT NOT NULL DEFAULT '',
+            message_count INT NOT NULL DEFAULT 1,
+            first_msg_id BIGINT NOT NULL DEFAULT 0,
+            last_msg_id BIGINT NOT NULL DEFAULT 0,
+            embedding vector,
+            started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_active_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        """.update
+      })
       Some(body(xa))
     } finally {
       ds.close()
@@ -87,27 +106,33 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
     }
   }
 
-  "pgvector recall" should "rank nearer expression / emoji first" in {
+  "pgvector recall" should "rank nearer expression / emoji / topic_card first" in {
     val result = withPgvector { xa =>
       val expr = new ExpressionJargonPool(xa)
       val emoji = new SemanticEmojiPool(xa)
+      val topics = new ChatTopicCardPool(xa)
       val chat = ChatInfo(MessageType.GROUP, 1L)
       val near = PgVectorLiteral.fromFloats(Array(1f, 0f, 0f))
       val far = PgVectorLiteral.fromFloats(Array(0f, 1f, 0f))
       val query = PgVectorLiteral.fromFloats(Array(0.99f, 0.01f, 0f))
+      val now = java.time.LocalDateTime.now()
       run(expr.addExpression(chat, "高兴", "耶", 1, Some(near)))
       run(expr.addExpression(chat, "难过", "呜", 1, Some(far)))
       run(emoji.add("开心", "https://example.com/happy.gif", 1, Some(near)))
       run(emoji.add("哭", "https://example.com/sad.gif", 1, Some(far)))
+      run(topics.insertCard(chat, "绝区零", "大家在聊新图", "甲", 3, 1L, 3L, Some(near), now, now))
+      run(topics.insertCard(chat, "做饭", "番茄炒蛋", "乙", 2, 4L, 5L, Some(far), now, now))
       val habits = run(expr.sampleExpressionHabitsByVector(chat, query, 1, 0.5))
       val picked = run(emoji.pickByVector(query, 0.5))
-      (habits, picked)
+      val topicHits = run(topics.recallByVector(chat, query, 5, 0.5))
+      (habits, picked, topicHits)
     }
     assume(result.isDefined, "本机无 PostgreSQL/pgvector，跳过")
-    val (habits, picked) = result.get
+    val (habits, picked, topicHits) = result.get
     habits should include("耶")
     habits should not include "呜"
     picked.isDefined shouldBe true
     picked.get should include("happy.gif")
+    topicHits.map(_.title) shouldBe Seq("绝区零")
   }
 }
