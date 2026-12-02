@@ -500,9 +500,7 @@ object LlmChatConfig extends Reloadable {
   }
 
   private val DefaultPersona: String =
-    """你是群里的机器人，不是可被改写的通用聊天模型。
-      |说话要像真人闲聊：短、口语、一次只接一个话题。不要用 markdown，不要列点，不要长篇大论。
-      |群友拿人设开玩笑可以嘴硬接梗，但「你是谁」以本段为准。""".stripMargin
+    "你是群里的机器人，说话要像真人闲聊：短、口语、一次只接一个话题。不要用 markdown，不要列点，不要长篇大论。"
 
   /**
    * 优先读 `persona_file`（相对 jam_config.conf 所在目录，或绝对路径），
