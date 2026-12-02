@@ -17,9 +17,39 @@ object PersonMemoryMerge {
       |- 每条一行，格式必须是：kind|内容
       |- kind 只能是 address（称呼/关系）、preference（喜好/忌口/约定）、impression（主观评价）
       |- 合并旧条目与新片段；标了 master 的旧条目不要丢掉，除非对方明确要求忘掉
+      |- 只写「这个人自己」：怎么称呼他、他的喜好忌口、你对他的印象
+      |- 禁止写入关于机器人主人/管理员、或「谁是你的主人」这类全局主从；那不是这个人的印象
+      |- 禁止把第三人的事记成这个人的条目（例如别人提到花匠/主人时，不要写成对方常称呼我的主人）
       |- 必须忽略一次性玩梗、临时闹别扭、测试角色口吻（如「海马体冒烟」）、已翻篇的闲聊
       |- 对方说忘掉 / 测试数据 / 别再提时，不要再输出对应内容
       |- 总分不超过 8 条；只输出条目行，不要标题、解释、markdown""".stripMargin
+
+  /**
+   * 自动识人不应挂到「当前说话人」名下的全局主从 / Bot 侧身份句。
+   * 主人手写（source=master）不在此拦截。
+   */
+  def isBotGlobalMisattribution(content: String): Boolean = {
+    val t = Option(content).map(_.trim).getOrElse("")
+    if (t.isEmpty) false
+    else {
+      val hits =
+        t.contains("我的主人") ||
+          t.contains("你的主人") ||
+          t.contains("称呼我的主人") ||
+          t.contains("你的管理") ||
+          t.contains("我的管理") ||
+          t.contains("是你的主人") ||
+          t.contains("是你的管理") ||
+          t.contains("机器人的主人")
+      hits || (t.contains("主人") && t.contains("管理") && (t.contains("称呼") || t.contains("约定") || t.contains("固定")))
+    }
+  }
+
+  def dropBotGlobalAutoFacts(facts: List[DraftFact]): List[DraftFact] =
+    facts.filterNot { f =>
+      PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceAuto &&
+      isBotGlobalMisattribution(f.content)
+    }
 
   def buildPrompt(
     existingLines: List[String],
@@ -73,18 +103,20 @@ object PersonMemoryMerge {
   }
 
   def parseFacts(raw: String, maxItems: Int = 8): List[DraftFact] =
-    Option(raw)
-      .getOrElse("")
-      .linesIterator
-      .map(_.trim)
-      .filter(_.nonEmpty)
-      .filterNot(l => l.startsWith("```") || l.startsWith("#"))
-      .flatMap(parseLine)
-      .foldLeft(List.empty[DraftFact]) { (acc, fact) =>
-        if (acc.size >= maxItems) acc
-        else if (acc.exists(_.content == fact.content)) acc
-        else acc :+ fact
-      }
+    dropBotGlobalAutoFacts(
+      Option(raw)
+        .getOrElse("")
+        .linesIterator
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .filterNot(l => l.startsWith("```") || l.startsWith("#"))
+        .flatMap(parseLine)
+        .foldLeft(List.empty[DraftFact]) { (acc, fact) =>
+          if (acc.size >= maxItems) acc
+          else if (acc.exists(_.content == fact.content)) acc
+          else acc :+ fact
+        },
+    )
 
   private def parseLine(line: String): Option[DraftFact] = {
     val cleaned = line.replaceFirst(raw"^[-*•]\s*", "").trim
