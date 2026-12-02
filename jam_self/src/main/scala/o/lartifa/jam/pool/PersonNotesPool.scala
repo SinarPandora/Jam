@@ -34,6 +34,57 @@ class PersonNotesPool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
       }
       .map(_.toList)
 
+  def listAllFacts: Task[List[PersonNoteFactRecord]] =
+    transactor
+      .connect {
+        sql"""
+          SELECT * FROM person_note_facts
+          ORDER BY sender_id ASC, id ASC
+        """.query[PersonNoteFactRecord]
+      }
+      .map(_.toList)
+
+  /**
+   * 折叠某一说话人的近义/全等重复条目；被折叠的进退役+墓碑。
+   * @return 删掉的条数
+   */
+  def collapseNearDuplicatesForSender(
+    senderId: Long,
+    suppressTtlMs: Long,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Int] =
+    for {
+      facts <- listFacts(senderId)
+      views = facts.map { f =>
+        PersonNoteLifecycle.FactView(f.id, f.content, f.kind, f.source, f.lastConfirmedAt)
+      }
+      collapsed = PersonNoteLifecycle.collapseNearDuplicates(views)
+      n = collapsed.dropped.size
+      _ <-
+        if (n == 0) ZIO.unit
+        else
+          applyLifecycleResult(
+            senderId,
+            PersonNoteLifecycle.ApplyResult(
+              kept = collapsed.kept,
+              retired = collapsed.dropped,
+              confirmedIds = Set.empty,
+            ),
+            suppressTtlMs,
+            now,
+          )
+    } yield n
+
+  /** 启动或运维：折叠库内全部说话人的重复人物笔记。 */
+  def collapseAllNearDuplicates(suppressTtlMs: Long): Task[Int] =
+    listAllFacts.flatMap { all =>
+      val senders = all.map(_.senderId).distinct
+      ZIO
+        .foldLeft(senders)(0) { (acc, senderId) =>
+          collapseNearDuplicatesForSender(senderId, suppressTtlMs).map(acc + _)
+        }
+    }
+
   def activeSuppressNeedles(senderId: Long, now: LocalDateTime = LocalDateTime.now()): Task[List[String]] =
     transactor
       .connect {
