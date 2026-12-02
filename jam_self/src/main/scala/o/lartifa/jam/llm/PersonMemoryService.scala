@@ -60,7 +60,14 @@ class PersonMemoryService(
         _ <- notes.ensureMigrated(senderId, now)
         existing <- notes.listFacts(senderId)
         needles <- notes.activeSuppressNeedles(senderId, now)
-        existingLines = existing.map(f => PersonMemoryMerge.formatExistingFact(f.kind, f.content, f.source))
+        // 已误挂的全局主从句：不进合并上下文，合并后直接退役（管理员问题止血）
+        badExisting =
+          existing.filter { f =>
+            PersonNoteKinds.normalizeSource(f.source) == PersonNoteKinds.SourceAuto &&
+            PersonMemoryMerge.isBotGlobalMisattribution(f.content)
+          }
+        okExisting = existing.filterNot(f => badExisting.exists(_.id == f.id))
+        existingLines = okExisting.map(f => PersonMemoryMerge.formatExistingFact(f.kind, f.content, f.source))
         prompt = PersonMemoryMerge.buildPrompt(existingLines, usable, needles, c.personMemoryPrompt)
         raw <- client.complete(
           prompt.system,
@@ -78,7 +85,7 @@ class PersonMemoryService(
             lastConfirmedAt = now,
           )
         }
-        existingViews = existing.map(toView)
+        existingViews = okExisting.map(toView)
         applied = PersonNoteLifecycle.applyLifecycle(
           existing = existingViews,
           incoming = incoming,
@@ -89,10 +96,13 @@ class PersonMemoryService(
         )
         // 合并结果里保留 master：若模型丢掉了，从 existing 补回（除非已进 retired）
         withMaster = retainMasterFacts(existingViews, applied)
-        _ <- notes.applyLifecycleResult(senderId, withMaster, c.personSuppressTtlMs, now)
+        withBadRetired =
+          if (badExisting.isEmpty) withMaster
+          else withMaster.copy(retired = withMaster.retired ++ badExisting.map(toView))
+        _ <- notes.applyLifecycleResult(senderId, withBadRetired, c.personSuppressTtlMs, now)
         _ <- ZIO.succeed(
           logger.debug(
-            s"人物记忆已更新 sender=$senderId kept=${withMaster.kept.size} retired=${withMaster.retired.size}",
+            s"人物记忆已更新 sender=$senderId kept=${withBadRetired.kept.size} retired=${withBadRetired.retired.size}",
           ),
         )
       } yield ()
