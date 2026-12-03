@@ -2,6 +2,8 @@ package o.lartifa.jam.llm.memory.topic_card
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.database.ChatTopicCardRecord
+import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.llm.memory.social.{SocialFastDetector, SocialMemoryService, SocialPromptFormatter}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.model.ChatInfo
@@ -20,6 +22,7 @@ final class TopicCardMemoryEngine(
   embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
   buffer: TopicCardBuffer = TopicCardBuffer.shared,
+  social: SocialMemoryService = SocialMemoryService.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) extends MemoryEngine {
@@ -33,6 +36,8 @@ final class TopicCardMemoryEngine(
 
   private def settings: TopicCardSettings = cfg().topicCard
 
+  override def handlesSocialMemory: Boolean = true
+
   def dialogueContextSize: Int = math.max(1, settings.contextSize)
 
   def loadForPrompt(chat: ChatInfo, event: ChatMessage): Task[MemoryPromptBits] =
@@ -43,12 +48,20 @@ final class TopicCardMemoryEngine(
     event: ChatMessage,
     recentLines: Seq[String],
     currentText: String,
+  ): Task[MemoryPromptBits] =
+    loadForPrompt(chat, event, recentLines, currentText, history = Nil)
+
+  override def loadForPrompt(
+    chat: ChatInfo,
+    event: ChatMessage,
+    recentLines: Seq[String],
+    currentText: String,
+    history: Seq[MessageRecord],
   ): Task[MemoryPromptBits] = {
     val s = settings
     val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
-    for {
-      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
-      bits <- RecapIntentParser.detect(currentText, now) match {
+    val topicEffect: Task[MemoryPromptBits] =
+      RecapIntentParser.detect(currentText, now) match {
         case Some(range) =>
           pool
             .listByTimeRange(chat, range.start, range.end, s.recapMaxCards)
@@ -72,7 +85,17 @@ final class TopicCardMemoryEngine(
         case None =>
           loadSemanticOrLatest(chat, recentLines, currentText, now, s)
       }
-    } yield bits
+    val socialEffect: Task[Option[String]] =
+      social.buildSeatMap(chat, event, history, currentText)
+
+    for {
+      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
+      pair <- topicEffect.zipPar(socialEffect)
+      (topicBits, socialBody) = pair
+    } yield topicBits.copy(
+      socialMemory = socialBody,
+      socialHeaderOverride = socialBody.map(_ => SocialPromptFormatter.DefaultHeader),
+    )
   }
 
   override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {
@@ -89,12 +112,26 @@ final class TopicCardMemoryEngine(
       text = Option(expandedText).getOrElse(""),
       atMs = nowMs(),
     )
-    buffer
-      .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
-      .flatMap { flushed =>
-        if (flushed.isEmpty) ZIO.unit
-        else flushBatch(chat, flushed).ignore
+    val touch =
+      social.touchIncoming(event).catchAll { err =>
+        ZIO.succeed(logDebug(s"社交触达失败：${err.getMessage}"))
       }
+    val fast =
+      if (!SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
+      else
+        social
+          .observeFastTurn(line)
+          .catchAll(err => ZIO.succeed(logDebug(s"社交快车道失败：${err.getMessage}")))
+          .forkDaemon
+          .unit
+    val topic =
+      buffer
+        .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
+        .flatMap { flushed =>
+          if (flushed.isEmpty) ZIO.unit
+          else flushBatch(chat, flushed).ignore
+        }
+    touch *> fast *> topic
   }
 
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {
@@ -109,6 +146,7 @@ final class TopicCardMemoryEngine(
         senderName = "你",
         text = reply,
         atMs = nowMs(),
+        isBot = true,
       )
       buffer
         .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
@@ -122,22 +160,31 @@ final class TopicCardMemoryEngine(
   private[topic_card] def flushBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = {
     val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
     if (usable.isEmpty) ZIO.unit
-    else
-      withChatLock(chat.serialize) {
-        val s = settings
-        val t = nowMs()
-        val since = LocalDateTime
-          .ofInstant(Instant.ofEpochMilli(t - math.max(0L, s.mergeWindowMs)), ZoneId.systemDefault())
-        for {
-          open <- pool
-            .listRecentForMerge(chat, since, s.maxMergeCandidates)
-            .catchAll { err =>
-              ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
-            }
-          actions <- reflectActions(usable, open, t)
-          _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
-        } yield ()
-      }
+    else {
+      val topicFlush =
+        withChatLock(chat.serialize) {
+          val s = settings
+          val t = nowMs()
+          val since = LocalDateTime
+            .ofInstant(Instant.ofEpochMilli(t - math.max(0L, s.mergeWindowMs)), ZoneId.systemDefault())
+          for {
+            open <- pool
+              .listRecentForMerge(chat, since, s.maxMergeCandidates)
+              .catchAll { err =>
+                ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
+              }
+            actions <- reflectActions(usable, open, t)
+            _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
+          } yield ()
+        }
+      val socialAsync =
+        social
+          .observeBatch(chat, usable)
+          .catchAll(err => ZIO.succeed(logDebug(s"社交慢车道失败：${err.getMessage}")))
+          .forkDaemon
+          .unit
+      topicFlush *> socialAsync
+    }
   }
 
   /**

@@ -1,0 +1,305 @@
+package o.lartifa.jam.pool
+
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import o.lartifa.jam.llm.memory.social.{
+  SocialDelta,
+  SocialFactDraft,
+  SocialKinds,
+  SocialPendingDelta,
+  SocialProfileDelta,
+  SocialRelationDelta,
+  SocialSettings,
+}
+import o.lartifa.jam.model.ChatInfo
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.blocks.sql.zio.TransactorZIO
+import zio.blocks.sql.SqlDialect
+import _root_.zio.{Runtime, Task, Unsafe}
+
+import java.time.LocalDateTime
+import java.util.UUID
+
+class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
+
+  private def run[A](task: Task[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
+    }
+
+  private def withPool[A](body: SocialMemoryPool => A): A = {
+    Class.forName("org.h2.Driver")
+    val cfg = new HikariConfig()
+    cfg.setJdbcUrl(
+      s"jdbc:h2:mem:jam-social-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+    )
+    cfg.setDriverClassName("org.h2.Driver")
+    cfg.setMaximumPoolSize(2)
+    val ds = new HikariDataSource(cfg)
+    try {
+      val conn = ds.getConnection
+      try {
+        val st = conn.createStatement()
+        st.execute(
+          """CREATE TABLE social_profiles (
+            |  qq_id BIGINT PRIMARY KEY,
+            |  preferred_name VARCHAR(80) DEFAULT '' NOT NULL,
+            |  aliases TEXT DEFAULT '' NOT NULL,
+            |  familiarity INT DEFAULT 10 NOT NULL,
+            |  affinity INT DEFAULT 0 NOT NULL,
+            |  stance VARCHAR(160) DEFAULT '' NOT NULL,
+            |  stance_source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  interaction_count INT DEFAULT 0 NOT NULL,
+            |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_profile_facts (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  qq_id BIGINT NOT NULL,
+            |  kind VARCHAR(16) DEFAULT 'preference' NOT NULL,
+            |  content TEXT DEFAULT '' NOT NULL,
+            |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  status VARCHAR(16) DEFAULT 'active' NOT NULL,
+            |  suppress_until TIMESTAMP,
+            |  last_confirmed_at TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_relations (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  user_a BIGINT NOT NULL,
+            |  user_b BIGINT NOT NULL,
+            |  relation VARCHAR(200) DEFAULT '' NOT NULL,
+            |  evidence_count INT DEFAULT 1 NOT NULL,
+            |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_pending_profiles (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  chat_type VARCHAR(16) NOT NULL,
+            |  chat_id BIGINT NOT NULL,
+            |  name VARCHAR(80) NOT NULL,
+            |  aliases TEXT DEFAULT '' NOT NULL,
+            |  facts TEXT DEFAULT '' NOT NULL,
+            |  introducer_qq BIGINT DEFAULT 0 NOT NULL,
+            |  relation_hint VARCHAR(200) DEFAULT '' NOT NULL,
+            |  status VARCHAR(16) DEFAULT 'pending' NOT NULL,
+            |  claimed_qq BIGINT,
+            |  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
+        st.close()
+      } finally conn.close()
+      val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
+      body(new SocialMemoryPool(xa))
+    } finally ds.close()
+  }
+
+  "SocialMemoryPool" should "touch speaker and merge observed names into aliases" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 10, 0)
+    run(pool.touchSpeaker(101L, "真葱", now))
+    val first = run(pool.getProfile(101L)).get
+    first.preferredName shouldBe "真葱"
+    first.aliases should include("真葱")
+    first.interactionCount shouldBe 1
+    first.familiarity shouldBe 10
+
+    run(pool.touchSpeaker(101L, "葱葱", now.plusMinutes(1)))
+    val second = run(pool.getProfile(101L)).get
+    second.preferredName shouldBe "真葱"
+    second.aliases should include("葱葱")
+    second.interactionCount shouldBe 2
+  }
+
+  it should "normalize relation pairs and require evidence for auto recall" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 11, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(SocialRelationDelta(202L, 101L, "常一起聊游戏")),
+        ),
+        settings,
+        now,
+      ),
+    )
+    val once = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    once shouldBe empty
+
+    val raw = run(pool.listRelationsFor(101L))
+    raw should have size 1
+    raw.head.userA shouldBe 101L
+    raw.head.userB shouldBe 202L
+    raw.head.evidenceCount shouldBe 1
+
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(SocialRelationDelta(101L, 202L, "常一起聊游戏")),
+        ),
+        settings,
+        now.plusMinutes(2),
+      ),
+    )
+    val twice = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    twice.map(_.relation) shouldBe List("常一起聊游戏")
+    twice.head.evidenceCount shouldBe 2
+  }
+
+  it should "honor suppress window against auto fact rewrite" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 12, 0)
+    val settings = SocialSettings(suppressTtlDays = 30)
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 303L,
+              facts = List(SocialFactDraft(303L, SocialKinds.Preference, "喜欢香菜")),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(pool.listActiveFactsFor(303L)).map(_.content) shouldBe List("喜欢香菜")
+
+    run(pool.suppressByKeyword(303L, "香菜", settings.suppressTtlDays, now))
+    run(pool.listActiveFactsFor(303L)) shouldBe empty
+
+    val suppressions = run(pool.listActiveSuppressionTerms(Seq(303L), now.plusDays(1)))
+    suppressions(303L).exists(_.contains("香菜")) shouldBe true
+
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 303L,
+              facts = List(SocialFactDraft(303L, SocialKinds.Preference, "喜欢香菜")),
+            ),
+          ),
+        ),
+        settings,
+        now.plusDays(1),
+      ),
+    )
+    run(pool.listActiveFactsFor(303L)) shouldBe empty
+  }
+
+  it should "lock master stance against auto overwrite" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 13, 0)
+    run(pool.setMasterStance(404L, "主人定的口吻"))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(qqId = 404L, stance = Some("模型想改的口吻"), familiarityDelta = 3),
+          ),
+        ),
+        SocialSettings(),
+        now,
+      ),
+    )
+    val p = run(pool.getProfile(404L)).get
+    p.stance shouldBe "主人定的口吻"
+    p.stanceSource shouldBe SocialKinds.SourceMaster
+    p.familiarity shouldBe 13
+    // setMasterStance + applyDelta 不应把 interactionCount 虚增
+    p.interactionCount shouldBe 0
+  }
+
+  it should "not double-count interactionCount when applyDelta runs after touchSpeaker" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 14, 0)
+    run(pool.touchSpeaker(505L, "花匠", now))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(SocialProfileDelta(qqId = 505L, familiarityDelta = 2)),
+        ),
+        SocialSettings(),
+        now.plusSeconds(5),
+      ),
+    )
+    run(pool.addMasterFact(505L, "喜欢喝茶"))
+    run(pool.getProfile(505L)).get.interactionCount shouldBe 1
+  }
+
+  it should "not block unrelated short facts when a long suppression note exists" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+    val settings = SocialSettings(suppressTtlDays = 30)
+    run(pool.suppressByKeyword(606L, "别提他去年的猫粮创业失败", settings.suppressTtlDays, now))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 606L,
+              facts = List(SocialFactDraft(606L, SocialKinds.Preference, "喜欢猫")),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(5),
+      ),
+    )
+    run(pool.listActiveFactsFor(606L)).map(_.content) shouldBe List("喜欢猫")
+  }
+
+  it should "upsert, claim, and expire pending profiles per chat" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 16, 0)
+    val chat = ChatInfo("group", 88L)
+    val otherChat = ChatInfo("group", 99L)
+    run(
+      pool.upsertPending(
+        chat,
+        SocialPendingDelta(
+          name = "阿明",
+          aliases = List("大猫"),
+          facts = List("很会画画"),
+          introducerQq = 101L,
+          relationHint = "画友",
+        ),
+        now,
+      ),
+    )
+    // 同群同名再次补充应合并而非重复建行
+    run(
+      pool.upsertPending(
+        chat,
+        SocialPendingDelta(
+          name = "大猫",
+          facts = List("爱喝美式"),
+        ),
+        now.plusMinutes(2),
+      ),
+    )
+    val list = run(pool.listPending(chat))
+    list should have size 1
+    list.head.facts should include("很会画画")
+    list.head.facts should include("爱喝美式")
+    run(pool.listPending(otherChat)) shouldBe empty
+
+    // 707 顶着「大猫」现身，精准认领并迁移到正式档案 + 关系边
+    val claimed = run(pool.claimPendingForSpeaker(chat, 707L, List("大猫"), SocialSettings(), now.plusMinutes(5)))
+    claimed shouldBe 1
+    run(pool.listPending(chat)) shouldBe empty
+    run(pool.getProfile(707L)).map(_.preferredName) shouldBe Some("阿明")
+    run(pool.listActiveFactsFor(707L)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
+    run(pool.listRelationsFor(707L)).map(_.relation) shouldBe List("画友")
+
+    // 过期清理
+    run(pool.upsertPending(chat, SocialPendingDelta(name = "旧路人", facts = List("路过")), now.minusDays(40)))
+    run(pool.expireOldPending(30, now)) shouldBe 1
+    run(pool.listPending(chat)) shouldBe empty
+  }
+}

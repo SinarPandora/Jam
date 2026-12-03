@@ -1,0 +1,135 @@
+package o.lartifa.jam.llm.memory.social
+
+import o.lartifa.jam.database.{
+  ChatTopicCardRecord,
+  SocialPendingProfileRecord,
+  SocialProfileFactRecord,
+  SocialProfileRecord,
+  SocialRelationRecord,
+}
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+
+import java.time.LocalDateTime
+
+class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
+
+  private val now = LocalDateTime.of(2026, 12, 3, 12, 0)
+  private val settings = SocialSettings(maxPromptChars = 120, maxRelations = 2, topicFallbackCards = 1)
+
+  private def profile(qq: Long, name: String, fam: Int, aff: Int, stance: String = ""): SocialProfileRecord =
+    SocialProfileRecord(
+      qqId = qq,
+      preferredName = name,
+      aliases = "",
+      familiarity = fam,
+      affinity = aff,
+      stance = stance,
+      stanceSource = "auto",
+      interactionCount = 3,
+      lastSeenAt = now,
+      updatedAt = now,
+    )
+
+  "SocialPromptFormatter.describeTone" should "use natural language without raw scores" in {
+    val tone = SocialPromptFormatter.describeTone(80, 30, "常互损")
+    tone should include("老熟人")
+    tone should include("挺有好感")
+    tone should include("常互损")
+    tone should not include "80"
+    tone should not include "30"
+  }
+
+  "SocialPromptFormatter.format" should "clip total chars and include fallback topic" in {
+    val seat = SocialSeatContext(
+      speaker = Some(
+        SocialPersonSeat(
+          profile = profile(1L, "喵君", 50, 10, "说话随便"),
+          facts = List(
+            SocialProfileFactRecord(
+              id = 1L,
+              qqId = 1L,
+              kind = "preference",
+              content = "喜欢猫",
+              source = "auto",
+              status = "active",
+              suppressUntil = None,
+              lastConfirmedAt = now,
+              updatedAt = now,
+            ),
+          ),
+          isCurrentSpeaker = true,
+        ),
+      ),
+      others = List(
+        SocialPersonSeat(
+          profile = profile(2L, "真葱", 40, 0),
+          facts = Nil,
+          isCurrentSpeaker = false,
+        ),
+      ),
+      relations = List(
+        SocialRelationRecord(
+          id = 1L,
+          userA = 1L,
+          userB = 2L,
+          relation = "常一起聊技术",
+          evidenceCount = 3,
+          source = "auto",
+          lastSeenAt = now,
+          updatedAt = now,
+        ),
+      ),
+      topicFallback = List(
+        ChatTopicCardRecord(
+          id = 9L,
+          chatType = "group",
+          chatId = 1L,
+          title = "巴菲特新闻",
+          summary = "大家在聊长寿和财富",
+          participants = "喵君",
+          messageCount = 2,
+          firstMsgId = 1L,
+          lastMsgId = 2L,
+          startedAt = now,
+          lastActiveAt = now,
+          updatedAt = now,
+        ),
+      ),
+    )
+    val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
+    out should include("当前说话人")
+    out should include("喵君")
+    out should include("喵君与真葱：常一起聊技术")
+    out should not include "1与2"
+    out should not include "50"
+
+    val clipped = SocialPromptFormatter.format(seat, settings)
+    clipped.length should be <= settings.maxPromptChars + 1 // may append …
+  }
+
+  it should "format pending mentions with introducer name" in {
+    val seat = SocialSeatContext(
+      pendingMentions = List(
+        SocialPendingProfileRecord(
+          id = 1L,
+          chatType = "group",
+          chatId = 1L,
+          name = "阿明",
+          aliases = "大猫",
+          facts = "很会画画",
+          introducerQq = 1L,
+          relationHint = "画友",
+          status = SocialKinds.PendingStatusPending,
+          claimedQq = None,
+          createdAt = now,
+          updatedAt = now,
+        ),
+      ),
+      extraNamesByQq = Map(1L -> "喵君"),
+    )
+    val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
+    out should include("刚听群友提过但还没认出本人")
+    out should include("阿明（很会画画；与喵君：画友）")
+  }
+}

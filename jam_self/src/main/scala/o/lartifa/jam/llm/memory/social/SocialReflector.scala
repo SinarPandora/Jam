@@ -1,0 +1,299 @@
+package o.lartifa.jam.llm.memory.social
+
+import o.lartifa.jam.database.SocialProfileRecord
+import o.lartifa.jam.llm.PersonMemoryMerge
+import o.lartifa.jam.llm.ReplyBubbles
+import o.lartifa.jam.llm.memory.topic_card.IncomingLine
+import org.json4s.jackson.JsonMethods.parse
+import org.json4s.{DefaultFormats, JArray, JBool, JInt, JLong, JObject, JString, JValue}
+
+/**
+ * 慢/快车道社交增量提炼：prompt + 严格 JSON 解析 + 步长钳制。
+ */
+object SocialReflector {
+  private implicit val formats: DefaultFormats.type = DefaultFormats
+
+  final case class Prompt(system: String, user: String)
+
+  val DefaultSystem: String =
+    """你在维护群聊机器人的社交记忆（跨群共享）。只输出一个 JSON 对象，不要 markdown，不要解释。
+      |字段：
+      |- profiles：数组。每项：
+      |  - qq_id：数字
+      |  - preferred_name：可选，首选称呼
+      |  - add_aliases：可选，字符串数组（新外号/名片）
+      |  - familiarity_delta：整数，本批对该人熟度变化（可正可负，绝对值不要太大）
+      |  - affinity_delta：整数，本批机器人对ta主观喜好变化（可正可负）
+      |  - stance：可选，一句话相处口吻（怎么跟ta说话）
+      |  - facts：可选数组。每项 {kind, content, suppress?}
+      |    kind 只能是 address / preference / impression
+      |    suppress=true 表示对方要求忘掉/别再提
+      |- relations：数组。每项 {user_a, user_b, relation}
+      |- pending_people：可选数组。如果对话里有人介绍或提及不在已知人物卡列表里、且无 QQ 号的新人物，放进这里（禁止编造 qq_id）。每项：
+      |  - name：称呼（必填，至少 2 字）
+      |  - aliases：可选，字符串数组（其他外号）
+      |  - facts：可选，字符串数组（介绍的长期特点/偏好）
+      |  - introducer_qq：可选，介绍人的 QQ 号（必须是本批已知人物里的数字）
+      |  - relation_hint：可选，与介绍人的关系描述
+      |规则：
+      |- 只写高确定性、可长期沿用的信息；一次性玩梗不要写
+      |- 禁止把「谁是机器人主人/管理员」写进任何人的档案
+      |- 关系只能写可观察互动或群友明确介绍的关系，禁止凭空猜测现实亲属/恋爱/职业
+      |- 没有增量时输出 {"profiles":[],"relations":[],"pending_people":[]}""".stripMargin.trim
+
+  def buildBatchPrompt(
+    batch: List[IncomingLine],
+    known: Seq[SocialProfileRecord],
+  ): Prompt = {
+    val lines =
+      if (batch.isEmpty) "(本批无有效发言)"
+      else
+        batch
+          .map { l =>
+            if (l.isBot) s"你(机器人)：${l.text}"
+            else {
+              val who = Option(l.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${l.senderId}")
+              s"$who(${l.senderId})：${l.text}"
+            }
+          }
+          .mkString("\n")
+    val cards =
+      if (known.isEmpty) "(暂无人物卡)"
+      else
+        known
+          .take(16)
+          .map { p =>
+            val name =
+              Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
+            val aliases = SocialAliasCodec
+              .decode(p.aliases)
+              .filterNot(_ == name)
+              .take(4)
+            val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
+            s"${p.qqId} $name$aliasNote fam=${p.familiarity} aff=${p.affinity}"
+          }
+          .mkString("\n")
+    val user =
+      s"""已知人物卡（节选）：
+         |$cards
+         |
+         |本批发言：
+         |$lines
+         |
+         |请输出社交增量 JSON。""".stripMargin
+    Prompt(DefaultSystem, user)
+  }
+
+  def buildFastPrompt(line: IncomingLine): Prompt = {
+    val who = Option(line.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${line.senderId}")
+    val user =
+      s"""当前说话人：$who(${line.senderId})
+         |本句：${line.text}
+         |
+         |这句像是明确的称呼约定 / 忌口雷点 / 要求忘掉。请只针对此人输出 profiles 增量 JSON（relations 可为空数组）。""".stripMargin
+    Prompt(DefaultSystem, user)
+  }
+
+  def parseDelta(
+    raw: String,
+    settings: SocialSettings,
+    allowedQqIds: Set[Long] = Set.empty,
+  ): Option[SocialDelta] = {
+    val cleaned = stripJson(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
+    if (cleaned.isEmpty) None
+    else {
+      val parsedOpt: Option[JValue] =
+        try Some(parse(cleaned))
+        catch {
+          case _: Throwable =>
+            extractObject(cleaned).flatMap { obj =>
+              try Some(parse(obj))
+              catch { case _: Throwable => None }
+            }
+        }
+      parsedOpt.flatMap {
+        case obj: JObject =>
+          val profiles = (obj \ "profiles") match {
+            case JArray(arr) => arr.flatMap(parseProfile(_, settings, allowedQqIds))
+            case _           => Nil
+          }
+          val relations = (obj \ "relations") match {
+            case JArray(arr) => arr.flatMap(parseRelation(_, allowedQqIds))
+            case _           => Nil
+          }
+          val pending = (obj \ "pending_people") match {
+            case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+            case _ =>
+              (obj \ "pendingPeople") match {
+                case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+                case _           => Nil
+              }
+          }
+          // 空增量也算合法解析，方便调用方区分「无事」与「解析失败」
+          Some(SocialDelta(profiles = profiles, relations = relations, pendingPeople = pending))
+        case _ => None
+      }
+    }
+  }
+
+  private def parseProfile(
+    v: JValue,
+    settings: SocialSettings,
+    allowed: Set[Long],
+  ): Option[SocialProfileDelta] = {
+    val qq = longOf(v \ "qq_id").orElse(longOf(v \ "qqId")).getOrElse(0L)
+    if (qq <= 0 || (allowed.nonEmpty && !allowed.contains(qq))) None
+    else {
+      val famStep = math.max(0, settings.maxFamiliarityStep)
+      val affStep = math.max(0, settings.maxAffinityStep)
+      val fam = intOf(v \ "familiarity_delta").orElse(intOf(v \ "familiarityDelta")).getOrElse(0)
+      val aff = intOf(v \ "affinity_delta").orElse(intOf(v \ "affinityDelta")).getOrElse(0)
+      val preferred = stringOf(v \ "preferred_name").orElse(stringOf(v \ "preferredName"))
+      val stance = stringOf(v \ "stance")
+      val aliases = (v \ "add_aliases") match {
+        case JArray(arr) => arr.flatMap(stringOf)
+        case _ =>
+          (v \ "addAliases") match {
+            case JArray(arr) => arr.flatMap(stringOf)
+            case _           => Nil
+          }
+      }
+      val facts = (v \ "facts") match {
+        case JArray(arr) =>
+          arr.flatMap { f =>
+            val kind = stringOf(f \ "kind").getOrElse(SocialKinds.Preference)
+            val content = stringOf(f \ "content").getOrElse("")
+            val suppress = boolOf(f \ "suppress").getOrElse(false)
+            if (content.trim.isEmpty) None
+            else if (PersonMemoryMerge.isBotGlobalMisattribution(content)) None
+            else
+              Some(
+                SocialFactDraft(
+                  qqId = qq,
+                  kind = SocialKinds.normalizeKind(kind),
+                  content = content.trim.take(200),
+                  source = SocialKinds.SourceAuto,
+                  suppress = suppress,
+                ),
+              )
+          }
+        case _ => Nil
+      }
+      Some(
+        SocialProfileDelta(
+          qqId = qq,
+          preferredName = preferred.map(_.take(80)).filter(_.nonEmpty),
+          addAliases = aliases.map(_.trim).filter(_.nonEmpty).distinct,
+          familiarityDelta = math.max(-famStep, math.min(famStep, fam)),
+          affinityDelta = math.max(-affStep, math.min(affStep, aff)),
+          stance = stance.map(_.take(160)).filter(_.nonEmpty),
+          facts = facts,
+        ),
+      )
+    }
+  }
+
+  private def parseRelation(v: JValue, allowed: Set[Long]): Option[SocialRelationDelta] = {
+    val a = longOf(v \ "user_a").orElse(longOf(v \ "userA")).getOrElse(0L)
+    val b = longOf(v \ "user_b").orElse(longOf(v \ "userB")).getOrElse(0L)
+    val relation = stringOf(v \ "relation").getOrElse("")
+    if (a <= 0 || b <= 0 || a == b || relation.trim.isEmpty) None
+    else if (allowed.nonEmpty && (!allowed.contains(a) || !allowed.contains(b))) None
+    else
+      Some(
+        SocialRelationDelta(
+          userA = a,
+          userB = b,
+          relation = relation.trim.take(200),
+          source = SocialKinds.SourceAuto,
+        ),
+      )
+  }
+
+  private def parsePending(v: JValue, allowed: Set[Long]): Option[SocialPendingDelta] = {
+    val name = stringOf(v \ "name").map(_.trim.take(80)).getOrElse("")
+    if (name.length < 2) None
+    else {
+      val aliases = (v \ "aliases") match {
+        case JArray(arr) => arr.flatMap(stringOf).map(_.trim).filter(_.length >= 2).distinct
+        case _           => Nil
+      }
+      val facts = (v \ "facts") match {
+        case JArray(arr) =>
+          arr
+            .flatMap(stringOf)
+            .map(_.trim.take(200))
+            .filter(s => s.nonEmpty && !PersonMemoryMerge.isBotGlobalMisattribution(s))
+            .distinct
+        case _ => Nil
+      }
+      val rawIntro = longOf(v \ "introducer_qq").orElse(longOf(v \ "introducerQq")).getOrElse(0L)
+      val introducer =
+        if (rawIntro > 0 && (allowed.isEmpty || allowed.contains(rawIntro))) rawIntro
+        else 0L
+      val relationHint = stringOf(v \ "relation_hint")
+        .orElse(stringOf(v \ "relationHint"))
+        .map(_.trim.take(200))
+        .filterNot(PersonMemoryMerge.isBotGlobalMisattribution)
+        .getOrElse("")
+      if (facts.isEmpty && relationHint.isEmpty) None
+      else
+        Some(
+          SocialPendingDelta(
+            name = name,
+            aliases = aliases,
+            facts = facts,
+            introducerQq = introducer,
+            relationHint = relationHint,
+          ),
+        )
+    }
+  }
+
+  private def longOf(v: JValue): Option[Long] =
+    v match {
+      case JInt(n)  => Some(n.toLong)
+      case JLong(n) => Some(n)
+      case JString(s) => s.trim.toLongOption
+      case _        => None
+    }
+
+  private def intOf(v: JValue): Option[Int] =
+    longOf(v).map(_.toInt)
+
+  private def stringOf(v: JValue): Option[String] =
+    v match {
+      case JString(s) => Some(s)
+      case _          => None
+    }
+
+  private def boolOf(v: JValue): Option[Boolean] =
+    v match {
+      case JBool(b) => Some(b)
+      case JString(s) =>
+        s.trim.toLowerCase match {
+          case "true" | "1" | "yes" => Some(true)
+          case "false" | "0" | "no" => Some(false)
+          case _                    => None
+        }
+      case _ => None
+    }
+
+  private def stripJson(raw: String): String = {
+    val t = Option(raw).map(_.trim).getOrElse("")
+    if (t.startsWith("```")) {
+      t.linesIterator
+        .dropWhile(l => l.trim.startsWith("```"))
+        .takeWhile(l => !l.trim.startsWith("```"))
+        .mkString("\n")
+        .trim
+    } else t
+  }
+
+  private def extractObject(raw: String): Option[String] = {
+    val start = raw.indexOf('{')
+    val end = raw.lastIndexOf('}')
+    if (start >= 0 && end > start) Some(raw.substring(start, end + 1))
+    else None
+  }
+}

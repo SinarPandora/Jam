@@ -575,7 +575,6 @@ class ChatFallbackService(
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
       history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
-      note <- personNoteLookup(chat.chatType, event.senderId)
       dropIds = excludeIds + event.messageId
       hist = ChatPromptBuilder
         .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
@@ -589,7 +588,16 @@ class ChatFallbackService(
         .take(3)
         .reverse
         .map(r => ChatPromptBuilder.formatRecord(r, event.selfId, redactImages = true))
-      bits <- engine.loadForPrompt(chat, event, recentLines = recentLines, currentText = justSaid)
+      bits <- engine.loadForPrompt(
+        chat,
+        event,
+        recentLines = recentLines,
+        currentText = justSaid,
+        history = hist,
+      )
+      note <-
+        if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
+        else personNoteLookup(chat.chatType, event.senderId)
       eventMem = bits.eventMemory
       expr <- loadExpressionHabits(chat, currentText, c)
       facts <- loadPersonaFacts(currentText, c)
@@ -622,6 +630,7 @@ class ChatFallbackService(
         current = event,
         botSelfId = event.selfId,
         personNote = note,
+        personHeaderOverride = bits.socialHeaderOverride,
         expressionHabits = expr,
         jargonHints = jargon,
         focusContext = focus,
@@ -668,8 +677,21 @@ class ChatFallbackService(
       maxLines = if (bits.isRecap) 12 else 4
       parts =
         if (deepThink)
-          ChatFallbackService.formatDeepThinkReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
-        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
+          ChatFallbackService.formatDeepThinkReply(
+            reply,
+            charBudget,
+            c.splitReplyInTwo,
+            maxLines = maxLines,
+            softJunkGuard = c.softJunkGuard,
+          )
+        else
+          ChatFallbackService.formatPlainReply(
+            reply,
+            charBudget,
+            c.splitReplyInTwo,
+            maxLines = maxLines,
+            softJunkGuard = c.softJunkGuard,
+          )
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
@@ -726,10 +748,12 @@ class ChatFallbackService(
             (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
-              observePersonMemory(event, justSaid, joined)
-                .catchAll { err =>
-                  ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
-                } *>
+              (if (engine.handlesSocialMemory) ZIO.unit
+               else
+                 observePersonMemory(event, justSaid, joined)
+                   .catchAll { err =>
+                     ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
+                   }) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
@@ -860,8 +884,17 @@ object ChatFallbackService {
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
     maxLines: Int = 4,
+    softJunkGuard: Boolean = true,
   ): List[String] =
-    formatPlainReply(ReplyBubbles.stripThinking(raw), maxChars, splitInTwo, mergeProb, nextDouble, maxLines)
+    formatPlainReply(
+      ReplyBubbles.stripThinking(raw),
+      maxChars,
+      splitInTwo,
+      mergeProb,
+      nextDouble,
+      maxLines,
+      softJunkGuard = softJunkGuard,
+    )
 
   /**
    * 消息里点到角色名（character.name）时，与 @机器人 一样视为点名。
@@ -881,6 +914,7 @@ object ChatFallbackService {
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
     maxLines: Int = 4,
+    softJunkGuard: Boolean = true,
   ): List[String] = {
     val body =
       Option(raw)
@@ -898,8 +932,8 @@ object ChatFallbackService {
         else List(one)
       val cleaned =
         parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
-      // 毛肚问题：碎成多条无意义短气泡时换成可读兜底
-      ReplyBubbles.guardTinyJunkParts(cleaned)
+      // 毛肚问题：碎成多条无意义短气泡时换成可读兜底（可用 soft_junk_guard 关掉）
+      if (softJunkGuard) ReplyBubbles.guardTinyJunkParts(cleaned) else cleaned
     }
   }
 

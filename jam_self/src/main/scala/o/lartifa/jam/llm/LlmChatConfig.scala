@@ -6,6 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
+import o.lartifa.jam.llm.memory.social.SocialSettings
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 
 import java.nio.charset.StandardCharsets
@@ -195,6 +196,8 @@ case class LlmChatConfig(
   waitForThink: Boolean = true,
   /** 普通闲聊按分割标点（括号引号等内除外）分段并有概率两两合并发送；false 则整条发 */
   splitReplyInTwo: Boolean = true,
+  /** 碎成多条无意义短气泡时是否换成「一时说不清」；false = 原样发出去 */
+  softJunkGuard: Boolean = true,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -368,6 +371,7 @@ object LlmChatConfig extends Reloadable {
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
       waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),
+      softJunkGuard = reply.getBooleanOrElse("soft_junk_guard", default = true),
       burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
       typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),
@@ -532,6 +536,24 @@ object LlmChatConfig extends Reloadable {
       recapMaxTokens = math.max(16, n.getIntOrElse("recap_max_tokens", d.recapMaxTokens)),
       recapMaxChars = math.max(16, n.getIntOrElse("recap_max_chars", d.recapMaxChars)),
       drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
+      social = readSocialSettings(n),
+    )
+  }
+
+  private def readSocialSettings(topicCardConf: Config): SocialSettings = {
+    val d = SocialSettings()
+    val n = sub(topicCardConf, "social")
+    SocialSettings(
+      enabled = n.getBooleanOrElse("enabled", d.enabled),
+      maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
+      maxMentionedPeople = math.max(0, n.getIntOrElse("max_mentioned_people", d.maxMentionedPeople)),
+      maxRelations = math.max(0, n.getIntOrElse("max_relations", d.maxRelations)),
+      relationMinEvidence = math.max(1, n.getIntOrElse("relation_min_evidence", d.relationMinEvidence)),
+      maxFamiliarityStep = math.max(0, n.getIntOrElse("max_familiarity_step", d.maxFamiliarityStep)),
+      maxAffinityStep = math.max(0, n.getIntOrElse("max_affinity_step", d.maxAffinityStep)),
+      suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
+      aliasMatchTopN = math.max(1, n.getIntOrElse("alias_match_top_n", d.aliasMatchTopN)),
+      topicFallbackCards = math.max(0, n.getIntOrElse("topic_fallback_cards", d.topicFallbackCards)),
     )
   }
 

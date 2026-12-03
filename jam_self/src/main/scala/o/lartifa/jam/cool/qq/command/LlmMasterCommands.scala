@@ -12,24 +12,28 @@ import o.lartifa.jam.llm.{
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.llm.memory.social.{FamiliarityTier, SocialAliasCodec, SocialPromptFormatter}
 import o.lartifa.jam.pool.{
   BotSchedulePool,
   ChatTopicCardPool,
   ExpressionJargonPool,
   PersonNotesPool,
   SemanticEmojiPool,
+  SocialMemoryPool,
 }
 import zio.{Task, ZIO}
 
 import java.time.format.DateTimeFormatter
+import scala.util.matching.Regex
 
 /**
- * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 说法 / 黑话 / 表情 / 提醒 / 状态。
+ * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 社交 / 说法 / 黑话 / 表情 / 提醒 / 状态。
  */
 object LlmMasterCommands {
 
   private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
   private val TopicTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+  private val AtOrQq: Regex = """(?:\[CQ:at,(?:[^\[\]]*?,)?qq=)?(\d+)(?:,[^\]]*)?\]?""".r
 
   def commands: List[MasterEverywhereCommand] = List(
     EnableChat,
@@ -46,6 +50,11 @@ object LlmMasterCommands {
     ListTopics,
     DeleteTopic,
     ClearTopics,
+    ShowPerson,
+    EditImpression,
+    RememberRelation,
+    ForgetRelation,
+    DeletePerson,
     AddExpression,
     AddJargon,
     AddEmoji,
@@ -54,6 +63,33 @@ object LlmMasterCommands {
     ListReminds,
     ChatStatus,
   )
+
+  private[command] def parseQq(raw: String): Option[Long] =
+    Option(raw).map(_.trim).filter(_.nonEmpty).flatMap {
+      case AtOrQq(id) => id.toLongOption
+      case other      => other.toLongOption
+    }
+
+  private[command] sealed trait ImpressionEdit
+  private[command] object ImpressionEdit {
+    final case class SetName(name: String) extends ImpressionEdit
+    final case class SetStance(stance: String) extends ImpressionEdit
+    final case class AddFact(content: String) extends ImpressionEdit
+  }
+
+  private val NamePrefix: Regex = """^称呼[:：]\s*(.+)$""".r
+  private val StancePrefix: Regex = """^(?:口吻|相处)[:：]\s*(.+)$""".r
+
+  private[command] def parseImpressionEdit(raw: String): Option[ImpressionEdit] = {
+    val content = Option(raw).map(_.trim).getOrElse("")
+    if (content.isEmpty) None
+    else
+      content match {
+        case NamePrefix(v) if v.trim.nonEmpty   => Some(ImpressionEdit.SetName(v.trim))
+        case StancePrefix(v) if v.trim.nonEmpty => Some(ImpressionEdit.SetStance(v.trim))
+        case other                              => Some(ImpressionEdit.AddFact(other))
+      }
+  }
 
   private object EnableChat extends MasterEverywhereCommand("开闲聊") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -187,6 +223,146 @@ object LlmMasterCommands {
       }
   }
 
+  private object ShowPerson extends MasterEverywhereCommand("看人") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：看人 @群友  或  看人 QQ号")
+      else
+        parseQq(args.head) match {
+          case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
+          case Some(qid) =>
+            val pool = SocialMemoryPool.shared
+            for {
+              profileOpt <- pool.getProfile(qid)
+              facts <- pool.listActiveFactsFor(qid)
+              relations <- pool.listRelationsFor(qid)
+              relatedIds = relations.flatMap(r => List(r.userA, r.userB)).distinct
+              relatedProfiles <- pool.getProfiles(relatedIds)
+            } yield (profileOpt, facts, relations) match {
+              case (None, Nil, Nil) =>
+                s"还没有「$qid」的社交档案"
+              case (profileOpt, facts, relations) =>
+                def labelOf(id: Long): String =
+                  relatedProfiles
+                    .get(id)
+                    .orElse(if (id == qid) profileOpt else None)
+                    .map(_.preferredName.trim)
+                    .filter(_.nonEmpty)
+                    .map(n => s"「$n」($id)")
+                    .getOrElse(id.toString)
+                val name =
+                  profileOpt
+                    .map(_.preferredName)
+                    .map(_.trim)
+                    .filter(_.nonEmpty)
+                    .getOrElse(s"用户$qid")
+                val aliases =
+                  profileOpt
+                    .map(pr => SocialAliasCodec.decode(pr.aliases).mkString("、"))
+                    .filter(_.nonEmpty)
+                val tone =
+                  profileOpt
+                    .map(pr => SocialPromptFormatter.describeTone(pr.familiarity, pr.affinity, pr.stance))
+                    .getOrElse("暂无态度")
+                val tier =
+                  profileOpt
+                    .map(pr => FamiliarityTier.label(FamiliarityTier.fromScore(pr.familiarity)))
+                    .getOrElse("陌生")
+                val factLines =
+                  if (facts.isEmpty) "（暂无印象条目）"
+                  else facts.map(f => s"- [${f.kind}/${f.source}] ${f.content}").mkString("\n")
+                val relLines =
+                  if (relations.isEmpty) "（暂无关系边）"
+                  else
+                    relations
+                      .map(r => s"- ${labelOf(r.userA)}<->${labelOf(r.userB)}：${r.relation}（印证${r.evidenceCount}）")
+                      .mkString("\n")
+                val aliasLine = aliases.map(a => s"外号：$a\n").getOrElse("")
+                s"""「$name」($qid)
+                   |熟度档：$tier
+                   |相处：$tone
+                   |${aliasLine}印象：
+                   |$factLines
+                   |关系：
+                   |$relLines""".stripMargin
+            }
+        }
+  }
+
+  private object EditImpression extends MasterEverywhereCommand("改印象") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2)
+        ZIO.succeed("请这样写：改印象 @群友 内容（可写「称呼：xx」或「口吻：xx」）")
+      else
+        parseQq(args.head) match {
+          case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
+          case Some(qid) =>
+            val content = args.tail.mkString(" ").trim
+            parseImpressionEdit(content) match {
+              case None => ZIO.succeed("印象内容不能为空")
+              case Some(edit) =>
+                val pool = SocialMemoryPool.shared
+                val write = edit match {
+                  case ImpressionEdit.SetName(name)     => pool.setPreferredName(qid, name)
+                  case ImpressionEdit.SetStance(stance) => pool.setMasterStance(qid, stance)
+                  case ImpressionEdit.AddFact(fact)     => pool.addMasterFact(qid, fact)
+                }
+                write.as(s"已记下「$qid」：$content")
+            }
+        }
+  }
+
+  private object RememberRelation extends MasterEverywhereCommand("记关系") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 3) ZIO.succeed("请这样写：记关系 @A @B 关系描述")
+      else
+        (parseQq(args.head), parseQq(args(1))) match {
+          case (Some(a), Some(b)) =>
+            val relation = args.drop(2).mkString(" ").trim
+            if (relation.isEmpty) ZIO.succeed("请写上关系描述")
+            else
+              SocialMemoryPool.shared
+                .upsertMasterRelation(a, b, relation)
+                .as(s"已记下关系：$a <-> $b：$relation")
+          case _ => ZIO.succeed("请写正确的两个 QQ 号或 @群友")
+        }
+  }
+
+  private object ForgetRelation extends MasterEverywhereCommand("忘关系") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2) ZIO.succeed("请这样写：忘关系 @A @B")
+      else
+        (parseQq(args.head), parseQq(args(1))) match {
+          case (Some(a), Some(b)) =>
+            SocialMemoryPool.shared.deleteRelation(a, b).map {
+              case true  => s"已忘掉关系：$a <-> $b"
+              case false => s"没有找到 $a 与 $b 的关系边"
+            }
+          case _ => ZIO.succeed("请写正确的两个 QQ 号或 @群友")
+        }
+  }
+
+  private object DeletePerson extends MasterEverywhereCommand("删人") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：删人 @群友；或 删人 @群友 关键词")
+      else
+        parseQq(args.head) match {
+          case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
+          case Some(qid) =>
+            val keyword = args.drop(1).mkString(" ").trim
+            val pool = SocialMemoryPool.shared
+            val ttl = LlmChatConfig.config.topicCard.social.suppressTtlDays
+            if (keyword.isEmpty)
+              pool.clearPerson(qid).as(s"已清空「$qid」的社交档案与相关关系")
+            else
+              pool.suppressByKeyword(qid, keyword, ttl).map {
+                case Nil => s"「$qid」没有匹配「$keyword」的印象条目，已记下抑制"
+                case hit =>
+                  val lines = hit.map(c => s"- $c").mkString("\n")
+                  s"已从「$qid」删掉 ${hit.size} 条，并暂时不再自动记回：\n$lines"
+              }
+        }
+  }
+
   private object AddExpression extends MasterEverywhereCommand("记说法") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 2) ZIO.succeed("请这样写：记说法 情境 说法")
@@ -279,6 +455,7 @@ object LlmMasterCommands {
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |记忆引擎：${c.memoryEngine}
+           |社交记忆：${if (c.memoryEngine == "topic_card" && c.topicCard.social.enabled) "开" else "关"}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}
