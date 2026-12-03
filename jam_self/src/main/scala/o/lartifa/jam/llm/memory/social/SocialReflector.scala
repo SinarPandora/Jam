@@ -29,11 +29,17 @@ object SocialReflector {
       |    kind 只能是 address / preference / impression
       |    suppress=true 表示对方要求忘掉/别再提
       |- relations：数组。每项 {user_a, user_b, relation}
+      |- pending_people：可选数组。如果对话里有人介绍或提及不在已知人物卡列表里、且无 QQ 号的新人物，放进这里（禁止编造 qq_id）。每项：
+      |  - name：称呼（必填，至少 2 字）
+      |  - aliases：可选，字符串数组（其他外号）
+      |  - facts：可选，字符串数组（介绍的长期特点/偏好）
+      |  - introducer_qq：可选，介绍人的 QQ 号（必须是本批已知人物里的数字）
+      |  - relation_hint：可选，与介绍人的关系描述
       |规则：
       |- 只写高确定性、可长期沿用的信息；一次性玩梗不要写
       |- 禁止把「谁是机器人主人/管理员」写进任何人的档案
-      |- 关系只能写可观察互动（常互怼、同好、常接彼此梗），禁止猜测现实亲属/恋爱/职业
-      |- 没有增量时输出 {"profiles":[],"relations":[]}""".stripMargin.trim
+      |- 关系只能写可观察互动或群友明确介绍的关系，禁止凭空猜测现实亲属/恋爱/职业
+      |- 没有增量时输出 {"profiles":[],"relations":[],"pending_people":[]}""".stripMargin.trim
 
   def buildBatchPrompt(
     batch: List[IncomingLine],
@@ -55,11 +61,16 @@ object SocialReflector {
       if (known.isEmpty) "(暂无人物卡)"
       else
         known
-          .take(12)
+          .take(16)
           .map { p =>
             val name =
               Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
-            s"${p.qqId} $name fam=${p.familiarity} aff=${p.affinity}"
+            val aliases = SocialAliasCodec
+              .decode(p.aliases)
+              .filterNot(_ == name)
+              .take(4)
+            val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
+            s"${p.qqId} $name$aliasNote fam=${p.familiarity} aff=${p.affinity}"
           }
           .mkString("\n")
     val user =
@@ -110,8 +121,16 @@ object SocialReflector {
             case JArray(arr) => arr.flatMap(parseRelation(_, allowedQqIds))
             case _           => Nil
           }
+          val pending = (obj \ "pending_people") match {
+            case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+            case _ =>
+              (obj \ "pendingPeople") match {
+                case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+                case _           => Nil
+              }
+          }
           // 空增量也算合法解析，方便调用方区分「无事」与「解析失败」
-          Some(SocialDelta(profiles = profiles, relations = relations))
+          Some(SocialDelta(profiles = profiles, relations = relations, pendingPeople = pending))
         case _ => None
       }
     }
@@ -189,6 +208,46 @@ object SocialReflector {
           source = SocialKinds.SourceAuto,
         ),
       )
+  }
+
+  private def parsePending(v: JValue, allowed: Set[Long]): Option[SocialPendingDelta] = {
+    val name = stringOf(v \ "name").map(_.trim.take(80)).getOrElse("")
+    if (name.length < 2) None
+    else {
+      val aliases = (v \ "aliases") match {
+        case JArray(arr) => arr.flatMap(stringOf).map(_.trim).filter(_.length >= 2).distinct
+        case _           => Nil
+      }
+      val facts = (v \ "facts") match {
+        case JArray(arr) =>
+          arr
+            .flatMap(stringOf)
+            .map(_.trim.take(200))
+            .filter(s => s.nonEmpty && !PersonMemoryMerge.isBotGlobalMisattribution(s))
+            .distinct
+        case _ => Nil
+      }
+      val rawIntro = longOf(v \ "introducer_qq").orElse(longOf(v \ "introducerQq")).getOrElse(0L)
+      val introducer =
+        if (rawIntro > 0 && (allowed.isEmpty || allowed.contains(rawIntro))) rawIntro
+        else 0L
+      val relationHint = stringOf(v \ "relation_hint")
+        .orElse(stringOf(v \ "relationHint"))
+        .map(_.trim.take(200))
+        .filterNot(PersonMemoryMerge.isBotGlobalMisattribution)
+        .getOrElse("")
+      if (facts.isEmpty && relationHint.isEmpty) None
+      else
+        Some(
+          SocialPendingDelta(
+            name = name,
+            aliases = aliases,
+            facts = facts,
+            introducerQq = introducer,
+            relationHint = relationHint,
+          ),
+        )
+    }
   }
 
   private def longOf(v: JValue): Option[Long] =

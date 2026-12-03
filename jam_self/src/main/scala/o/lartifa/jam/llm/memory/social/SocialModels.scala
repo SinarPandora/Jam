@@ -1,6 +1,12 @@
 package o.lartifa.jam.llm.memory.social
 
-import o.lartifa.jam.database.{ChatTopicCardRecord, SocialProfileFactRecord, SocialProfileRecord, SocialRelationRecord}
+import o.lartifa.jam.database.{
+  ChatTopicCardRecord,
+  SocialPendingProfileRecord,
+  SocialProfileFactRecord,
+  SocialProfileRecord,
+  SocialRelationRecord,
+}
 
 /** topic_card.social 配置（安全默认值）。 */
 final case class SocialSettings(
@@ -14,6 +20,8 @@ final case class SocialSettings(
   suppressTtlDays: Int = 30,
   aliasMatchTopN: Int = 200,
   topicFallbackCards: Int = 2,
+  pendingTtlDays: Int = 30,
+  groupMemberCacheTtlMs: Long = 600_000L,
 )
 
 sealed trait FamiliarityTier
@@ -66,9 +74,18 @@ final case class SocialRelationDelta(
   source: String = "auto",
 )
 
+final case class SocialPendingDelta(
+  name: String,
+  aliases: List[String] = Nil,
+  facts: List[String] = Nil,
+  introducerQq: Long = 0L,
+  relationHint: String = "",
+)
+
 final case class SocialDelta(
   profiles: List[SocialProfileDelta] = Nil,
   relations: List[SocialRelationDelta] = Nil,
+  pendingPeople: List[SocialPendingDelta] = Nil,
 )
 
 final case class SocialPersonSeat(
@@ -82,6 +99,8 @@ final case class SocialSeatContext(
   others: List[SocialPersonSeat] = Nil,
   relations: List[SocialRelationRecord] = Nil,
   topicFallback: List[ChatTopicCardRecord] = Nil,
+  pendingMentions: List[SocialPendingProfileRecord] = Nil,
+  extraNamesByQq: Map[Long, String] = Map.empty,
 )
 
 object SocialKinds {
@@ -92,6 +111,9 @@ object SocialKinds {
   val SourceMaster: String = "master"
   val StatusActive: String = "active"
   val StatusSuppressed: String = "suppressed"
+  val PendingStatusPending: String = "pending"
+  val PendingStatusClaimed: String = "claimed"
+  val PendingStatusExpired: String = "expired"
 
   def normalizeKind(raw: String): String =
     Option(raw).map(_.trim.toLowerCase).getOrElse("") match {

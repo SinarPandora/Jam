@@ -16,7 +16,7 @@ import o.lartifa.jam.llm.{
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
-import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import o.lartifa.jam.onebot.protocol.api.{GroupMemberInfo, OutboundGateway}
 import o.lartifa.jam.pool.{
   ChatEventSummaryPool,
   ChatTopicCardPool,
@@ -205,6 +205,22 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
             |)""".stripMargin,
         )
+        st.execute(
+          """CREATE TABLE social_pending_profiles (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  chat_type VARCHAR(16) NOT NULL,
+            |  chat_id BIGINT NOT NULL,
+            |  name VARCHAR(80) NOT NULL,
+            |  aliases TEXT DEFAULT '' NOT NULL,
+            |  facts TEXT DEFAULT '' NOT NULL,
+            |  introducer_qq BIGINT DEFAULT 0 NOT NULL,
+            |  relation_hint VARCHAR(200) DEFAULT '' NOT NULL,
+            |  status VARCHAR(16) DEFAULT 'pending' NOT NULL,
+            |  claimed_qq BIGINT,
+            |  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
         st.close()
       } finally conn.close()
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
@@ -218,6 +234,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
+        groupMembersLookup = _ => ZIO.succeed(Nil),
       )
       val engine = new TopicCardMemoryEngine(
         pool = topicPool,
@@ -427,5 +444,119 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     run(dream.runNightly())
     socialMaintenanceCalls.get() shouldBe 1
     oldNoteCalls.get() shouldBe 0
+  }
+
+  "SocialMemoryService (non-at introduction)" should "write to silent known friend via alias match and silent group member via unique card match" in {
+    withSocialEngine { (_, socialPool, chat) =>
+      val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+      val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+      // 老群友 2002 之前发过言，库里已有外号「真葱」；本次批里 2002 沉默
+      run(socialPool.touchSpeaker(2002L, "真葱", now))
+      // 3003 从未发过言，但在群成员列表里唯一叫「青岚」
+      val groupMembers = List(
+        GroupMemberInfo(userId = 3003L, nickname = "青岚", card = "画师青岚"),
+      )
+      val seenPrompt = new CopyOnWriteArrayList[String]()
+      val stubClient = new OpenAiChatClient(() => cfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] = {
+          seenPrompt.add(user)
+          ZIO.succeed(
+            """{
+              |  "profiles":[
+              |    {"qq_id":2002,"facts":[{"kind":"preference","content":"最近迷上摄影"}]},
+              |    {"qq_id":3003,"preferred_name":"青岚","facts":[{"kind":"impression","content":"超会画猫"}]}
+              |  ],
+              |  "relations":[{"user_a":1001,"user_b":3003,"relation":"朋友介绍的画友"}]
+              |}""".stripMargin,
+          )
+        }
+      }
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null),
+        chatClient = stubClient,
+        cfg = () => cfg,
+        groupMembersLookup = _ => ZIO.succeed(groupMembers),
+      )
+      val batch = List(
+        IncomingLine(1L, 1001L, "喵君", "介绍下青岚，她超会画猫；对了真葱最近迷上摄影了", 1000L, isBot = false),
+      )
+      run(svc.observeBatch(chat, batch))
+
+      seenPrompt.get(0) should include("2002 真葱")
+      seenPrompt.get(0) should include("3003 画师青岚")
+      run(socialPool.listActiveFactsFor(2002L)).map(_.content) shouldBe List("最近迷上摄影")
+      run(socialPool.listActiveFactsFor(3003L)).map(_.content) shouldBe List("超会画猫")
+      run(socialPool.listRelationsFor(3003L)).map(_.relation) shouldBe List("朋友介绍的画友")
+    }
+  }
+
+  it should "store unknown introduced person as pending, surface in seat map before claim, and auto-claim on self-intro" in {
+    withSocialEngine { (_, socialPool, chat) =>
+      val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+      val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+      run(socialPool.touchSpeaker(1001L, "喵君", now))
+      val stubClient = new OpenAiChatClient(() => cfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] =
+          ZIO.succeed(
+            """{
+              |  "profiles":[],
+              |  "relations":[],
+              |  "pending_people":[
+              |    {"name":"阿明","aliases":["大猫"],"facts":["超会修电脑"],"introducer_qq":1001,"relation_hint":"大学同学"}
+              |  ]
+              |}""".stripMargin,
+          )
+      }
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null) {
+          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+            ZIO.succeed(Nil)
+        },
+        chatClient = stubClient,
+        cfg = () => cfg,
+        groupMembersLookup = _ => ZIO.succeed(Nil),
+      )
+      run(
+        svc.observeBatch(
+          chat,
+          List(IncomingLine(1L, 1001L, "喵君", "介绍下我大学同学阿明，外号大猫，超会修电脑", 1000L)),
+        ),
+      )
+      run(socialPool.listPending(chat)).map(_.name) shouldBe List("阿明")
+
+      // 认领前：群友问起「大猫」，座位图已经能提示
+      val askEvent = groupMsg(2L, "大猫平时干嘛的", 1001L, chat.chatId)
+      val seatBeforeClaim = run(svc.buildSeatMap(chat, askEvent, Nil, "大猫平时干嘛的")).get
+      seatBeforeClaim should include("刚听群友提过但还没认出本人")
+      seatBeforeClaim should include("阿明（超会修电脑；与喵君：大学同学）")
+
+      // 之后 4004 现身并自报家门「我是大猫」→ 自动认领进正式档案 + 关系边
+      val newcomerEvent = groupMsg(3L, "大家好我是大猫", 4004L, chat.chatId)
+      run(svc.touchIncoming(newcomerEvent))
+
+      run(socialPool.listPending(chat)) shouldBe empty
+      run(socialPool.listActiveFactsFor(4004L)).map(_.content) shouldBe List("超会修电脑")
+      run(socialPool.listRelationsFor(4004L)).map(_.relation) shouldBe List("大学同学")
+    }
   }
 }

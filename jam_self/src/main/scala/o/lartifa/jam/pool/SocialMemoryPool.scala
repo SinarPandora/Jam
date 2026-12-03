@@ -2,6 +2,7 @@ package o.lartifa.jam.pool
 
 import o.lartifa.jam.database.{
   BlocksSql,
+  SocialPendingProfileRecord,
   SocialProfileFactRecord,
   SocialProfileRecord,
   SocialRelationRecord,
@@ -11,10 +12,12 @@ import o.lartifa.jam.llm.memory.social.{
   SocialDelta,
   SocialFactDraft,
   SocialKinds,
+  SocialPendingDelta,
   SocialProfileDelta,
   SocialRelationDelta,
   SocialSettings,
 }
+import o.lartifa.jam.model.ChatInfo
 import zio.blocks.sql.zio.TransactorZIO
 import _root_.zio.{Task, ZIO}
 
@@ -682,6 +685,174 @@ class SocialMemoryPool(
           WHERE status = $status
             AND suppress_until IS NOT NULL
             AND suppress_until <= $now
+        """.update
+      }
+  }
+
+  /** 读取当前会话里尚未认领的人物草稿（按最近更新倒序）。 */
+  def listPending(chat: ChatInfo, limit: Int = 50): Task[List[SocialPendingProfileRecord]] = {
+    val chatType = Option(chat.chatType).map(_.trim).getOrElse("")
+    val chatId = chat.chatId
+    val n = math.max(0, limit)
+    if (chatType.isEmpty || chatId <= 0 || n == 0) ZIO.succeed(Nil)
+    else {
+      val status = SocialKinds.PendingStatusPending
+      val lim = SqlLiteral(n.toString)
+      transactor
+        .connect {
+          sql"""
+            SELECT id, chat_type, chat_id, name, aliases, facts, introducer_qq, relation_hint,
+                   status, claimed_qq, created_at, updated_at
+            FROM social_pending_profiles
+            WHERE chat_type = $chatType AND chat_id = $chatId AND status = $status
+            ORDER BY updated_at DESC, id DESC
+            LIMIT $lim
+          """.query[SocialPendingProfileRecord]
+        }
+        .map(_.toList)
+    }
+  }
+
+  /** 写入或合并同群同名待认领草稿。 */
+  def upsertPending(
+    chat: ChatInfo,
+    draft: SocialPendingDelta,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Unit] = {
+    val chatType = Option(chat.chatType).map(_.trim).getOrElse("")
+    val chatId = chat.chatId
+    val name = Option(draft.name).map(_.trim.take(80)).getOrElse("")
+    if (chatType.isEmpty || chatId <= 0 || name.length < 2) ZIO.unit
+    else {
+      val draftNames = (name :: draft.aliases).map(_.trim.toLowerCase).filter(_.length >= 2).toSet
+      listPending(chat).flatMap { existing =>
+        val hit = existing.find { p =>
+          val pNames = (p.name :: SocialAliasCodec.decode(p.aliases))
+            .map(_.trim.toLowerCase)
+            .filter(_.length >= 2)
+          pNames.exists(draftNames.contains)
+        }
+        hit match {
+          case Some(old) =>
+            val id = old.id
+            val mergedAliases = SocialAliasCodec.merge(old.aliases, (name :: draft.aliases).filterNot(_ == old.name))
+            val mergedFacts = SocialAliasCodec.encode(
+              (SocialAliasCodec.decode(old.facts) ++ draft.facts).distinct.take(8),
+            )
+            val intro = if (old.introducerQq > 0) old.introducerQq else draft.introducerQq
+            val rel =
+              if (old.relationHint.trim.nonEmpty) old.relationHint
+              else draft.relationHint.trim.take(200)
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_pending_profiles
+                  SET aliases = $mergedAliases,
+                      facts = $mergedFacts,
+                      introducer_qq = $intro,
+                      relation_hint = $rel,
+                      updated_at = $now
+                  WHERE id = $id
+                """.update
+              }
+              .unit
+          case None =>
+            val aliases = SocialAliasCodec.encode(draft.aliases.filterNot(_ == name))
+            val facts = SocialAliasCodec.encode(draft.facts.distinct.take(8))
+            val intro = math.max(0L, draft.introducerQq)
+            val rel = Option(draft.relationHint).map(_.trim.take(200)).getOrElse("")
+            val status = SocialKinds.PendingStatusPending
+            transactor
+              .connect {
+                sql"""
+                  INSERT INTO social_pending_profiles (
+                    chat_type, chat_id, name, aliases, facts, introducer_qq, relation_hint,
+                    status, claimed_qq, created_at, updated_at
+                  ) VALUES (
+                    $chatType, $chatId, $name, $aliases, $facts, $intro, $rel,
+                    $status, NULL, $now, $now
+                  )
+                """.update
+              }
+              .unit
+        }
+      }
+    }
+  }
+
+  /**
+   * 发言人现身或自报家门时，精准匹配同群待认领草稿并合并进正式档案。
+   */
+  def claimPendingForSpeaker(
+    chat: ChatInfo,
+    qqId: Long,
+    candidateNames: Seq[String],
+    settings: SocialSettings,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Int] = {
+    val keys = candidateNames.map(n => Option(n).map(_.trim.toLowerCase).getOrElse("")).filter(_.length >= 2).toSet
+    if (qqId <= 0 || keys.isEmpty || chat.chatId <= 0) ZIO.succeed(0)
+    else
+      listPending(chat).flatMap { pending =>
+        val hits = pending.filter { p =>
+          val pNames = (p.name :: SocialAliasCodec.decode(p.aliases))
+            .map(_.trim.toLowerCase)
+            .filter(_.length >= 2)
+          pNames.exists(keys.contains)
+        }
+        if (hits.isEmpty) ZIO.succeed(0)
+        else
+          for {
+            existingProfile <- getProfile(qqId)
+            hasPreferred = existingProfile.exists(_.preferredName.trim.nonEmpty)
+            _ <- ZIO.foreachDiscard(hits) { p =>
+              val allAliases = (p.name :: SocialAliasCodec.decode(p.aliases)).filter(_.trim.nonEmpty).distinct
+              val factDrafts = SocialAliasCodec
+                .decode(p.facts)
+                .map(c => SocialFactDraft(qqId, guessKind(c), c, SocialKinds.SourceAuto))
+              val profileDelta = SocialProfileDelta(
+                qqId = qqId,
+                preferredName = if (hasPreferred) None else Option(p.name).map(_.trim).filter(_.nonEmpty),
+                addAliases = allAliases,
+                facts = factDrafts,
+              )
+              val relDelta =
+                if (p.introducerQq > 0 && p.introducerQq != qqId && p.relationHint.trim.nonEmpty)
+                  List(SocialRelationDelta(p.introducerQq, qqId, p.relationHint.trim, SocialKinds.SourceAuto))
+                else Nil
+              val id = p.id
+              val claimed = SocialKinds.PendingStatusClaimed
+              for {
+                _ <- applyDelta(SocialDelta(profiles = List(profileDelta), relations = relDelta), settings, now)
+                _ <- transactor
+                  .connect {
+                    sql"""
+                      UPDATE social_pending_profiles
+                      SET status = $claimed,
+                          claimed_qq = $qqId,
+                          updated_at = $now
+                      WHERE id = $id
+                    """.update
+                  }
+                  .unit
+              } yield ()
+            }
+          } yield hits.size
+      }
+  }
+
+  def expireOldPending(
+    ttlDays: Int,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Int] = {
+    val cutoff = now.minus(math.max(1, ttlDays).toLong, ChronoUnit.DAYS)
+    val status = SocialKinds.PendingStatusPending
+    transactor
+      .connect {
+        sql"""
+          DELETE FROM social_pending_profiles
+          WHERE status = $status
+            AND updated_at <= $cutoff
         """.update
       }
   }

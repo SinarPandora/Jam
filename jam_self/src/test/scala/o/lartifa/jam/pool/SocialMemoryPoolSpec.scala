@@ -5,10 +5,12 @@ import o.lartifa.jam.llm.memory.social.{
   SocialDelta,
   SocialFactDraft,
   SocialKinds,
+  SocialPendingDelta,
   SocialProfileDelta,
   SocialRelationDelta,
   SocialSettings,
 }
+import o.lartifa.jam.model.ChatInfo
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
@@ -76,6 +78,22 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
             |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
             |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
             |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_pending_profiles (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  chat_type VARCHAR(16) NOT NULL,
+            |  chat_id BIGINT NOT NULL,
+            |  name VARCHAR(80) NOT NULL,
+            |  aliases TEXT DEFAULT '' NOT NULL,
+            |  facts TEXT DEFAULT '' NOT NULL,
+            |  introducer_qq BIGINT DEFAULT 0 NOT NULL,
+            |  relation_hint VARCHAR(200) DEFAULT '' NOT NULL,
+            |  status VARCHAR(16) DEFAULT 'pending' NOT NULL,
+            |  claimed_qq BIGINT,
+            |  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
             |)""".stripMargin,
         )
         st.close()
@@ -235,5 +253,53 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       ),
     )
     run(pool.listActiveFactsFor(606L)).map(_.content) shouldBe List("喜欢猫")
+  }
+
+  it should "upsert, claim, and expire pending profiles per chat" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 16, 0)
+    val chat = ChatInfo("group", 88L)
+    val otherChat = ChatInfo("group", 99L)
+    run(
+      pool.upsertPending(
+        chat,
+        SocialPendingDelta(
+          name = "阿明",
+          aliases = List("大猫"),
+          facts = List("很会画画"),
+          introducerQq = 101L,
+          relationHint = "画友",
+        ),
+        now,
+      ),
+    )
+    // 同群同名再次补充应合并而非重复建行
+    run(
+      pool.upsertPending(
+        chat,
+        SocialPendingDelta(
+          name = "大猫",
+          facts = List("爱喝美式"),
+        ),
+        now.plusMinutes(2),
+      ),
+    )
+    val list = run(pool.listPending(chat))
+    list should have size 1
+    list.head.facts should include("很会画画")
+    list.head.facts should include("爱喝美式")
+    run(pool.listPending(otherChat)) shouldBe empty
+
+    // 707 顶着「大猫」现身，精准认领并迁移到正式档案 + 关系边
+    val claimed = run(pool.claimPendingForSpeaker(chat, 707L, List("大猫"), SocialSettings(), now.plusMinutes(5)))
+    claimed shouldBe 1
+    run(pool.listPending(chat)) shouldBe empty
+    run(pool.getProfile(707L)).map(_.preferredName) shouldBe Some("阿明")
+    run(pool.listActiveFactsFor(707L)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
+    run(pool.listRelationsFor(707L)).map(_.relation) shouldBe List("画友")
+
+    // 过期清理
+    run(pool.upsertPending(chat, SocialPendingDelta(name = "旧路人", facts = List("路过")), now.minusDays(40)))
+    run(pool.expireOldPending(30, now)) shouldBe 1
+    run(pool.listPending(chat)) shouldBe empty
   }
 }

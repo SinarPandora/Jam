@@ -179,7 +179,7 @@ final class TopicCardMemoryEngine(
         }
       val socialAsync =
         social
-          .observeBatch(usable)
+          .observeBatch(chat, usable)
           .catchAll(err => ZIO.succeed(logDebug(s"社交慢车道失败：${err.getMessage}")))
           .forkDaemon
           .unit

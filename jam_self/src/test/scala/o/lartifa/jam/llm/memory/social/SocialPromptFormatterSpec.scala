@@ -1,6 +1,12 @@
 package o.lartifa.jam.llm.memory.social
 
-import o.lartifa.jam.database.{ChatTopicCardRecord, SocialProfileFactRecord, SocialProfileRecord, SocialRelationRecord}
+import o.lartifa.jam.database.{
+  ChatTopicCardRecord,
+  SocialPendingProfileRecord,
+  SocialProfileFactRecord,
+  SocialProfileRecord,
+  SocialRelationRecord,
+}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -100,5 +106,30 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
 
     val clipped = SocialPromptFormatter.format(seat, settings)
     clipped.length should be <= settings.maxPromptChars + 1 // may append …
+  }
+
+  it should "format pending mentions with introducer name" in {
+    val seat = SocialSeatContext(
+      pendingMentions = List(
+        SocialPendingProfileRecord(
+          id = 1L,
+          chatType = "group",
+          chatId = 1L,
+          name = "阿明",
+          aliases = "大猫",
+          facts = "很会画画",
+          introducerQq = 1L,
+          relationHint = "画友",
+          status = SocialKinds.PendingStatusPending,
+          claimedQq = None,
+          createdAt = now,
+          updatedAt = now,
+        ),
+      ),
+      extraNamesByQq = Map(1L -> "喵君"),
+    )
+    val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
+    out should include("刚听群友提过但还没认出本人")
+    out should include("阿明（很会画画；与喵君：画友）")
   }
 }

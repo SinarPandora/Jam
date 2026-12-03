@@ -1,15 +1,17 @@
 package o.lartifa.jam.llm.memory.social
 
 import cc.moecraft.logger.HyLogger
-import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardBuffer}
 import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * B 区社交记忆编排：触达、快慢车道提炼、小饭桌召回、夜间整理。
@@ -20,14 +22,32 @@ class SocialMemoryService(
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
+  groupMembersLookup: Long => Task[List[GroupMemberInfo]] = SocialMemoryService.defaultGroupMembersLookup,
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[SocialMemoryService])
+
+  private val memberCache: ConcurrentHashMap[Long, (Long, List[GroupMemberInfo])] = new ConcurrentHashMap()
 
   private def settings: SocialSettings = cfg().topicCard.social
 
   private def now: LocalDateTime =
     LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
+
+  private def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]] =
+    if (groupId <= 0) ZIO.succeed(Nil)
+    else {
+      val current = nowMs()
+      val ttl = math.max(1_000L, settings.groupMemberCacheTtlMs)
+      Option(memberCache.get(groupId)) match {
+        case Some((fetchedAt, cached)) if current - fetchedAt < ttl =>
+          ZIO.succeed(cached)
+        case _ =>
+          groupMembersLookup(groupId)
+            .tap(list => ZIO.succeed(if (list.nonEmpty) memberCache.put(groupId, (current, list))))
+            .catchAll(_ => ZIO.succeed(Nil))
+      }
+    }
 
   def touchIncoming(event: ChatMessage): Task[Unit] = {
     if (!settings.enabled) ZIO.unit
@@ -36,9 +56,25 @@ class SocialMemoryService(
         event.sender.card.map(_.trim).filter(_.nonEmpty)
           .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
           .getOrElse("")
-      pool.touchSpeaker(event.senderId, who, now).catchAll { err =>
-        ZIO.succeed(logger.debug(s"社交触达失败：${err.getMessage}"))
-      }
+      val candidateNames =
+        (event.sender.card.toList ++ event.sender.nickname.toList ++
+          SocialParticipantResolver.extractSelfIntroNames(Option(event.message).getOrElse("")))
+          .map(_.trim)
+          .filter(_.length >= 2)
+          .distinct
+      val chat = ChatInfo(event)
+      for {
+        _ <- pool.touchSpeaker(event.senderId, who, now).catchAll { err =>
+          ZIO.succeed(logger.debug(s"社交触达失败：${err.getMessage}"))
+        }
+        _ <-
+          if (candidateNames.isEmpty) ZIO.unit
+          else
+            pool
+              .claimPendingForSpeaker(chat, event.senderId, candidateNames, settings, now)
+              .catchAll(err => ZIO.succeed(logger.debug(s"待认领人物合并失败：${err.getMessage}")).as(0))
+              .unit
+      } yield ()
     }
   }
 
@@ -62,27 +98,121 @@ class SocialMemoryService(
     }
   }
 
-  def observeBatch(lines: List[IncomingLine]): Task[Unit] = {
+  def observeBatch(lines: List[IncomingLine]): Task[Unit] =
+    observeBatch(ChatInfo.None, lines)
+
+  def observeBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = {
     if (!settings.enabled) ZIO.unit
     else {
       val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
-      val humanQqIds = usable.filterNot(_.isBot).map(_.senderId).filter(_ > 0).distinct
-      if (usable.isEmpty || humanQqIds.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
+      val botIds = usable.filter(_.isBot).map(_.senderId).filter(_ > 0).toSet
+      val speakerQqIds = usable.filterNot(_.isBot).map(_.senderId).filter(_ > 0).distinct
+      if (usable.isEmpty || speakerQqIds.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
       else {
+        val s = settings
+        val texts = usable.map(_.text)
+        val tNow = now
         for {
-          known <- pool.getProfiles(humanQqIds).map(_.values.toSeq)
-          prompt = SocialReflector.buildBatchPrompt(usable, known)
+          aliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN).catchAll(_ => ZIO.succeed(Nil))
+          atQqIds = SocialParticipantResolver.extractAtQqIds(texts, exclude = botIds)
+          aliasQqIds = SocialParticipantResolver
+            .matchAliases(texts, aliasProfiles, botId = 0L, speakerId = 0L)
+            .filterNot(botIds.contains)
+          knownIds = (speakerQqIds ++ atQqIds ++ aliasQqIds).filter(id => id > 0 && !botIds.contains(id)).distinct
+          knownMap <- pool.getProfiles(knownIds)
+          members <-
+            if (chat.chatType == "group" && chat.chatId > 0) loadGroupMembers(chat.chatId)
+            else ZIO.succeed(Nil)
+          matchedMembers = SocialParticipantResolver.matchGroupMembers(
+            texts = texts,
+            members = members,
+            excludeIds = botIds ++ knownMap.keySet,
+          )
+          memberProfiles = matchedMembers.map { m =>
+            SocialProfileRecord(
+              qqId = m.userId,
+              preferredName = m.displayName.take(80),
+              aliases = SocialAliasCodec.encode(List(m.card, m.nickname)),
+              familiarity = 10,
+              affinity = 0,
+              stance = "",
+              stanceSource = SocialKinds.SourceAuto,
+              interactionCount = 0,
+              lastSeenAt = tNow,
+              updatedAt = tNow,
+            )
+          }
+          knownForPrompt = (knownIds.flatMap(knownMap.get) ++ memberProfiles).take(16)
+          allowedQqIds = (knownIds ++ matchedMembers.map(_.userId)).toSet -- botIds
+          prompt = SocialReflector.buildBatchPrompt(usable, knownForPrompt)
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
-          _ <- SocialReflector.parseDelta(raw, settings, allowedQqIds = humanQqIds.toSet) match {
+          _ <- SocialReflector.parseDelta(raw, s, allowedQqIds = allowedQqIds) match {
             case None => ZIO.succeed(logger.debug("社交慢车道解析失败，跳过"))
-            case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
-            case Some(delta) => pool.applyDelta(delta, settings, now)
+            case Some(delta)
+                if delta.profiles.isEmpty && delta.relations.isEmpty && delta.pendingPeople.isEmpty =>
+              ZIO.unit
+            case Some(delta) =>
+              val (resolvedProfiles, resolvedRelations, unresolvedPending) =
+                resolvePendingAgainstKnown(
+                  delta.pendingPeople,
+                  aliasProfiles,
+                  members,
+                  botIds,
+                )
+              val mergedDelta = SocialDelta(
+                profiles = delta.profiles ++ resolvedProfiles,
+                relations = delta.relations ++ resolvedRelations,
+              )
+              for {
+                _ <-
+                  if (mergedDelta.profiles.isEmpty && mergedDelta.relations.isEmpty) ZIO.unit
+                  else pool.applyDelta(mergedDelta, s, tNow)
+                _ <- ZIO.foreachDiscard(unresolvedPending) { p =>
+                  pool
+                    .upsertPending(chat, p, tNow)
+                    .catchAll(err => ZIO.succeed(logger.debug(s"写入待认领人物失败：${err.getMessage}")))
+                }
+              } yield ()
           }
         } yield ()
       }.catchAll { err =>
         ZIO.succeed(logger.debug(s"社交慢车道失败：${err.getMessage}"))
       }
     }
+  }
+
+  private def resolvePendingAgainstKnown(
+    pending: List[SocialPendingDelta],
+    profiles: Seq[SocialProfileRecord],
+    members: Seq[GroupMemberInfo],
+    botIds: Set[Long],
+  ): (List[SocialProfileDelta], List[SocialRelationDelta], List[SocialPendingDelta]) = {
+    val profOut = List.newBuilder[SocialProfileDelta]
+    val relOut = List.newBuilder[SocialRelationDelta]
+    val restOut = List.newBuilder[SocialPendingDelta]
+    val botId = botIds.headOption.getOrElse(0L)
+    pending.foreach { p =>
+      val matchedQq =
+        SocialParticipantResolver
+          .resolveUniqueQqByNames(p.name :: p.aliases, profiles, members, botId = botId)
+          .filterNot(botIds.contains)
+      matchedQq match {
+        case Some(qq) =>
+          val factDrafts = p.facts.map(c => SocialFactDraft(qq, SocialKinds.Impression, c, SocialKinds.SourceAuto))
+          profOut += SocialProfileDelta(
+            qqId = qq,
+            preferredName = Option(p.name).map(_.trim).filter(_.nonEmpty),
+            addAliases = (p.name :: p.aliases).distinct,
+            facts = factDrafts,
+          )
+          if (p.introducerQq > 0 && p.introducerQq != qq && p.relationHint.trim.nonEmpty) {
+            relOut += SocialRelationDelta(p.introducerQq, qq, p.relationHint.trim, SocialKinds.SourceAuto)
+          }
+        case None =>
+          restOut += p
+      }
+    }
+    (profOut.result(), relOut.result(), restOut.result())
   }
 
   def buildSeatMap(
@@ -103,10 +233,14 @@ class SocialMemoryService(
           profiles = aliasProfiles,
           maxRelated = s.maxMentionedPeople,
         )
-        ids = (resolved.speakerId :: resolved.relatedIds).filter(_ > 0).distinct
+        pendingAll <- pool.listPending(chat).catchAll(_ => ZIO.succeed(Nil))
+        mentionTexts = Option(currentText).toList ++ history.take(3).map(r => Option(r.message).getOrElse(""))
+        pendingMentions = SocialParticipantResolver.matchPendingMentions(mentionTexts, pendingAll, limit = 2)
+        introducerIds = pendingMentions.map(_.introducerQq).filter(_ > 0)
+        ids = (resolved.speakerId :: resolved.relatedIds ++ introducerIds).filter(_ > 0).distinct
         profiles <- pool.getProfiles(ids)
         facts <- pool.listActiveFacts(ids)
-        relations <- pool.listRelationsAmong(ids, s.relationMinEvidence)
+        relations <- pool.listRelationsAmong(resolved.speakerId :: resolved.relatedIds, s.relationMinEvidence)
         speakerProfile = profiles.get(resolved.speakerId)
         needFallback =
           speakerProfile.isEmpty ||
@@ -133,6 +267,12 @@ class SocialMemoryService(
           },
           relations = relations,
           topicFallback = fallback,
+          pendingMentions = pendingMentions,
+          extraNamesByQq = profiles.iterator
+            .flatMap { case (k, v) =>
+              Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
+            }
+            .toMap,
         )
         body = SocialPromptFormatter.format(seat, s)
       } yield Option(body).map(_.trim).filter(_.nonEmpty)
@@ -180,8 +320,9 @@ class SocialMemoryService(
       for {
         collapsed <- pool.collapseAllNearDuplicateAutoFacts()
         expired <- pool.expireOldSuppressions(now)
+        expiredPending <- pool.expireOldPending(settings.pendingTtlDays, now).catchAll(_ => ZIO.succeed(0))
         _ <- ZIO.succeed(
-          logger.debug(s"社交夜间整理：折叠 $collapsed 条，清理过期抑制 $expired 条"),
+          logger.debug(s"社交夜间整理：折叠 $collapsed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条"),
         )
       } yield ()
     }.catchAll { err =>
@@ -191,4 +332,12 @@ class SocialMemoryService(
 
 object SocialMemoryService {
   lazy val shared: SocialMemoryService = new SocialMemoryService()
+
+  private[social] val defaultGroupMembersLookup: Long => Task[List[GroupMemberInfo]] = { groupId =>
+    ZIO.attemptBlocking {
+      Option(JamContext.apiClient)
+        .map(_.getGroupMemberList(groupId).data)
+        .getOrElse(Nil)
+    }
+  }
 }

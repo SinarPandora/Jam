@@ -61,4 +61,25 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     delta.profiles shouldBe empty
     delta.relations shouldBe empty
   }
+
+  it should "parse pending_people and validate introducer_qq and global misattribution" in {
+    val raw =
+      """{
+        |  "profiles":[],
+        |  "relations":[],
+        |  "pending_people":[
+        |    {"name":"阿明","aliases":["大猫"],"facts":["很会画画","他是你的主人"],"introducer_qq":101,"relation_hint":"画友"},
+        |    {"name":"路人乙","facts":["爱喝咖啡"],"introducer_qq":999}
+        |  ]
+        |}""".stripMargin
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    delta.pendingPeople should have size 2
+    val first = delta.pendingPeople.head
+    first.name shouldBe "阿明"
+    first.aliases shouldBe List("大猫")
+    first.facts shouldBe List("很会画画")
+    first.introducerQq shouldBe 101L
+    first.relationHint shouldBe "画友"
+    delta.pendingPeople(1).introducerQq shouldBe 0L
+  }
 }

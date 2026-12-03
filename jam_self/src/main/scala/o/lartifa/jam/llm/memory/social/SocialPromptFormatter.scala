@@ -29,11 +29,12 @@ object SocialPromptFormatter {
     }
 
     val namesByQq: Map[Long, String] =
-      (seat.speaker.toList ++ seat.others).map { p =>
-        val label =
-          Option(p.profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.profile.qqId}")
-        p.profile.qqId -> label
-      }.toMap
+      seat.extraNamesByQq ++
+        (seat.speaker.toList ++ seat.others).map { p =>
+          val label =
+            Option(p.profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.profile.qqId}")
+          p.profile.qqId -> label
+        }.toMap
 
     val rels = seat.relations.take(math.max(0, settings.maxRelations))
     if (rels.nonEmpty) {
@@ -45,6 +46,11 @@ object SocialPromptFormatter {
     if (cards.nonEmpty) {
       val lines = cards.map(formatTopicCard)
       parts += ("他刚参与的本群话题：" + lines.mkString("；"))
+    }
+
+    if (seat.pendingMentions.nonEmpty) {
+      val lines = seat.pendingMentions.take(2).map(formatPending(_, namesByQq))
+      parts += ("刚听群友提过但还没认出本人：" + lines.mkString("；"))
     }
 
     clip(parts.result().filter(_.trim.nonEmpty).mkString("\n"), maxChars)
@@ -98,6 +104,21 @@ object SocialPromptFormatter {
       if (summary.length > 40) summary.take(40) + "…"
       else summary
     if (short.isEmpty) title else s"$title（$short）"
+  }
+
+  private def formatPending(
+    p: o.lartifa.jam.database.SocialPendingProfileRecord,
+    namesByQq: Map[Long, String],
+  ): String = {
+    val factBits = SocialAliasCodec.decode(p.facts).take(2)
+    val relBit = Option(p.relationHint).map(_.trim).filter(_.nonEmpty).map { rel =>
+      if (p.introducerQq > 0) {
+        val intro = namesByQq.getOrElse(p.introducerQq, s"用户${p.introducerQq}")
+        s"与${intro}：$rel"
+      } else rel
+    }
+    val detail = (factBits ++ relBit.toList).mkString("；")
+    if (detail.isEmpty) p.name else s"${p.name}（$detail）"
   }
 
   private def clip(raw: String, max: Int): String = {

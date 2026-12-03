@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
-import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import o.lartifa.jam.onebot.protocol.api.{GroupMemberInfo, OutboundGateway}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -115,5 +115,24 @@ class SocialParticipantResolverSpec extends AnyFlatSpec with Matchers {
     SocialFastDetector.shouldFastLane("我不吃香菜") shouldBe true
     SocialFastDetector.shouldFastLane("忘掉刚才那句") shouldBe true
     SocialFastDetector.shouldFastLane("今天天气不错") shouldBe false
+  }
+
+  "SocialParticipantResolver.matchGroupMembers" should "match unique card/nickname and skip duplicates or 1-char names" in {
+    val members = Seq(
+      GroupMemberInfo(userId = 301L, nickname = "青岚", card = "画师青岚"),
+      GroupMemberInfo(userId = 302L, nickname = "小明", card = ""),
+      GroupMemberInfo(userId = 303L, nickname = "小明", card = ""),
+      GroupMemberInfo(userId = 304L, nickname = "花", card = ""),
+    )
+    val matched = SocialParticipantResolver.matchGroupMembers(
+      texts = Seq("介绍下青岚和小明还有花"),
+      members = members,
+    )
+    matched.map(_.userId) shouldBe List(301L)
+  }
+
+  "SocialParticipantResolver.extractSelfIntroNames" should "extract self-intro names cleanly" in {
+    SocialParticipantResolver.extractSelfIntroNames("大家好，我是阿明，以后叫我大猫就行") shouldBe
+      List("阿明", "大猫")
   }
 }
