@@ -190,3 +190,70 @@ object SocialAliasCodec {
     else encode(decode(existing).filterNot(n => drop.contains(n.trim.toLowerCase)))
   }
 }
+
+/**
+ * 外号归 aliases、记忆归 facts：识别「只在说外号」的事实，避免把称呼清单写进印象。
+ */
+object SocialAliasFactRules {
+
+  // 被群友叫色魔的玩梗外号 / 外号是色魔 / 色魔是玩梗外号
+  // 用非贪婪捕获，避免把「的玩梗」吃进外号；不匹配「叫我九零九」这类无「外号」二字的称呼偏好
+  private val PureNicknameFact: scala.util.matching.Regex =
+    """(?iu)^(?:被(?:群友|人|大家))?叫[作成为]?[「『"“]?(.+?)[」』"”]?(?:的玩梗外号|的外号|外号)$""".r
+  private val NicknameIsAlias: scala.util.matching.Regex =
+    """(?iu)^(?:外号(?:是|叫)|叫作|称作)[「『"“]?([^」』"”\s，。；;]{1,20})[」』"”]?$""".r
+  private val AliasIsNickname: scala.util.matching.Regex =
+    """(?iu)^[「『"“]?([^」』"”\s，。；;]{1,20})[」』"”]?(?:是|为)(?:玩梗)?外号$""".r
+
+  /** 纯外号陈述：应进 aliases，不进印象。 */
+  def isNicknameOnlyFact(content: String): Boolean =
+    extractNicknameFromFact(content).isDefined
+
+  def extractNicknameFromFact(content: String): Option[String] = {
+    val t = Option(content).map(_.trim).getOrElse("")
+    if (t.isEmpty) None
+    else
+      PureNicknameFact
+        .findFirstMatchIn(t)
+        .orElse(NicknameIsAlias.findFirstMatchIn(t))
+        .orElse(AliasIsNickname.findFirstMatchIn(t))
+        .map(_.group(1).trim)
+        .filter(_.nonEmpty)
+  }
+
+  /**
+   * 删外号时：事实正文含该外号，且明显在讲称呼/外号，则一并抑制。
+   * 保留「可称呼为 A、B；某某词只在叫名字时指他」这类用法规则。
+   */
+  def isNicknameRelatedFact(content: String, alias: String): Boolean = {
+    val a = Option(alias).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    val c = Option(content).map(_.trim).getOrElse("")
+    if (a.isEmpty || c.isEmpty || !c.contains(a)) false
+    else if (isNicknameOnlyFact(c)) true
+    else {
+      val looksLikeNaming =
+        c.contains("外号") || c.contains("称呼") || c.contains("可称呼") ||
+          c.contains("被叫") || c.contains(s"叫$a") || c.contains(s"叫「$a」") ||
+          c.contains(s"叫『$a』")
+      val looksLikeUsageRule =
+        c.contains("语境") || c.contains("只在") || c.contains("普通词") ||
+          c.contains("词义") || c.contains("讨论") || c.contains("；") || c.contains(";")
+      looksLikeNaming && !looksLikeUsageRule
+    }
+  }
+
+  /**
+   * 把纯外号事实拆成「应写入的外号」与「真正该留的记忆事实」。
+   */
+  def partitionFacts(facts: List[SocialFactDraft]): (List[String], List[SocialFactDraft]) = {
+    val aliases = List.newBuilder[String]
+    val kept = List.newBuilder[SocialFactDraft]
+    facts.foreach { f =>
+      extractNicknameFromFact(f.content) match {
+        case Some(name) => aliases += name
+        case None       => kept += f
+      }
+    }
+    (aliases.result().distinct, kept.result())
+  }
+}

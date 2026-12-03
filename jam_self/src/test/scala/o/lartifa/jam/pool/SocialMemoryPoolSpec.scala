@@ -2,6 +2,7 @@ package o.lartifa.jam.pool
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.llm.memory.social.{
+  SocialAliasCodec,
   SocialDelta,
   SocialFactDraft,
   SocialKinds,
@@ -482,5 +483,51 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
 
     run(pool.touchSpeaker(9L, "别的名字", now.plusMinutes(3), botSelfId = 9L, botName = ""))
     run(pool.getProfile(9L)).get.preferredName shouldBe "艾尔菲斯"
+  }
+
+  it should "move nickname-only facts into aliases and suppress related impressions when removing alias" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 20, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 527L,
+              preferredName = Some("暗黑大局"),
+              addAliases = List("局哥"),
+              facts = List(
+                SocialFactDraft(527L, SocialKinds.Impression, "被群友叫色魔的玩梗外号"),
+                SocialFactDraft(527L, SocialKinds.Preference, "常拿三国杀玩梗"),
+                SocialFactDraft(
+                  527L,
+                  SocialKinds.Address,
+                  "可称呼为局哥、大局；“结局”只在叫名字的语境下指他，讨论游戏结局时是普通词义",
+                ),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    val before = run(pool.getProfile(527L)).get
+    SocialAliasCodec.decode(before.aliases) should contain allOf ("局哥", "色魔")
+    val factsBefore = run(pool.listActiveFactsFor(527L)).map(_.content)
+    factsBefore.exists(_.contains("色魔")) shouldBe false
+    factsBefore.exists(_.contains("三国杀")) shouldBe true
+    factsBefore.exists(_.contains("语境")) shouldBe true
+
+    run(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(1), fromMaster = true))
+    SocialAliasCodec.decode(run(pool.getProfile(527L)).get.aliases) should contain("局哥")
+    SocialAliasCodec.decode(run(pool.getProfile(527L)).get.aliases) should not contain "色魔"
+    // 若库里仍有残留「被叫色魔」印象，删外号后也应一并收起
+    run(
+      pool.addMasterFact(527L, "被群友叫色魔的玩梗外号", SocialKinds.Impression),
+    )
+    run(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(2), fromMaster = true))
+    run(pool.listActiveFactsFor(527L)).exists(_.content.contains("色魔")) shouldBe false
+    run(pool.listActiveFactsFor(527L)).exists(_.content.contains("三国杀")) shouldBe true
   }
 }

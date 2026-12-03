@@ -364,7 +364,7 @@ object LlmMasterCommands {
                   case ImpressionEdit.RemoveAlias(alias) =>
                     pool
                       .removeAliasesAndSuppress(qid, List(alias), ttl, fromMaster = true)
-                      .as(s"已从「$qid」删掉外号「$alias」，暂时不会自动记回")
+                      .as(s"已从「$qid」删掉外号「$alias」，相关外号印象也会收起，暂时不会自动记回")
                 }
             }
         }

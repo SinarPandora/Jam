@@ -9,6 +9,7 @@ import o.lartifa.jam.database.{
 }
 import o.lartifa.jam.llm.memory.social.{
   SocialAliasCodec,
+  SocialAliasFactRules,
   SocialDelta,
   SocialFactDraft,
   SocialKinds,
@@ -376,6 +377,8 @@ class SocialMemoryPool(
     else {
       val isBotSelf = botSelfId > 0 && d.qqId == botSelfId
       val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+      val (aliasesFromFacts, keptFacts) = SocialAliasFactRules.partitionFacts(d.facts)
+      val addAliases = (d.addAliases ++ aliasesFromFacts).map(_.trim).filter(_.nonEmpty).distinct
       val seedName =
         if (isBotSelf) lockedBotName
         else d.preferredName.getOrElse("").trim
@@ -422,7 +425,7 @@ class SocialMemoryPool(
               if (isBotSelf) {
                 val merged = SocialAliasCodec.merge(
                   SocialAliasCodec.without(old.aliases, d.removeAliases),
-                  d.addAliases,
+                  addAliases,
                 )
                 // 本名永不进外号表，避免 ensureProfile 种子名污染
                 SocialAliasCodec.without(
@@ -435,7 +438,7 @@ class SocialMemoryPool(
                   else d.preferredName.toList
                 SocialAliasCodec.merge(
                   SocialAliasCodec.without(old.aliases, d.removeAliases),
-                  d.addAliases ++ preferredForAlias,
+                  addAliases ++ preferredForAlias,
                 )
               }
             val lockedMaster =
@@ -466,12 +469,14 @@ class SocialMemoryPool(
               }
               .unit
         }
-        _ <- ZIO.foreachDiscard(d.facts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
+        // 纯外号陈述已拆进 aliases，这里只写真正的记忆事实
+        _ <- ZIO.foreachDiscard(keptFacts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
       } yield ()
     }
 
   /**
-   * 删掉误记外号，并写入 address 抑制条目，防止 touchSpeaker 把旧群名片写回来。
+   * 删掉误记外号，并写入 address 抑制条目，防止 touchSpeaker 把旧群名片写回来；
+   * 同时抑制「被叫 xx / xx 是外号」这类相关印象，避免外号栏清了印象里还挂着。
    * 若当前 preferred_name 恰好是被删外号之一：主人调用时允许清空并解除主锁；自动反思调用时若已被主人锁定则不动。
    */
   def removeAliasesAndSuppress(
@@ -539,7 +544,38 @@ class SocialMemoryPool(
                 .unit
           }
         }
+        _ <- suppressNicknameRelatedFacts(qqId, remove, until, now)
       } yield ()
+    }
+  }
+
+  /** 抑制「被叫 xx / xx 是外号」类事实；保留含用法规则的 address 说明。 */
+  private def suppressNicknameRelatedFacts(
+    qqId: Long,
+    aliases: List[String],
+    until: LocalDateTime,
+    now: LocalDateTime,
+  ): Task[Unit] = {
+    val status = SocialKinds.StatusSuppressed
+    listActiveFactsRaw(qqId).flatMap { facts =>
+      val hit = facts.filter(f =>
+        !f.content.startsWith(SocialKinds.MasterNameLockPrefix) &&
+          aliases.exists(a => SocialAliasFactRules.isNicknameRelatedFact(f.content, a)),
+      )
+      ZIO.foreachDiscard(hit) { f =>
+        val id = f.id
+        transactor
+          .connect {
+            sql"""
+              UPDATE social_profile_facts
+              SET status = $status,
+                  suppress_until = $until,
+                  updated_at = $now
+              WHERE id = $id
+            """.update
+          }
+          .unit
+      }
     }
   }
 
