@@ -317,9 +317,15 @@ class SocialMemoryService(
     else {
       val s = settings
       val selfId = math.max(0L, botSelfId())
-      val rosterIntent = SocialRosterQuery.detect(Option(currentText).getOrElse(""))
+      val text = Option(currentText).getOrElse("")
+      val rosterIntent = SocialRosterQuery.detect(text)
+      val mentionQueries = SocialParticipantResolver.extractMentionQueryNames(text)
       for {
-        aliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN)
+        recentAliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN)
+        // 点名句式时拉全量档案，避免单字外号人不在近期 topN 里漏座
+        aliasProfiles <-
+          if (mentionQueries.isEmpty) ZIO.succeed(recentAliasProfiles)
+          else pool.listAllProfiles().catchAll(_ => ZIO.succeed(recentAliasProfiles))
         resolved = SocialParticipantResolver.resolve(
           event = event,
           currentText = currentText,
@@ -390,6 +396,7 @@ class SocialMemoryService(
               profile = p,
               facts = facts.getOrElse(p.qqId, Nil),
               isCurrentSpeaker = true,
+              highlightedAliases = resolved.matchedAliasesByQq.getOrElse(p.qqId, Nil),
             )
           },
           others = resolved.relatedIds.flatMap { id =>
@@ -398,6 +405,7 @@ class SocialMemoryService(
                 profile = p,
                 facts = facts.getOrElse(id, Nil),
                 isCurrentSpeaker = false,
+                highlightedAliases = resolved.matchedAliasesByQq.getOrElse(id, Nil),
               )
             }
           },

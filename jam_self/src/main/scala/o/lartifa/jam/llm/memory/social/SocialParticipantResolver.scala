@@ -17,9 +17,23 @@ object SocialParticipantResolver {
   private val SelfIntro: Regex =
     """(?:以后叫我|可以叫我|请叫我|叫我|我是|我叫)\s*([^\s，。！？,!?；;：:「」""''（）()]{2,16})""".r
 
+  /**
+   * 点名句式：把「认识习吗 / 习是谁」里的称呼抽出来做精确匹配。
+   * 单字外号只走这条路，避免「大家好」误撞「好」。
+   */
+  private val MentionFrames: List[Regex] = List(
+    """认识\s*([^\s，。！？,.!?、@]{1,16})\s*(?:吗|么|嘛|不)""".r,
+    """认识不认识\s*([^\s，。！？,.!?、@]{1,16})""".r,
+    """(?:你)?(?:还)?(?:记不记得|记得|知道|了解)\s*([^\s，。！？,.!?、@]{1,16})\s*(?:吗|么|嘛)?""".r,
+    """([^\s，。！？,.!?、@]{1,16})\s*(?:是谁|谁啊|谁呀|啥人|什么人)""".r,
+    """谁(?:是|叫)\s*([^\s，。！？,.!?、@]{1,16})""".r,
+  )
+
   final case class ResolvedPeople(
     speakerId: Long,
     relatedIds: List[Long],
+    /** 点名句式精确命中的外号（按 QQ），供座位图高亮「也叫」 */
+    matchedAliasesByQq: Map[Long, List[String]] = Map.empty,
   )
 
   def resolve(
@@ -33,9 +47,15 @@ object SocialParticipantResolver {
     val speaker = event.senderId
     val maxN = math.max(0, maxRelated)
     val ordered = mutable.LinkedHashSet.empty[Long]
+    val matchedAliases = mutable.LinkedHashMap.empty[Long, mutable.LinkedHashSet[String]]
 
     def add(id: Long): Unit =
       if (id > 0 && id != botId && id != speaker) ordered.add(id)
+
+    def noteAlias(id: Long, name: String): Unit =
+      if (id > 0 && id != botId && id != speaker) {
+        matchedAliases.getOrElseUpdate(id, mutable.LinkedHashSet.empty).add(name)
+      }
 
     // 1) @ 与引用：同时扫描原始消息与展开后文本，避免 expandReplies 替换掉 CQ:reply 后丢掉原发言人
     val cqSources =
@@ -52,18 +72,88 @@ object SocialParticipantResolver {
       if (replyIds.contains(r.messageId)) add(r.senderId)
     }
 
-    // 2) 外号 / 首选称呼命中正文与近 3 条历史
     val texts =
       (Option(currentText).getOrElse("") :: history.take(3).map(r => Option(r.message).getOrElse("")).toList)
         .map(_.trim)
         .filter(_.nonEmpty)
+
+    // 2) 点名句式抽词 → 外号精确匹配（含单字），优先入座
+    val mentionQueries = texts.flatMap(extractMentionQueryNames).distinct
+    val exactHits = matchAliasesExact(mentionQueries, profiles, botId, speaker)
+    exactHits.foreach { case (qq, name) =>
+      add(qq)
+      noteAlias(qq, name)
+    }
+
+    // 3) 外号 / 首选称呼子串命中正文与近 3 条历史（单字仍走边界规则）
     val aliasHits = matchAliases(texts, profiles, botId, speaker)
     aliasHits.foreach(add)
 
-    // 3) 近 4 条历史活跃说话人补位
+    // 4) 近 4 条历史活跃说话人补位
     history.take(4).foreach(r => add(r.senderId))
 
-    ResolvedPeople(speakerId = speaker, relatedIds = ordered.iterator.take(maxN).toList)
+    ResolvedPeople(
+      speakerId = speaker,
+      relatedIds = ordered.iterator.take(maxN).toList,
+      matchedAliasesByQq = matchedAliases.iterator.map { case (k, v) => k -> v.toList }.toMap,
+    )
+  }
+
+  /** 从「认识 X 吗 / X 是谁」等句式抽出被点名的称呼（可含单字）。 */
+  def extractMentionQueryNames(text: String): List[String] = {
+    val src = Option(text).map(_.trim).getOrElse("")
+    if (src.isEmpty) Nil
+    else
+      MentionFrames
+        .flatMap(_.findAllMatchIn(src).map(m => cleanMentionName(m.group(1))))
+        .flatten
+        .distinct
+  }
+
+  private def cleanMentionName(raw: String): Option[String] = {
+    val trimmed = Option(raw).map(_.trim).getOrElse("")
+    val stripped = trimmed
+      .replaceAll("""^[「『"“']""", "")
+      .replaceAll("""[」』"”'的啊呀呢吗吧么]+$""", "")
+      .trim
+    if (stripped.isEmpty || stripped == "人" || stripped == "群友" || stripped == "个人") None
+    else if (stripped.length > 16) None
+    else Some(stripped)
+  }
+
+  /**
+   * 点名抽词后的精确匹配：称呼与 preferredName/aliases 全等（忽略大小写），允许单字。
+   * 同一称呼对应多个 QQ 时整组放弃，避免误绑。
+   */
+  def matchAliasesExact(
+    names: Seq[String],
+    profiles: Seq[SocialProfileRecord],
+    botId: Long,
+    speakerId: Long,
+  ): List[(Long, String)] = {
+    val keys = names.iterator.map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).toList.distinct
+    if (keys.isEmpty || profiles.isEmpty) Nil
+    else {
+      val out = mutable.LinkedHashSet.empty[(Long, String)]
+      keys.foreach { key =>
+        val hits = profiles.iterator
+          .filter(p => p.qqId > 0 && p.qqId != botId && p.qqId != speakerId)
+          .flatMap { p =>
+            val pNames =
+              (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
+                .map(_.trim)
+                .filter(_.nonEmpty)
+                .distinct
+            pNames.collect {
+              case n if n.equalsIgnoreCase(key) => (p.qqId, n)
+            }
+          }
+          .toList
+        val distinctQq = hits.map(_._1).distinct
+        if (distinctQq.size == 1) hits.headOption.foreach(out.add)
+      }
+      out.toList
+    }
   }
 
   /**
@@ -235,7 +325,10 @@ object SocialParticipantResolver {
       .distinct
   }
 
-  /** 在当前正文与近景历史里匹配同群待认领人物（仅匹配长度 >= 2 的名字/外号）。 */
+  /**
+   * 在当前正文与近景历史里匹配同群待认领人物。
+   * 默认只子串匹配长度 >= 2 的名字；点名句式抽到的称呼可精确匹配单字。
+   */
   def matchPendingMentions(
     texts: Seq[String],
     pending: Seq[SocialPendingProfileRecord],
@@ -243,15 +336,21 @@ object SocialParticipantResolver {
   ): List[SocialPendingProfileRecord] = {
     val usableTexts = texts.map(t => Option(t).map(_.trim).getOrElse("")).filter(_.nonEmpty)
     if (usableTexts.isEmpty || pending.isEmpty || limit <= 0) Nil
-    else
+    else {
+      val exactKeys =
+        usableTexts.flatMap(extractMentionQueryNames).map(_.toLowerCase).toSet
       pending.iterator
         .filter { p =>
           val names = (Option(p.name).toList ++ SocialAliasCodec.decode(p.aliases))
             .map(_.trim)
-            .filter(_.length >= 2)
-          names.exists(n => usableTexts.exists(_.contains(n)))
+            .filter(_.nonEmpty)
+          names.exists { n =>
+            if (n.length >= 2) usableTexts.exists(_.contains(n))
+            else exactKeys.contains(n.toLowerCase)
+          }
         }
         .take(limit)
         .toList
+    }
   }
 }
