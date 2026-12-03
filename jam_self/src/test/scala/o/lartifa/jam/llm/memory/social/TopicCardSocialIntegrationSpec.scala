@@ -3,14 +3,27 @@ package o.lartifa.jam.llm.memory.social
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
-import o.lartifa.jam.llm.memory.topic_card.{TopicCardMemoryEngine, TopicCardSettings}
+import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardMemoryEngine, TopicCardSettings}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.llm.{ChatDebouncer, ChatFallbackService, ChatPromptBuilder, LlmChatConfig, OpenAiChatClient}
+import o.lartifa.jam.llm.{
+  ChatDebouncer,
+  ChatFallbackService,
+  ChatPromptBuilder,
+  LlmChatConfig,
+  LlmDreamService,
+  OpenAiChatClient,
+}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
-import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
+import o.lartifa.jam.pool.{
+  ChatEventSummaryPool,
+  ChatTopicCardPool,
+  JamContext,
+  PersonNotesPool,
+  SocialMemoryPool,
+}
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -335,5 +348,84 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     sent.isEmpty shouldBe false
     capturedPrompts.stream().anyMatch(_.contains("喵君")) shouldBe true
     capturedPrompts.stream().anyMatch(_.contains("旧人物笔记不该出现")) shouldBe false
+  }
+
+  "SocialMemoryService.observeBatch" should "exclude bot lines from allowed qqIds while keeping bot reply as context" in {
+    withSocialEngine { (_, socialPool, _) =>
+      val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+      val seenUserPrompts = new CopyOnWriteArrayList[String]()
+      val stubClient = new OpenAiChatClient(() => cfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] = {
+          seenUserPrompts.add(user)
+          ZIO.succeed(
+            """{"profiles":[{"qq_id":9,"preferred_name":"果酱","familiarity_delta":5},{"qq_id":1001,"preferred_name":"喵君","familiarity_delta":4}],"relations":[{"user_a":9,"user_b":1001,"relation":"主仆"}]}""",
+          )
+        }
+      }
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null),
+        chatClient = stubClient,
+        cfg = () => cfg,
+      )
+      val batch = List(
+        IncomingLine(1L, 1001L, "喵君", "今天写了一天代码", 1000L, isBot = false),
+        IncomingLine(2L, 9L, "你", "辛苦啦早点休息", 1001L, isBot = true),
+      )
+      run(svc.observeBatch(batch))
+
+      run(socialPool.getProfile(9L)) shouldBe None
+      run(socialPool.listRelationsFor(9L)) shouldBe empty
+      run(socialPool.getProfile(1001L)).map(_.preferredName) shouldBe Some("喵君")
+      seenUserPrompts.get(0) should include("你(机器人)：辛苦啦早点休息")
+      seenUserPrompts.get(0) should not include "你(9)"
+    }
+  }
+
+  "LlmDreamService" should "run social nightly maintenance and skip old person_note in topic_card mode" in {
+    val oldNoteCalls = new AtomicInteger(0)
+    val socialMaintenanceCalls = new AtomicInteger(0)
+    val cfg = baseCfg(socialEnabled = true).copy(
+      autoDream = true,
+      reflectApiKey = "sk-reflect",
+      memoryEngine = "topic_card",
+    )
+    val spyNotes = new PersonNotesPool(null) {
+      override def collapseAllNearDuplicates(suppressTtlMs: Long): Task[Int] =
+        ZIO.succeed(oldNoteCalls.incrementAndGet())
+      override def listAllFacts: Task[List[o.lartifa.jam.database.PersonNoteFactRecord]] =
+        ZIO.succeed {
+          oldNoteCalls.incrementAndGet()
+          Nil
+        }
+    }
+    val spySocial = new SocialMemoryService(
+      pool = new SocialMemoryPool(null),
+      topicPool = new ChatTopicCardPool(null),
+      chatClient = new OpenAiChatClient(() => cfg),
+      cfg = () => cfg,
+    ) {
+      override def runNightlyMaintenance(): Task[Unit] =
+        ZIO.succeed(socialMaintenanceCalls.incrementAndGet()).unit
+    }
+    val dream = new LlmDreamService(
+      client = new OpenAiChatClient(() => cfg),
+      eventPool = new ChatEventSummaryPool(null),
+      notes = spyNotes,
+      social = spySocial,
+      cfg = () => cfg,
+    )
+    run(dream.runNightly())
+    socialMaintenanceCalls.get() shouldBe 1
+    oldNoteCalls.get() shouldBe 0
   }
 }

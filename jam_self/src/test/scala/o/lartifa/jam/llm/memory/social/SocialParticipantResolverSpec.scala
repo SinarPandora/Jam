@@ -87,6 +87,23 @@ class SocialParticipantResolverSpec extends AnyFlatSpec with Matchers {
     resolved.relatedIds should not contain 100L
   }
 
+  it should "still resolve reply target from event.message after currentText is expanded and support at with name" in {
+    val history = Seq(
+      record(12L, "被引用的话", 201L),
+    )
+    val event = msg(21L, "[CQ:reply,id=12][CQ:at,qq=203,name=⑨姐] 同感", sender = 100L)
+    val expandedCurrentText = "[引用]真葱：被引用的话[CQ:at,qq=203,name=⑨姐] 同感"
+    val resolved = SocialParticipantResolver.resolve(
+      event = event,
+      currentText = expandedCurrentText,
+      history = history,
+      profiles = Nil,
+      maxRelated = 3,
+    )
+    resolved.relatedIds should contain(203L)
+    resolved.relatedIds should contain(201L)
+  }
+
   it should "match multi-char aliases and avoid single-char collisions inside words" in {
     SocialParticipantResolver.aliasHitInText("真葱来了", "真葱") shouldBe true
     SocialParticipantResolver.aliasHitInText("大家好", "好") shouldBe false

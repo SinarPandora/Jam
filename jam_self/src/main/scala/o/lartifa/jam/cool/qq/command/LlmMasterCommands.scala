@@ -33,7 +33,7 @@ object LlmMasterCommands {
 
   private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
   private val TopicTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-  private val AtOrQq: Regex = """(?:\[CQ:at,qq=)?(\d+)\]?""".r
+  private val AtOrQq: Regex = """(?:\[CQ:at,(?:[^\[\]]*?,)?qq=)?(\d+)(?:,[^\]]*)?\]?""".r
 
   def commands: List[MasterEverywhereCommand] = List(
     EnableChat,
@@ -64,11 +64,32 @@ object LlmMasterCommands {
     ChatStatus,
   )
 
-  private def parseQq(raw: String): Option[Long] =
+  private[command] def parseQq(raw: String): Option[Long] =
     Option(raw).map(_.trim).filter(_.nonEmpty).flatMap {
       case AtOrQq(id) => id.toLongOption
       case other      => other.toLongOption
     }
+
+  private[command] sealed trait ImpressionEdit
+  private[command] object ImpressionEdit {
+    final case class SetName(name: String) extends ImpressionEdit
+    final case class SetStance(stance: String) extends ImpressionEdit
+    final case class AddFact(content: String) extends ImpressionEdit
+  }
+
+  private val NamePrefix: Regex = """^称呼[:：]\s*(.+)$""".r
+  private val StancePrefix: Regex = """^(?:口吻|相处)[:：]\s*(.+)$""".r
+
+  private[command] def parseImpressionEdit(raw: String): Option[ImpressionEdit] = {
+    val content = Option(raw).map(_.trim).getOrElse("")
+    if (content.isEmpty) None
+    else
+      content match {
+        case NamePrefix(v) if v.trim.nonEmpty   => Some(ImpressionEdit.SetName(v.trim))
+        case StancePrefix(v) if v.trim.nonEmpty => Some(ImpressionEdit.SetStance(v.trim))
+        case other                              => Some(ImpressionEdit.AddFact(other))
+      }
+  }
 
   private object EnableChat extends MasterEverywhereCommand("开闲聊") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -214,10 +235,20 @@ object LlmMasterCommands {
               profileOpt <- pool.getProfile(qid)
               facts <- pool.listActiveFactsFor(qid)
               relations <- pool.listRelationsFor(qid)
+              relatedIds = relations.flatMap(r => List(r.userA, r.userB)).distinct
+              relatedProfiles <- pool.getProfiles(relatedIds)
             } yield (profileOpt, facts, relations) match {
               case (None, Nil, Nil) =>
                 s"还没有「$qid」的社交档案"
               case (profileOpt, facts, relations) =>
+                def labelOf(id: Long): String =
+                  relatedProfiles
+                    .get(id)
+                    .orElse(if (id == qid) profileOpt else None)
+                    .map(_.preferredName.trim)
+                    .filter(_.nonEmpty)
+                    .map(n => s"「$n」($id)")
+                    .getOrElse(id.toString)
                 val name =
                   profileOpt
                     .map(_.preferredName)
@@ -243,7 +274,7 @@ object LlmMasterCommands {
                   if (relations.isEmpty) "（暂无关系边）"
                   else
                     relations
-                      .map(r => s"- ${r.userA}<->${r.userB}：${r.relation}（印证${r.evidenceCount}）")
+                      .map(r => s"- ${labelOf(r.userA)}<->${labelOf(r.userB)}：${r.relation}（印证${r.evidenceCount}）")
                       .mkString("\n")
                 val aliasLine = aliases.map(a => s"外号：$a\n").getOrElse("")
                 s"""「$name」($qid)
@@ -259,25 +290,23 @@ object LlmMasterCommands {
 
   private object EditImpression extends MasterEverywhereCommand("改印象") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.sizeIs < 2) ZIO.succeed("请这样写：改印象 @群友 内容")
+      if (args.sizeIs < 2)
+        ZIO.succeed("请这样写：改印象 @群友 内容（可写「称呼：xx」或「口吻：xx」）")
       else
         parseQq(args.head) match {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
           case Some(qid) =>
             val content = args.tail.mkString(" ").trim
-            if (content.isEmpty) ZIO.succeed("印象内容不能为空")
-            else {
-              val pool = SocialMemoryPool.shared
-              val looksStance =
-                content.contains("相处") || content.contains("口吻") || content.contains("说话")
-              val looksName =
-                content.startsWith("叫") || content.startsWith("称呼") || content.startsWith("名叫")
-              for {
-                _ <-
-                  if (looksStance) pool.setMasterStance(qid, content)
-                  else if (looksName) pool.setPreferredName(qid, content.replaceAll("^(叫|称呼|名叫)", "").trim)
-                  else pool.addMasterFact(qid, content)
-              } yield s"已记下「$qid」：$content"
+            parseImpressionEdit(content) match {
+              case None => ZIO.succeed("印象内容不能为空")
+              case Some(edit) =>
+                val pool = SocialMemoryPool.shared
+                val write = edit match {
+                  case ImpressionEdit.SetName(name)     => pool.setPreferredName(qid, name)
+                  case ImpressionEdit.SetStance(stance) => pool.setMasterStance(qid, stance)
+                  case ImpressionEdit.AddFact(fact)     => pool.addMasterFact(qid, fact)
+                }
+                write.as(s"已记下「$qid」：$content")
             }
         }
   }

@@ -28,9 +28,16 @@ object SocialPromptFormatter {
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
 
+    val namesByQq: Map[Long, String] =
+      (seat.speaker.toList ++ seat.others).map { p =>
+        val label =
+          Option(p.profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.profile.qqId}")
+        p.profile.qqId -> label
+      }.toMap
+
     val rels = seat.relations.take(math.max(0, settings.maxRelations))
     if (rels.nonEmpty) {
-      val lines = rels.map(formatRelation)
+      val lines = rels.map(formatRelation(_, namesByQq))
       parts += ("他们之间：" + lines.mkString("；"))
     }
 
@@ -78,8 +85,11 @@ object SocialPromptFormatter {
     }
   }
 
-  private def formatRelation(r: SocialRelationRecord): String =
-    s"${r.userA}与${r.userB}：${Option(r.relation).map(_.trim).getOrElse("")}"
+  private def formatRelation(r: SocialRelationRecord, namesByQq: Map[Long, String]): String = {
+    val a = namesByQq.getOrElse(r.userA, s"用户${r.userA}")
+    val b = namesByQq.getOrElse(r.userB, s"用户${r.userB}")
+    s"${a}与${b}：${Option(r.relation).map(_.trim).getOrElse("")}"
+  }
 
   private def formatTopicCard(c: ChatTopicCardRecord): String = {
     val title = Option(c.title).map(_.trim).filter(_.nonEmpty).getOrElse("话题")

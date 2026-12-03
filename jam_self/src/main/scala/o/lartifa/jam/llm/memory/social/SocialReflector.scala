@@ -44,8 +44,11 @@ object SocialReflector {
       else
         batch
           .map { l =>
-            val who = Option(l.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${l.senderId}")
-            s"$who(${l.senderId})：${l.text}"
+            if (l.isBot) s"你(机器人)：${l.text}"
+            else {
+              val who = Option(l.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${l.senderId}")
+              s"$who(${l.senderId})：${l.text}"
+            }
           }
           .mkString("\n")
     val cards =

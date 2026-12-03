@@ -12,7 +12,7 @@ import scala.util.matching.Regex
  */
 object SocialParticipantResolver {
 
-  private val AtQq: Regex = """\[CQ:at,qq=(\d+)\]""".r
+  private val AtQq: Regex = """\[CQ:at,(?:[^\[\]]*?,)?qq=(\d+)[^\]]*\]""".r
 
   final case class ResolvedPeople(
     speakerId: Long,
@@ -34,11 +34,17 @@ object SocialParticipantResolver {
     def add(id: Long): Unit =
       if (id > 0 && id != botId && id != speaker) ordered.add(id)
 
-    // 1) @ 与引用（引用人的 sender 由调用方通过 history 匹配 messageId）
-    AtQq.findAllMatchIn(Option(currentText).getOrElse("")).foreach { m =>
-      m.group(1).toLongOption.foreach(add)
+    // 1) @ 与引用：同时扫描原始消息与展开后文本，避免 expandReplies 替换掉 CQ:reply 后丢掉原发言人
+    val cqSources =
+      List(Option(event.message), Option(event.rawMessage), Option(currentText)).flatten
+        .filter(_.nonEmpty)
+        .distinct
+    cqSources.foreach { src =>
+      AtQq.findAllMatchIn(src).foreach { m =>
+        m.group(1).toLongOption.foreach(add)
+      }
     }
-    val replyIds = ReplyExpand.extractIds(Option(currentText).getOrElse("")).toSet
+    val replyIds = cqSources.flatMap(ReplyExpand.extractIds).toSet
     history.foreach { r =>
       if (replyIds.contains(r.messageId)) add(r.senderId)
     }

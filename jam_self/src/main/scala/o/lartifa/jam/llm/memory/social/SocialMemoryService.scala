@@ -66,14 +66,14 @@ class SocialMemoryService(
     if (!settings.enabled) ZIO.unit
     else {
       val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
-      if (usable.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
+      val humanQqIds = usable.filterNot(_.isBot).map(_.senderId).filter(_ > 0).distinct
+      if (usable.isEmpty || humanQqIds.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
       else {
-        val qqIds = usable.map(_.senderId).filter(_ > 0).distinct
         for {
-          known <- pool.getProfiles(qqIds).map(_.values.toSeq)
+          known <- pool.getProfiles(humanQqIds).map(_.values.toSeq)
           prompt = SocialReflector.buildBatchPrompt(usable, known)
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
-          _ <- SocialReflector.parseDelta(raw, settings, allowedQqIds = qqIds.toSet) match {
+          _ <- SocialReflector.parseDelta(raw, settings, allowedQqIds = humanQqIds.toSet) match {
             case None => ZIO.succeed(logger.debug("社交慢车道解析失败，跳过"))
             case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
             case Some(delta) => pool.applyDelta(delta, settings, now)

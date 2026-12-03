@@ -196,5 +196,44 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     p.stance shouldBe "主人定的口吻"
     p.stanceSource shouldBe SocialKinds.SourceMaster
     p.familiarity shouldBe 13
+    // setMasterStance + applyDelta 不应把 interactionCount 虚增
+    p.interactionCount shouldBe 0
+  }
+
+  it should "not double-count interactionCount when applyDelta runs after touchSpeaker" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 14, 0)
+    run(pool.touchSpeaker(505L, "花匠", now))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(SocialProfileDelta(qqId = 505L, familiarityDelta = 2)),
+        ),
+        SocialSettings(),
+        now.plusSeconds(5),
+      ),
+    )
+    run(pool.addMasterFact(505L, "喜欢喝茶"))
+    run(pool.getProfile(505L)).get.interactionCount shouldBe 1
+  }
+
+  it should "not block unrelated short facts when a long suppression note exists" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+    val settings = SocialSettings(suppressTtlDays = 30)
+    run(pool.suppressByKeyword(606L, "别提他去年的猫粮创业失败", settings.suppressTtlDays, now))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 606L,
+              facts = List(SocialFactDraft(606L, SocialKinds.Preference, "喜欢猫")),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(5),
+      ),
+    )
+    run(pool.listActiveFactsFor(606L)).map(_.content) shouldBe List("喜欢猫")
   }
 }

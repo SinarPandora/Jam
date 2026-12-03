@@ -31,6 +31,7 @@ final case class IncomingLine(
   senderName: String,
   text: String,
   atMs: Long,
+  isBot: Boolean = false,
 )
 
 sealed trait TopicCardAction

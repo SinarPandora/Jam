@@ -60,9 +60,8 @@ final class TopicCardMemoryEngine(
   ): Task[MemoryPromptBits] = {
     val s = settings
     val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
-    for {
-      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
-      topicBits <- RecapIntentParser.detect(currentText, now) match {
+    val topicEffect: Task[MemoryPromptBits] =
+      RecapIntentParser.detect(currentText, now) match {
         case Some(range) =>
           pool
             .listByTimeRange(chat, range.start, range.end, s.recapMaxCards)
@@ -86,7 +85,13 @@ final class TopicCardMemoryEngine(
         case None =>
           loadSemanticOrLatest(chat, recentLines, currentText, now, s)
       }
-      socialBody <- social.buildSeatMap(chat, event, history, currentText)
+    val socialEffect: Task[Option[String]] =
+      social.buildSeatMap(chat, event, history, currentText)
+
+    for {
+      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
+      pair <- topicEffect.zipPar(socialEffect)
+      (topicBits, socialBody) = pair
     } yield topicBits.copy(
       socialMemory = socialBody,
       socialHeaderOverride = socialBody.map(_ => SocialPromptFormatter.DefaultHeader),
@@ -141,6 +146,7 @@ final class TopicCardMemoryEngine(
         senderName = "你",
         text = reply,
         atMs = nowMs(),
+        isBot = true,
       )
       buffer
         .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
@@ -154,25 +160,31 @@ final class TopicCardMemoryEngine(
   private[topic_card] def flushBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = {
     val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
     if (usable.isEmpty) ZIO.unit
-    else
-      withChatLock(chat.serialize) {
-        val s = settings
-        val t = nowMs()
-        val since = LocalDateTime
-          .ofInstant(Instant.ofEpochMilli(t - math.max(0L, s.mergeWindowMs)), ZoneId.systemDefault())
-        for {
-          open <- pool
-            .listRecentForMerge(chat, since, s.maxMergeCandidates)
-            .catchAll { err =>
-              ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
-            }
-          actions <- reflectActions(usable, open, t)
-          _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
-          _ <- social
-            .observeBatch(usable)
-            .catchAll(err => ZIO.succeed(logDebug(s"社交慢车道失败：${err.getMessage}")))
-        } yield ()
-      }
+    else {
+      val topicFlush =
+        withChatLock(chat.serialize) {
+          val s = settings
+          val t = nowMs()
+          val since = LocalDateTime
+            .ofInstant(Instant.ofEpochMilli(t - math.max(0L, s.mergeWindowMs)), ZoneId.systemDefault())
+          for {
+            open <- pool
+              .listRecentForMerge(chat, since, s.maxMergeCandidates)
+              .catchAll { err =>
+                ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
+              }
+            actions <- reflectActions(usable, open, t)
+            _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
+          } yield ()
+        }
+      val socialAsync =
+        social
+          .observeBatch(usable)
+          .catchAll(err => ZIO.succeed(logDebug(s"社交慢车道失败：${err.getMessage}")))
+          .forkDaemon
+          .unit
+      topicFlush *> socialAsync
+    }
   }
 
   /**

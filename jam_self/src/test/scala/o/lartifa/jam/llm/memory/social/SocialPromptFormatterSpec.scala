@@ -91,10 +91,14 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
         ),
       ),
     )
-    val out = SocialPromptFormatter.format(seat, settings)
-    out.length should be <= settings.maxPromptChars + 1 // may append …
+    val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
     out should include("当前说话人")
     out should include("喵君")
+    out should include("喵君与真葱：常一起聊技术")
+    out should not include "1与2"
     out should not include "50"
+
+    val clipped = SocialPromptFormatter.format(seat, settings)
+    clipped.length should be <= settings.maxPromptChars + 1 // may append …
   }
 }

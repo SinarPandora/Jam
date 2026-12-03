@@ -227,6 +227,40 @@ class SocialMemoryPool(
     }
   }
 
+  /** 仅确保人物行存在，不增加互动计数（供增量写库与主人命令调用）。 */
+  private def ensureProfile(
+    qqId: Long,
+    seedName: String,
+    now: LocalDateTime,
+  ): Task[Unit] =
+    if (qqId <= 0) ZIO.unit
+    else
+      getProfile(qqId).flatMap {
+        case Some(_) => ZIO.unit
+        case None =>
+          val name = Option(seedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+          val aliases = if (name.isEmpty) "" else SocialAliasCodec.encode(List(name))
+          val preferred = name.take(80)
+          val fam = 10
+          val aff = 0
+          val stance = ""
+          val source = SocialKinds.SourceAuto
+          val count = 0
+          transactor
+            .connect {
+              sql"""
+                INSERT INTO social_profiles (
+                  qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                  interaction_count, last_seen_at, updated_at
+                ) VALUES (
+                  $qqId, $preferred, $aliases, $fam, $aff, $stance, $source,
+                  $count, $now, $now
+                )
+              """.update
+            }
+            .unit
+      }
+
   def applyDelta(
     delta: SocialDelta,
     settings: SocialSettings,
@@ -246,7 +280,7 @@ class SocialMemoryPool(
     else {
       val seedName = d.preferredName.getOrElse("").trim
       for {
-        _ <- touchSpeaker(d.qqId, seedName, now)
+        _ <- ensureProfile(d.qqId, seedName, now)
         oldOpt <- getProfile(d.qqId)
         _ <- oldOpt match {
           case None => ZIO.unit
@@ -384,7 +418,7 @@ class SocialMemoryPool(
       val source = SocialKinds.normalizeSource(draft.source)
       for {
         needles <- listSuppressionsFor(qqId, now)
-        blocked = needles.exists(n => content.contains(n) || n.contains(content.take(20)))
+        blocked = needles.exists(n => n.nonEmpty && content.contains(n))
         _ <-
           if (blocked && source != SocialKinds.SourceMaster) ZIO.unit
           else
@@ -451,7 +485,7 @@ class SocialMemoryPool(
       val now = LocalDateTime.now()
       val draft = SocialFactDraft(qqId, kind, text, SocialKinds.SourceMaster)
       for {
-        _ <- touchSpeaker(qqId, "", now)
+        _ <- ensureProfile(qqId, "", now)
         _ <- upsertFact(draft, SocialSettings(), now)
       } yield ()
     }
@@ -464,7 +498,7 @@ class SocialMemoryPool(
       val now = LocalDateTime.now()
       val source = SocialKinds.SourceMaster
       for {
-        _ <- touchSpeaker(qqId, "", now)
+        _ <- ensureProfile(qqId, "", now)
         _ <- transactor
           .connect {
             sql"""
@@ -486,7 +520,7 @@ class SocialMemoryPool(
     else {
       val now = LocalDateTime.now()
       for {
-        _ <- touchSpeaker(qqId, text, now)
+        _ <- ensureProfile(qqId, text, now)
         _ <- getProfile(qqId).flatMap {
           case None => ZIO.unit
           case Some(old) =>
