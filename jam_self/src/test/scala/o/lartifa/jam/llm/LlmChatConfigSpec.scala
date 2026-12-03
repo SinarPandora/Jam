@@ -142,6 +142,16 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        max_affinity_step = 9
         |        suppress_ttl_days = 21
         |      }
+        |      preference {
+        |        enabled = true
+        |        max_learned = 24
+        |        max_valence_step = 8
+        |        max_engagement_step = 7
+        |        min_semantic_score = 0.6
+        |        decay_idle_days = 14
+        |        suppress_ttl_days = 45
+        |        max_prompt_chars = 160
+        |      }
         |    }
         |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
         |    event { enabled = false, batch_size = 12, batch_ms = 120000, inject_limit = 2, prompt = "记事" }
@@ -240,6 +250,14 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.social.maxFamiliarityStep shouldBe 6
     cfg.topicCard.social.maxAffinityStep shouldBe 9
     cfg.topicCard.social.suppressTtlDays shouldBe 21
+    cfg.topicCard.preference.enabled shouldBe true
+    cfg.topicCard.preference.maxLearned shouldBe 24
+    cfg.topicCard.preference.maxValenceStep shouldBe 8
+    cfg.topicCard.preference.maxEngagementStep shouldBe 7
+    cfg.topicCard.preference.minSemanticScore shouldBe 0.6 +- 0.001
+    cfg.topicCard.preference.decayIdleDays shouldBe 14
+    cfg.topicCard.preference.suppressTtlDays shouldBe 45
+    cfg.topicCard.preference.maxPromptChars shouldBe 160
     cfg.autoPersonMemory shouldBe false
     cfg.personMemoryBatchSize shouldBe 10
     cfg.personMemoryBatchMs shouldBe 60000

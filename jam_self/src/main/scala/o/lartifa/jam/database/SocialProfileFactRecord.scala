@@ -6,6 +6,7 @@ import java.time.LocalDateTime
 
 /**
  * `social_profile_facts` 行：人物卡下的稳定印象条目。
+ * scope=global 跨群可见；scope=chat 仅 source_chat 会话可见。
  */
 final case class SocialProfileFactRecord(
   id: Long,
@@ -17,6 +18,8 @@ final case class SocialProfileFactRecord(
   suppressUntil: Option[LocalDateTime] = None,
   lastConfirmedAt: LocalDateTime,
   updatedAt: LocalDateTime,
+  scope: String = "global",
+  sourceChat: String = "",
 )
 
 object SocialProfileFactRecord {

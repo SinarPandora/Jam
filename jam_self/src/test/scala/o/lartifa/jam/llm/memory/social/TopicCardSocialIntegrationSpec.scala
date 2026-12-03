@@ -3,6 +3,7 @@ package o.lartifa.jam.llm.memory.social
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
+import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardMemoryEngine, TopicCardSettings}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -110,6 +111,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         batchSize = 8,
         batchIdleMs = 60_000L,
         social = SocialSettings(enabled = socialEnabled, maxPromptChars = 400),
+        preference = PreferenceSettings(enabled = false),
       ),
     )
 
@@ -189,7 +191,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             |  status VARCHAR(16) DEFAULT 'active' NOT NULL,
             |  suppress_until TIMESTAMP,
             |  last_confirmed_at TIMESTAMP NOT NULL,
-            |  updated_at TIMESTAMP NOT NULL
+            |  updated_at TIMESTAMP NOT NULL,
+            |  scope VARCHAR(16) DEFAULT 'global' NOT NULL,
+            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL
             |)""".stripMargin,
         )
         st.execute(
@@ -202,6 +206,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
             |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
             |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  scope VARCHAR(16) DEFAULT 'chat' NOT NULL,
+            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL,
+            |  seen_chats TEXT DEFAULT '' NOT NULL,
             |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
             |)""".stripMargin,
         )
@@ -236,10 +243,17 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
         groupMembersLookup = _ => ZIO.succeed(Nil),
       )
+      val preference = new PreferenceMemoryService(
+        chatClient = new OpenAiChatClient(() => appCfg),
+        cfg = () => appCfg,
+        nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
+          .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
+      )
       val engine = new TopicCardMemoryEngine(
         pool = topicPool,
         chatClient = new OpenAiChatClient(() => appCfg),
         social = social,
+        preference = preference,
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
@@ -434,11 +448,18 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       override def runNightlyMaintenance(): Task[Unit] =
         ZIO.succeed(socialMaintenanceCalls.incrementAndGet()).unit
     }
+    val spyPreference = new PreferenceMemoryService(
+      chatClient = new OpenAiChatClient(() => cfg),
+      cfg = () => cfg,
+    ) {
+      override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
+    }
     val dream = new LlmDreamService(
       client = new OpenAiChatClient(() => cfg),
       eventPool = new ChatEventSummaryPool(null),
       notes = spyNotes,
       social = spySocial,
+      preference = spyPreference,
       cfg = () => cfg,
     )
     run(dream.runNightly())
@@ -494,9 +515,11 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
 
       seenPrompt.get(0) should include("2002 真葱")
       seenPrompt.get(0) should include("3003 画师青岚")
-      run(socialPool.listActiveFactsFor(2002L)).map(_.content) shouldBe List("最近迷上摄影")
-      run(socialPool.listActiveFactsFor(3003L)).map(_.content) shouldBe List("超会画猫")
-      run(socialPool.listRelationsFor(3003L)).map(_.relation) shouldBe List("朋友介绍的画友")
+      // 本人不在场的听闻锁在本群；用当前会话查看才能读到
+      run(socialPool.listActiveFactsFor(2002L, chat)).map(_.content) shouldBe List("最近迷上摄影")
+      run(socialPool.listActiveFactsFor(3003L, chat)).map(_.content) shouldBe List("超会画猫")
+      run(socialPool.listRelationsFor(3003L, chat)).map(_.relation) shouldBe List("朋友介绍的画友")
+      run(socialPool.listActiveFactsFor(2002L, ChatInfo("group", 999L))) shouldBe empty
     }
   }
 
@@ -555,8 +578,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       run(svc.touchIncoming(newcomerEvent))
 
       run(socialPool.listPending(chat)) shouldBe empty
-      run(socialPool.listActiveFactsFor(4004L)).map(_.content) shouldBe List("超会修电脑")
-      run(socialPool.listRelationsFor(4004L)).map(_.relation) shouldBe List("大学同学")
+      run(socialPool.listActiveFactsFor(4004L, chat)).map(_.content) shouldBe List("超会修电脑")
+      run(socialPool.listRelationsFor(4004L, chat)).map(_.relation) shouldBe List("大学同学")
     }
   }
 }

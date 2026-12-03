@@ -16,7 +16,7 @@ object SocialReflector {
   final case class Prompt(system: String, user: String)
 
   val DefaultSystem: String =
-    """你在维护群聊机器人的社交记忆（跨群共享）。只输出一个 JSON 对象，不要 markdown，不要解释。
+    """你在维护群聊机器人的社交记忆。只输出一个 JSON 对象，不要 markdown，不要解释。
       |字段：
       |- profiles：数组。每项：
       |  - qq_id：数字
@@ -25,9 +25,10 @@ object SocialReflector {
       |  - familiarity_delta：整数，本批对该人熟度变化（可正可负，绝对值不要太大）
       |  - affinity_delta：整数，本批机器人对ta主观喜好变化（可正可负）
       |  - stance：可选，一句话相处口吻（怎么跟ta说话）
-      |  - facts：可选数组。每项 {kind, content, suppress?}
+      |  - facts：可选数组。每项 {kind, content, suppress?, private_to_chat?}
       |    kind 只能是 address / preference / impression
       |    suppress=true 表示对方要求忘掉/别再提
+      |    private_to_chat=true 表示这是本群闲话/主观评价/不适合外传的信息
       |- relations：数组。每项 {user_a, user_b, relation}
       |- pending_people：可选数组。如果对话里有人介绍或提及不在已知人物卡列表里、且无 QQ 号的新人物，放进这里（禁止编造 qq_id）。每项：
       |  - name：称呼（必填，至少 2 字）
@@ -39,6 +40,9 @@ object SocialReflector {
       |- 只写高确定性、可长期沿用的信息；一次性玩梗不要写
       |- 禁止把「谁是机器人主人/管理员」写进任何人的档案
       |- 关系只能写可观察互动或群友明确介绍的关系，禁止凭空猜测现实亲属/恋爱/职业
+      |- 夸奖/照顾/认真听她说话 → affinity_delta 可小幅为正；凶她/冷嘲热讽/泼冷水 → 可小幅为负
+      |- 老熟人互损玩梗（熟人/老熟人 + 玩笑口吻）不要扣好感；陌生人或眼熟者认真否定才扣
+      |- 背后议论本人、主观吐槽、闲话一律把 private_to_chat 设为 true；本人亲口说的称呼/中性偏好可不标
       |- 没有增量时输出 {"profiles":[],"relations":[],"pending_people":[]}""".stripMargin.trim
 
   def buildBatchPrompt(
@@ -70,11 +74,12 @@ object SocialReflector {
               .filterNot(_ == name)
               .take(4)
             val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
-            s"${p.qqId} $name$aliasNote fam=${p.familiarity} aff=${p.affinity}"
+            val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
+            s"${p.qqId} $name$aliasNote 相处：$tone"
           }
           .mkString("\n")
     val user =
-      s"""已知人物卡（节选）：
+      s"""已知人物卡（节选，含熟度/好感自然语言，供判断互损还是真凶）：
          |$cards
          |
          |本批发言：
@@ -164,6 +169,10 @@ object SocialReflector {
             val kind = stringOf(f \ "kind").getOrElse(SocialKinds.Preference)
             val content = stringOf(f \ "content").getOrElse("")
             val suppress = boolOf(f \ "suppress").getOrElse(false)
+            val privateToChat =
+              boolOf(f \ "private_to_chat")
+                .orElse(boolOf(f \ "privateToChat"))
+                .getOrElse(false)
             if (content.trim.isEmpty) None
             else if (PersonMemoryMerge.isBotGlobalMisattribution(content)) None
             else
@@ -174,6 +183,7 @@ object SocialReflector {
                   content = content.trim.take(200),
                   source = SocialKinds.SourceAuto,
                   suppress = suppress,
+                  privateToChat = privateToChat,
                 ),
               )
           }

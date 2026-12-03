@@ -4,6 +4,7 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.ChatTopicCardHit
 import o.lartifa.jam.llm.memory.MemoryPromptBits
+import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.social.{SocialMemoryService, SocialSettings}
 import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
 import o.lartifa.jam.model.ChatInfo
@@ -44,6 +45,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       drainTimeoutMs = drainTimeoutMs,
       batchIdleMs = batchIdleMs,
       social = SocialSettings(enabled = false),
+      preference = PreferenceSettings(enabled = false),
     )
 
   private def baseCfg(
@@ -154,12 +156,18 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
+      val preferenceSvc = new PreferenceMemoryService(
+        chatClient = stubChat,
+        cfg = () => appCfg,
+        nowMs = () => clock.get(),
+      )
       val engine = new TopicCardMemoryEngine(
         pool = pool,
         embedder = embedderOverride.getOrElse(new OpenAiEmbeddingClient(() => appCfg)),
         chatClient = stubChat,
         buffer = buffer,
         social = socialSvc,
+        preference = preferenceSvc,
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )

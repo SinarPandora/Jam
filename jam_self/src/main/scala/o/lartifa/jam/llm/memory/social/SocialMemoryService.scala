@@ -89,7 +89,10 @@ class SocialMemoryService(
           SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(line.senderId)) match {
             case None => ZIO.succeed(logger.debug("社交快车道解析失败，跳过"))
             case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
-            case Some(delta) => pool.applyDelta(delta, settings, now)
+            case Some(delta) =>
+              val guarded =
+                SocialScopeGuard.enforce(delta, ChatInfo.None, presentSpeakers = Set(line.senderId))
+              pool.applyDelta(guarded, settings, now)
           }
         }
         .catchAll { err =>
@@ -158,15 +161,22 @@ class SocialMemoryService(
                   aliasProfiles,
                   members,
                   botIds,
+                  chat,
                 )
               val mergedDelta = SocialDelta(
                 profiles = delta.profiles ++ resolvedProfiles,
                 relations = delta.relations ++ resolvedRelations,
               )
+              val guarded =
+                SocialScopeGuard.enforce(
+                  mergedDelta,
+                  chat,
+                  presentSpeakers = speakerQqIds.toSet,
+                )
               for {
                 _ <-
-                  if (mergedDelta.profiles.isEmpty && mergedDelta.relations.isEmpty) ZIO.unit
-                  else pool.applyDelta(mergedDelta, s, tNow)
+                  if (guarded.profiles.isEmpty && guarded.relations.isEmpty) ZIO.unit
+                  else pool.applyDelta(guarded, s, tNow)
                 _ <- ZIO.foreachDiscard(unresolvedPending) { p =>
                   pool
                     .upsertPending(chat, p, tNow)
@@ -186,11 +196,13 @@ class SocialMemoryService(
     profiles: Seq[SocialProfileRecord],
     members: Seq[GroupMemberInfo],
     botIds: Set[Long],
+    chat: ChatInfo,
   ): (List[SocialProfileDelta], List[SocialRelationDelta], List[SocialPendingDelta]) = {
     val profOut = List.newBuilder[SocialProfileDelta]
     val relOut = List.newBuilder[SocialRelationDelta]
     val restOut = List.newBuilder[SocialPendingDelta]
     val botId = botIds.headOption.getOrElse(0L)
+    val chatKey = SocialScopeGuard.chatKey(chat)
     pending.foreach { p =>
       val matchedQq =
         SocialParticipantResolver
@@ -198,7 +210,13 @@ class SocialMemoryService(
           .filterNot(botIds.contains)
       matchedQq match {
         case Some(qq) =>
-          val factDrafts = p.facts.map(c => SocialFactDraft(qq, SocialKinds.Impression, c, SocialKinds.SourceAuto))
+          // 旁人介绍的听闻默认仅本群，避免跨群传闲话
+          val factDrafts = p.facts.map { c =>
+            SocialScopeGuard.forceChatScope(
+              SocialFactDraft(qq, SocialKinds.Impression, c, SocialKinds.SourceAuto),
+              chatKey,
+            )
+          }
           profOut += SocialProfileDelta(
             qqId = qq,
             preferredName = Option(p.name).map(_.trim).filter(_.nonEmpty),
@@ -206,7 +224,10 @@ class SocialMemoryService(
             facts = factDrafts,
           )
           if (p.introducerQq > 0 && p.introducerQq != qq && p.relationHint.trim.nonEmpty) {
-            relOut += SocialRelationDelta(p.introducerQq, qq, p.relationHint.trim, SocialKinds.SourceAuto)
+            relOut += SocialScopeGuard.enforceRelation(
+              SocialRelationDelta(p.introducerQq, qq, p.relationHint.trim, SocialKinds.SourceAuto),
+              chatKey,
+            )
           }
         case None =>
           restOut += p
@@ -239,8 +260,13 @@ class SocialMemoryService(
         introducerIds = pendingMentions.map(_.introducerQq).filter(_ > 0)
         ids = (resolved.speakerId :: resolved.relatedIds ++ introducerIds).filter(_ > 0).distinct
         profiles <- pool.getProfiles(ids)
-        facts <- pool.listActiveFacts(ids)
-        relations <- pool.listRelationsAmong(resolved.speakerId :: resolved.relatedIds, s.relationMinEvidence)
+        facts <- pool.listActiveFacts(ids, chat)
+        relations <-
+          pool.listRelationsAmong(
+            resolved.speakerId :: resolved.relatedIds,
+            s.relationMinEvidence,
+            chat,
+          )
         speakerProfile = profiles.get(resolved.speakerId)
         needFallback =
           speakerProfile.isEmpty ||
