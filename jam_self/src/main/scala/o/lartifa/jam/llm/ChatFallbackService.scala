@@ -668,8 +668,21 @@ class ChatFallbackService(
       maxLines = if (bits.isRecap) 12 else 4
       parts =
         if (deepThink)
-          ChatFallbackService.formatDeepThinkReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
-        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
+          ChatFallbackService.formatDeepThinkReply(
+            reply,
+            charBudget,
+            c.splitReplyInTwo,
+            maxLines = maxLines,
+            softJunkGuard = c.softJunkGuard,
+          )
+        else
+          ChatFallbackService.formatPlainReply(
+            reply,
+            charBudget,
+            c.splitReplyInTwo,
+            maxLines = maxLines,
+            softJunkGuard = c.softJunkGuard,
+          )
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
@@ -860,8 +873,17 @@ object ChatFallbackService {
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
     maxLines: Int = 4,
+    softJunkGuard: Boolean = true,
   ): List[String] =
-    formatPlainReply(ReplyBubbles.stripThinking(raw), maxChars, splitInTwo, mergeProb, nextDouble, maxLines)
+    formatPlainReply(
+      ReplyBubbles.stripThinking(raw),
+      maxChars,
+      splitInTwo,
+      mergeProb,
+      nextDouble,
+      maxLines,
+      softJunkGuard = softJunkGuard,
+    )
 
   /**
    * 消息里点到角色名（character.name）时，与 @机器人 一样视为点名。
@@ -881,6 +903,7 @@ object ChatFallbackService {
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
     maxLines: Int = 4,
+    softJunkGuard: Boolean = true,
   ): List[String] = {
     val body =
       Option(raw)
@@ -898,8 +921,8 @@ object ChatFallbackService {
         else List(one)
       val cleaned =
         parts.map(ReplyBubbles.stripTrailingPunctuation).filter(_.nonEmpty)
-      // 毛肚问题：碎成多条无意义短气泡时换成可读兜底
-      ReplyBubbles.guardTinyJunkParts(cleaned)
+      // 毛肚问题：碎成多条无意义短气泡时换成可读兜底（可用 soft_junk_guard 关掉）
+      if (softJunkGuard) ReplyBubbles.guardTinyJunkParts(cleaned) else cleaned
     }
   }
 

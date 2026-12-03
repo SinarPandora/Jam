@@ -195,6 +195,8 @@ case class LlmChatConfig(
   waitForThink: Boolean = true,
   /** 普通闲聊按分割标点（括号引号等内除外）分段并有概率两两合并发送；false 则整条发 */
   splitReplyInTwo: Boolean = true,
+  /** 碎成多条无意义短气泡时是否换成「一时说不清」；false = 原样发出去 */
+  softJunkGuard: Boolean = true,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -368,6 +370,7 @@ object LlmChatConfig extends Reloadable {
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
       waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),
+      softJunkGuard = reply.getBooleanOrElse("soft_junk_guard", default = true),
       burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
       typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),
