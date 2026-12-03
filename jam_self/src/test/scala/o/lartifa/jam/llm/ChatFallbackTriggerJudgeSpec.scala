@@ -168,7 +168,8 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "艾尔菲斯今天怎样", 10L, groupId, out))
+        // 句中提名字才是 NameOnly；句首叫名已升为 Direct
+        _ <- service.maybeReply(makeGroupMsg(1L, "你们觉得艾尔菲斯今天怎样", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(80))
       } yield ()
     }
@@ -197,12 +198,41 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "艾尔菲斯会做游戏吗", 10L, groupId, out))
+        _ <- service.maybeReply(makeGroupMsg(1L, "你们觉得艾尔菲斯会做游戏吗", 10L, groupId, out))
         _ <- awaitUntil(sent.size() >= 1)
       } yield ()
     }
 
     sent.asScala.toList shouldBe List("名字命中短回")
+  }
+
+  "ChatFallbackService Direct name-at-start" should "reply even when judge says Skip" in {
+    val sent = new CopyOnWriteArrayList[String]()
+    val out = recordingOutbound(sent)
+    val cfg = baseConfig
+    val groupId = 9205L
+    val client = new OpenAiChatClient(() => cfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = ZIO.succeed("句首叫名也得应一声。")
+    }
+    val service = makeService(cfg, client, (_, _, _, _, _) => ZIO.succeed(Verdict.Skip))
+
+    run {
+      for {
+        _ <- service.maybeReply(makeGroupMsg(1L, "艾尔菲斯，我的主人是谁", 10L, groupId, out))
+        _ <- awaitUntil(sent.size() >= 1)
+      } yield ()
+    }
+
+    sent.asScala.toList shouldBe List("句首叫名也得应一声")
   }
 
   "ChatFallbackService Direct @bot" should "reply even when judge says Skip" in {
