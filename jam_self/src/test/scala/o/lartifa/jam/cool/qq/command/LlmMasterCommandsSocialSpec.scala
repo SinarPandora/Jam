@@ -21,6 +21,8 @@ class LlmMasterCommandsSocialSpec extends AnyFlatSpec with Matchers {
       Some(ImpressionEdit.SetStance("常互损的老熟人"))
     LlmMasterCommands.parseImpressionEdit("相处: 说话不用端着") shouldBe
       Some(ImpressionEdit.SetStance("说话不用端着"))
+    LlmMasterCommands.parseImpressionEdit("删外号：神父") shouldBe
+      Some(ImpressionEdit.RemoveAlias("神父"))
 
     // 普通印象不应被「叫」「说话」误路由
     LlmMasterCommands.parseImpressionEdit("叫他别熬夜") shouldBe Some(ImpressionEdit.AddFact("叫他别熬夜"))

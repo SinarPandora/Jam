@@ -255,6 +255,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
         groupMembersLookup = _ => ZIO.succeed(Nil),
+        botSelfId = () => 9L,
+        botName = () => "艾尔菲斯",
+        masterIds = () => Set(1L),
       )
       val preference = new PreferenceMemoryService(
         chatClient = noHttpClient,
@@ -851,4 +854,119 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       } finally pds.close()
     }
   }
+
+  "SocialMemoryService (bot self memory without bot turn)" should
+    "hard-lock bot preferredName, block peer name as bot alias, and surface master self relation with evidence=1" in {
+      withSocialEngine { (_, socialPool, chat) =>
+        val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+        run(socialPool.touchSpeaker(1001L, "喵君"))
+        run(socialPool.touchSpeaker(2002L, "花匠"))
+        val stubClient = new OpenAiChatClient(() => cfg) {
+          override def complete(
+            system: String,
+            user: String,
+            maxTokensOverride: Option[Int],
+            webSearch: Boolean,
+            images: List[String],
+            imageDetail: String,
+            reflect: Boolean,
+            deepThink: Boolean,
+          ): Task[String] =
+            ZIO.succeed(
+              """{"profiles":[{"qq_id":9,"preferred_name":"花匠","add_aliases":["花匠","小艾"],"familiarity_delta":10,"facts":[{"kind":"impression","content":"会做甜点"}]}],"relations":[{"user_a":9,"user_b":2002,"relation":"师徒"}]}""",
+            )
+        }
+        val emptyTopicPool = new ChatTopicCardPool(null) {
+          override def listLatest(
+            chat: ChatInfo,
+            limit: Int,
+          ): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+        }
+        val svc = new SocialMemoryService(
+          pool = socialPool,
+          topicPool = emptyTopicPool,
+          chatClient = stubClient,
+          cfg = () => cfg,
+          groupMembersLookup = _ => ZIO.succeed(Nil),
+          botSelfId = () => 9L,
+          botName = () => "艾尔菲斯",
+          masterIds = () => Set(1001L),
+        )
+        // 本批没有任何 Bot 发言，只有主人（1001）与群友（2002）发言
+        val batch = List(
+          IncomingLine(1L, 1001L, "喵君", "花匠是艾尔菲斯的老师，她还会做甜点", 1000L, isBot = false),
+          IncomingLine(2L, 2002L, "花匠", "哈哈没错大家也叫她小艾", 1001L, isBot = false),
+        )
+        run(svc.observeBatch(chat, batch))
+
+        val bot = run(socialPool.getProfile(9L)).get
+        bot.preferredName shouldBe "艾尔菲斯"
+        bot.aliases shouldBe "小艾"
+
+        // 主人发言批次写入的自我关系应升为 master + global，即便 evidence_count=1 也能在跨群小饭桌看到
+        val otherChat = ChatInfo("group", chat.chatId + 99)
+        val seatOpt = run(
+          svc.buildSeatMap(
+            otherChat,
+            groupMsg(3L, "花匠今天来了吗", 2002L, otherChat.chatId),
+            history = Nil,
+            currentText = "花匠今天来了吗",
+          ),
+        )
+        val seat = seatOpt.getOrElse("")
+        seat should include("关于你自己")
+        seat should include("小艾")
+        seat should include("会做甜点")
+        seat should include("师徒")
+      }
+    }
+
+  "ChatFallbackService + TopicCardMemoryEngine (stall judge hint)" should
+    "inject stall judge hint exactly once without duplication" in {
+      withSocialEngine { (engine, _, chat) =>
+        val chatKey = chat.serialize
+        o.lartifa.jam.llm.TopicStallTracker.shared.noteHuman(chatKey, "电脑太卡了")
+        o.lartifa.jam.llm.TopicStallTracker.shared.noteBotReply(chatKey, "你可以先清理下缓存")
+        o.lartifa.jam.llm.TopicStallTracker.shared.noteHuman(chatKey, "不用了")
+        try {
+          val capturedSilence = new CopyOnWriteArrayList[String]()
+          val cfg = baseCfg(socialEnabled = true).copy(burstMs = 0L)
+          val openGate: ReplyGate = new ReplyGate {
+            def decide(event: ChatMessage, chat: ChatInfo, nowMs: Long): Task[GateDecision] = ZIO.succeed(Engage)
+            def recordSpoke(chat: ChatInfo, nowMs: Long, repliedTo: Long): Task[Unit] = ZIO.unit
+            def lastReplied(chat: ChatInfo): Task[(Long, Long)] = ZIO.succeed((0L, 0L))
+            def noteHumanMessage(chat: ChatInfo): Task[Unit] = ZIO.unit
+            def humanSilence(chat: ChatInfo): Task[(Int, Boolean)] = ZIO.succeed((0, false))
+            def lullAlreadySpoken(chat: ChatInfo): Task[Boolean] = ZIO.succeed(false)
+            def markLullSpoken(chat: ChatInfo): Task[Unit] = ZIO.unit
+          }
+          val svc = new ChatFallbackService(
+            client = new OpenAiChatClient(() => cfg),
+            cfg = () => cfg,
+            debouncer = new ChatDebouncer(),
+            memoryEngine = () => engine,
+            replyGate = () => openGate,
+            replyJudge = (_, _, silence, _, _) => {
+              capturedSilence.add(silence)
+              ZIO.succeed(Verdict.Skip)
+            },
+            sessionAllowed = _ => true,
+            thinkEnabled = () => false,
+            characterName = () => "艾尔菲斯",
+            recentHistory = (_, _) => ZIO.succeed(Seq.empty),
+            lookupMessageById = _ => ZIO.succeed(None),
+            recordBotReply = (_, _) => ZIO.succeed(true),
+            recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
+          )
+          run(svc.maybeReply(groupMsg(901L, "懒得弄了", 1001L, chat.chatId)))
+          run(awaitUntil(!capturedSilence.isEmpty))
+          val silence = capturedSilence.get(0)
+          val occurrences = "陷入僵局".r.findAllIn(silence).length
+          occurrences shouldBe 1
+        } finally {
+          // 清理共享 tracker 状态，避免影响其他测试
+          o.lartifa.jam.llm.TopicStallTracker.shared.noteBotReply(chatKey, "好吧不折腾了")
+        }
+      }
+    }
 }

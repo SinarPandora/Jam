@@ -9,6 +9,7 @@ import o.lartifa.jam.database.{
 }
 import o.lartifa.jam.llm.memory.social.{
   SocialAliasCodec,
+  SocialAliasFactRules,
   SocialDelta,
   SocialFactDraft,
   SocialKinds,
@@ -77,7 +78,20 @@ class SocialMemoryPool(
   ): Task[List[SocialProfileFactRecord]] =
     listActiveFactsRaw(qqId).map { all =>
       val viewerKey = SocialScopeGuard.chatKey(viewerChat)
-      all.filter(f => SocialScopeGuard.factVisibleTo(f.scope, f.sourceChat, viewerKey))
+      all.filter { f =>
+        !f.content.startsWith(SocialKinds.MasterNameLockPrefix) &&
+        SocialScopeGuard.factVisibleTo(f.scope, f.sourceChat, viewerKey)
+      }
+    }
+
+  /** 是否存在主人锁定的首选称呼。 */
+  def hasMasterLockedName(qqId: Long): Task[Boolean] =
+    listActiveFactsRaw(qqId).map { all =>
+      all.exists { f =>
+        SocialKinds.normalizeKind(f.kind) == SocialKinds.Address &&
+        SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster &&
+        f.content.startsWith(SocialKinds.MasterNameLockPrefix)
+      }
     }
 
   /** 写库去重 / 抑制用：返回该人全部活跃事实，不做会话过滤。 */
@@ -148,6 +162,19 @@ class SocialMemoryPool(
     }
   }
 
+  /** 列出全部已认识人物卡（供按需群成员查询与群成员列表求交集）。 */
+  def listAllProfiles(): Task[List[SocialProfileRecord]] =
+    transactor
+      .connect {
+        sql"""
+          SELECT qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                 interaction_count, last_seen_at, updated_at
+          FROM social_profiles
+          ORDER BY last_seen_at DESC, qq_id DESC
+        """.query[SocialProfileRecord]
+      }
+      .map(_.toList)
+
   def listRelationsAmong(
     qqIds: Iterable[Long],
     minEvidence: Int,
@@ -205,53 +232,90 @@ class SocialMemoryPool(
     qqId: Long,
     observedName: String,
     now: LocalDateTime = LocalDateTime.now(),
+    botSelfId: Long = 0L,
+    botName: String = "",
   ): Task[Unit] = {
     if (qqId <= 0) ZIO.unit
     else {
-      val name = Option(observedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
-      getProfile(qqId).flatMap {
-        case None =>
-          val aliases = if (name.isEmpty) "" else SocialAliasCodec.encode(List(name))
-          val preferred = name.take(80)
-          val fam = 10
-          val aff = 0
-          val stance = ""
-          val source = SocialKinds.SourceAuto
-          val count = 1
-          transactor
-            .connect {
-              sql"""
-                INSERT INTO social_profiles (
-                  qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
-                  interaction_count, last_seen_at, updated_at
-                ) VALUES (
-                  $qqId, $preferred, $aliases, $fam, $aff, $stance, $source,
-                  $count, $now, $now
-                )
-              """.update
-            }
-            .unit
-        case Some(old) =>
-          val mergedAliases = SocialAliasCodec.merge(old.aliases, Option(name).filter(_.nonEmpty))
-          val preferred =
-            if (old.preferredName.trim.nonEmpty) old.preferredName
-            else name.take(80)
-          val count = old.interactionCount + 1
-          transactor
-            .connect {
-              sql"""
-                UPDATE social_profiles
-                SET preferred_name = $preferred,
-                    aliases = $mergedAliases,
-                    interaction_count = $count,
-                    last_seen_at = $now,
-                    updated_at = $now
-                WHERE qq_id = $qqId
-              """.update
-            }
-            .unit
-      }
+      val rawName = Option(observedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+      val lockedBot = botSelfId > 0 && qqId == botSelfId
+      val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+      for {
+        blocked <-
+          if (rawName.isEmpty || lockedBot) ZIO.succeed(false)
+          else isAliasSuppressed(qqId, rawName, now)
+        name =
+          if (lockedBot) lockedBotName
+          else if (blocked) ""
+          else rawName
+        _ <- getProfile(qqId).flatMap {
+          case None =>
+            val aliases =
+              if (lockedBot || name.isEmpty) "" else SocialAliasCodec.encode(List(name))
+            val preferred =
+              if (lockedBot) lockedBotName.take(80) else name.take(80)
+            val fam = if (lockedBot) 100 else 10
+            val aff = 0
+            val stance = ""
+            val source =
+              if (lockedBot) SocialKinds.SourceMaster else SocialKinds.SourceAuto
+            val count = 1
+            transactor
+              .connect {
+                sql"""
+                  INSERT INTO social_profiles (
+                    qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                    interaction_count, last_seen_at, updated_at
+                  ) VALUES (
+                    $qqId, $preferred, $aliases, $fam, $aff, $stance, $source,
+                    $count, $now, $now
+                  )
+                """.update
+              }
+              .unit
+          case Some(old) =>
+            val mergedAliases =
+              if (lockedBot || name.isEmpty) old.aliases
+              else SocialAliasCodec.merge(old.aliases, List(name))
+            val preferred =
+              if (lockedBot) {
+                if (lockedBotName.nonEmpty) lockedBotName.take(80) else old.preferredName
+              } else if (old.preferredName.trim.nonEmpty) old.preferredName
+              else name.take(80)
+            val count = old.interactionCount + 1
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_profiles
+                  SET preferred_name = $preferred,
+                      aliases = $mergedAliases,
+                      interaction_count = $count,
+                      last_seen_at = $now,
+                      updated_at = $now
+                  WHERE qq_id = $qqId
+                """.update
+              }
+              .unit
+        }
+      } yield ()
     }
+  }
+
+  /** 外号是否处于抑制期内（纠偏后禁止 touchSpeaker 写回）。仅做精确匹配或新名包含被禁词，避免长禁词误伤短新名。 */
+  def isAliasSuppressed(
+    qqId: Long,
+    alias: String,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Boolean] = {
+    val needle = Option(alias).map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).getOrElse("")
+    if (qqId <= 0 || needle.isEmpty) ZIO.succeed(false)
+    else
+      listSuppressionsFor(qqId, now).map { terms =>
+        terms.exists { t =>
+          val n = t.trim.toLowerCase
+          n.nonEmpty && (n == needle || needle.contains(n))
+        }
+      }
   }
 
   /** 仅确保人物行存在，不增加互动计数（供增量写库与主人命令调用）。 */
@@ -292,9 +356,13 @@ class SocialMemoryPool(
     delta: SocialDelta,
     settings: SocialSettings,
     now: LocalDateTime = LocalDateTime.now(),
+    botSelfId: Long = 0L,
+    botName: String = "",
   ): Task[Unit] =
     for {
-      _ <- ZIO.foreachDiscard(delta.profiles)(applyProfileDelta(_, settings, now))
+      _ <- ZIO.foreachDiscard(delta.profiles)(
+        applyProfileDelta(_, settings, now, botSelfId = botSelfId, botName = botName),
+      )
       _ <- ZIO.foreachDiscard(delta.relations)(applyRelationDelta(_, now))
     } yield ()
 
@@ -302,33 +370,87 @@ class SocialMemoryPool(
     d: SocialProfileDelta,
     settings: SocialSettings,
     now: LocalDateTime,
+    botSelfId: Long = 0L,
+    botName: String = "",
   ): Task[Unit] =
     if (d.qqId <= 0) ZIO.unit
     else {
-      val seedName = d.preferredName.getOrElse("").trim
+      val isBotSelf = botSelfId > 0 && d.qqId == botSelfId
+      val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+      val (aliasesFromFacts, keptFacts) = SocialAliasFactRules.partitionFacts(d.facts)
+      val addAliases = (d.addAliases ++ aliasesFromFacts).map(_.trim).filter(_.nonEmpty).distinct
+      val seedName =
+        if (isBotSelf) lockedBotName
+        else d.preferredName.getOrElse("").trim
       for {
         _ <- ensureProfile(d.qqId, seedName, now)
+        masterLockedName <- if (isBotSelf) ZIO.succeed(false) else hasMasterLockedName(d.qqId)
+        _ <-
+          if (d.removeAliases.isEmpty) ZIO.unit
+          else
+            removeAliasesAndSuppress(
+              d.qqId,
+              d.removeAliases,
+              settings.suppressTtlDays,
+              now,
+              fromMaster = false,
+            )
         oldOpt <- getProfile(d.qqId)
         _ <- oldOpt match {
           case None => ZIO.unit
           case Some(old) =>
             val famStep = math.max(0, settings.maxFamiliarityStep)
             val affStep = math.max(0, settings.maxAffinityStep)
-            val famDelta = math.max(-famStep, math.min(famStep, d.familiarityDelta))
-            val affDelta = math.max(-affStep, math.min(affStep, d.affinityDelta))
-            val familiarity = math.max(0, math.min(100, old.familiarity + famDelta))
-            val affinity = math.max(-50, math.min(50, old.affinity + affDelta))
+            val famDelta =
+              if (isBotSelf) 0
+              else math.max(-famStep, math.min(famStep, d.familiarityDelta))
+            val affDelta =
+              if (isBotSelf) 0
+              else math.max(-affStep, math.min(affStep, d.affinityDelta))
+            val familiarity =
+              if (isBotSelf) old.familiarity
+              else math.max(0, math.min(100, old.familiarity + famDelta))
+            val affinity =
+              if (isBotSelf) old.affinity
+              else math.max(-50, math.min(50, old.affinity + affDelta))
             val preferred =
-              d.preferredName.map(_.trim.take(80)).filter(_.nonEmpty).getOrElse(old.preferredName)
-            val aliases = SocialAliasCodec.merge(old.aliases, d.addAliases ++ d.preferredName.toList)
+              if (isBotSelf) {
+                if (lockedBotName.nonEmpty) lockedBotName.take(80) else old.preferredName
+              } else if (masterLockedName && old.preferredName.trim.nonEmpty) {
+                old.preferredName
+              } else {
+                d.preferredName.map(_.trim.take(80)).filter(_.nonEmpty).getOrElse(old.preferredName)
+              }
+            val aliases =
+              if (isBotSelf) {
+                val merged = SocialAliasCodec.merge(
+                  SocialAliasCodec.without(old.aliases, d.removeAliases),
+                  addAliases,
+                )
+                // 本名永不进外号表，避免 ensureProfile 种子名污染
+                SocialAliasCodec.without(
+                  merged,
+                  Option(lockedBotName).filter(_.nonEmpty).toList ++ d.removeAliases,
+                )
+              } else {
+                val preferredForAlias =
+                  if (masterLockedName) Option(old.preferredName).filter(_.trim.nonEmpty).toList
+                  else d.preferredName.toList
+                SocialAliasCodec.merge(
+                  SocialAliasCodec.without(old.aliases, d.removeAliases),
+                  addAliases ++ preferredForAlias,
+                )
+              }
             val lockedMaster =
               SocialKinds.normalizeSource(old.stanceSource) == SocialKinds.SourceMaster
             val stance =
-              if (lockedMaster) old.stance
+              if (isBotSelf || lockedMaster) old.stance
               else
                 d.stance.map(_.trim.take(160)).filter(_.nonEmpty).getOrElse(old.stance)
             val stanceSource =
-              if (lockedMaster) old.stanceSource else SocialKinds.SourceAuto
+              if (isBotSelf) old.stanceSource
+              else if (lockedMaster) old.stanceSource
+              else SocialKinds.SourceAuto
             val qqId = d.qqId
             transactor
               .connect {
@@ -347,8 +469,132 @@ class SocialMemoryPool(
               }
               .unit
         }
-        _ <- ZIO.foreachDiscard(d.facts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
+        // 纯外号陈述已拆进 aliases，这里只写真正的记忆事实
+        _ <- ZIO.foreachDiscard(keptFacts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
       } yield ()
+    }
+
+  /**
+   * 删掉误记外号，并写入 address 抑制条目，防止 touchSpeaker 把旧群名片写回来；
+   * 同时抑制「被叫 xx / xx 是外号」这类相关印象，避免外号栏清了印象里还挂着。
+   * 若当前 preferred_name 恰好是被删外号之一：主人调用时允许清空并解除主锁；自动反思调用时若已被主人锁定则不动。
+   */
+  def removeAliasesAndSuppress(
+    qqId: Long,
+    aliases: Iterable[String],
+    ttlDays: Int,
+    now: LocalDateTime = LocalDateTime.now(),
+    fromMaster: Boolean = false,
+  ): Task[Unit] = {
+    val remove = aliases.iterator.map(_.trim).filter(_.nonEmpty).toList.distinct
+    if (qqId <= 0 || remove.isEmpty) ZIO.unit
+    else {
+      val days = math.max(1, ttlDays)
+      val until = now.plus(days.toLong, ChronoUnit.DAYS)
+      val status = SocialKinds.StatusSuppressed
+      val kind = SocialKinds.Address
+      val source = if (fromMaster) SocialKinds.SourceMaster else SocialKinds.SourceAuto
+      val scope = SocialKinds.ScopeGlobal
+      val sourceChat = ""
+      for {
+        masterLocked <- if (fromMaster) ZIO.succeed(false) else hasMasterLockedName(qqId)
+        oldOpt <- getProfile(qqId)
+        _ <- oldOpt match {
+          case None => ZIO.unit
+          case Some(old) =>
+            val cleaned = SocialAliasCodec.without(old.aliases, remove)
+            val matchesPreferred =
+              remove.exists(r => r.equalsIgnoreCase(old.preferredName.trim))
+            val dropPreferred = matchesPreferred && (fromMaster || !masterLocked)
+            val preferred = if (dropPreferred) "" else old.preferredName
+            for {
+              _ <- transactor
+                .connect {
+                  sql"""
+                    UPDATE social_profiles
+                    SET preferred_name = $preferred,
+                        aliases = $cleaned,
+                        updated_at = $now
+                    WHERE qq_id = $qqId
+                  """.update
+                }
+                .unit
+              _ <-
+                if (dropPreferred && fromMaster) clearMasterNameLocks(qqId)
+                else ZIO.unit
+            } yield ()
+        }
+        _ <- ZIO.foreachDiscard(remove) { alias =>
+          val content = alias.take(200)
+          listSuppressionsFor(qqId, now).flatMap { existing =>
+            if (existing.exists(t => t.trim.equalsIgnoreCase(content))) ZIO.unit
+            else
+              transactor
+                .connect {
+                  sql"""
+                    INSERT INTO social_profile_facts (
+                      qq_id, kind, content, source, status, suppress_until,
+                      last_confirmed_at, updated_at, scope, source_chat
+                    ) VALUES (
+                      $qqId, $kind, $content, $source, $status, $until,
+                      $now, $now, $scope, $sourceChat
+                    )
+                  """.update
+                }
+                .unit
+          }
+        }
+        _ <- suppressNicknameRelatedFacts(qqId, remove, until, now)
+      } yield ()
+    }
+  }
+
+  /** 抑制「被叫 xx / xx 是外号」类事实；保留含用法规则的 address 说明。 */
+  private def suppressNicknameRelatedFacts(
+    qqId: Long,
+    aliases: List[String],
+    until: LocalDateTime,
+    now: LocalDateTime,
+  ): Task[Unit] = {
+    val status = SocialKinds.StatusSuppressed
+    listActiveFactsRaw(qqId).flatMap { facts =>
+      val hit = facts.filter(f =>
+        !f.content.startsWith(SocialKinds.MasterNameLockPrefix) &&
+          aliases.exists(a => SocialAliasFactRules.isNicknameRelatedFact(f.content, a)),
+      )
+      ZIO.foreachDiscard(hit) { f =>
+        val id = f.id
+        transactor
+          .connect {
+            sql"""
+              UPDATE social_profile_facts
+              SET status = $status,
+                  suppress_until = $until,
+                  updated_at = $now
+              WHERE id = $id
+            """.update
+          }
+          .unit
+      }
+    }
+  }
+
+  private def clearMasterNameLocks(qqId: Long): Task[Unit] =
+    listActiveFactsRaw(qqId).flatMap { all =>
+      val lockIds = all
+        .filter(f =>
+          SocialKinds.normalizeKind(f.kind) == SocialKinds.Address &&
+            SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster &&
+            f.content.startsWith(SocialKinds.MasterNameLockPrefix),
+        )
+        .map(_.id)
+      ZIO.foreachDiscard(lockIds) { id =>
+        transactor
+          .connect {
+            sql"""DELETE FROM social_profile_facts WHERE id = $id""".update
+          }
+          .unit
+      }
     }
 
   private def applyRelationDelta(
@@ -599,6 +845,13 @@ class SocialMemoryPool(
     if (qqId <= 0 || text.isEmpty) ZIO.unit
     else {
       val now = LocalDateTime.now()
+      val lockContent = s"${SocialKinds.MasterNameLockPrefix}$text".take(200)
+      val kind = SocialKinds.Address
+      val source = SocialKinds.SourceMaster
+      val statusActive = SocialKinds.StatusActive
+      val statusSuppressed = SocialKinds.StatusSuppressed
+      val scope = SocialKinds.ScopeGlobal
+      val sourceChat = ""
       for {
         _ <- ensureProfile(qqId, text, now)
         _ <- getProfile(qqId).flatMap {
@@ -617,6 +870,29 @@ class SocialMemoryPool(
               }
               .unit
         }
+        // 主人重新指定称呼时，解除同名词的旧抑制并写入主锁标记
+        _ <- transactor
+          .connect {
+            sql"""
+              DELETE FROM social_profile_facts
+              WHERE qq_id = $qqId AND status = $statusSuppressed AND content = $text
+            """.update
+          }
+          .unit
+        _ <- clearMasterNameLocks(qqId)
+        _ <- transactor
+          .connect {
+            sql"""
+              INSERT INTO social_profile_facts (
+                qq_id, kind, content, source, status, suppress_until,
+                last_confirmed_at, updated_at, scope, source_chat
+              ) VALUES (
+                $qqId, $kind, $lockContent, $source, $statusActive, NULL,
+                $now, $now, $scope, $sourceChat
+              )
+            """.update
+          }
+          .unit
       } yield ()
     }
   }

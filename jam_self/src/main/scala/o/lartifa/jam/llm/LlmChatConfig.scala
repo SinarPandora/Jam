@@ -145,8 +145,14 @@ case class LlmChatConfig(
   neuronGate: GateSettings = GateSettings.NeuronDefault,
   /** topic_card 开口门禁 */
   topicCardGate: GateSettings = GateSettings.TopicCardDefault,
-  /** 同一人连发先等再判；0=来一句判一句 */
-  burstMs: Long = 1800L,
+  /** 同一人连发首句等待；0=来一句判一句 */
+  burstMs: Long = 2000L,
+  /** 同一人连发第 2 句起的延长等待 */
+  burstContinueMs: Long = 4500L,
+  /** 单批连发总等待封顶 */
+  burstMaxWaitMs: Long = 15_000L,
+  /** 极短 @ / 喊名字起手句轻等；0=立即回 */
+  shortImmediateWaitMs: Long = 1800L,
   /** 刚回过别人后，旁白提示持续多久；0=关 */
   attentionMs: Long = 90_000L,
   /** 普通群聊按字数延迟时，每秒大约几个字 */
@@ -187,6 +193,11 @@ case class LlmChatConfig(
   personaFactsTopK: Int = 2,
   /** 详细设定余弦相似度下限（0～1） */
   personaFactsMinScore: Double = 0.55,
+  /**
+   * 详细设定有效正文不超过该字数时整段常驻静默背景；
+   * 超长才走向量召回。0=始终走向量。
+   */
+  personaFactsInlineMaxChars: Int = 1200,
   /** 普通群聊代码侧字符上限（0=不限） */
   maxChars: Int = 60,
   /** 点名 / 私聊 / @ / 看图 代码侧字符上限（0=不限） */
@@ -338,6 +349,8 @@ object LlmChatConfig extends Reloadable {
         0.0,
         math.min(1.0, chat.getDoubleOrElse("persona_facts_min_score", 0.55)),
       ),
+      personaFactsInlineMaxChars =
+        math.max(0, chat.getIntOrElse("persona_facts_inline_max_chars", 1200)),
       contextSize = readMaiBotContextSize(
         conf,
         fallback = math.max(1, chat.getIntOrElse("context_size", 12)),
@@ -373,7 +386,10 @@ object LlmChatConfig extends Reloadable {
       waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),
       softJunkGuard = reply.getBooleanOrElse("soft_junk_guard", default = true),
-      burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 1800L)),
+      burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 2000L)),
+      burstContinueMs = math.max(0L, reply.getLongOrElse("burst_continue_ms", 4500L)),
+      burstMaxWaitMs = math.max(0L, reply.getLongOrElse("burst_max_wait_ms", 15_000L)),
+      shortImmediateWaitMs = math.max(0L, reply.getLongOrElse("short_immediate_wait_ms", 1800L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
       typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),
       typingMaxMs = math.max(0, reply.getIntOrElse("typing_max_ms", 3000)),

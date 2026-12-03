@@ -65,6 +65,8 @@ final case class SocialProfileDelta(
   qqId: Long,
   preferredName: Option[String] = None,
   addAliases: List[String] = Nil,
+  /** 明确纠偏时要删掉的误记外号 / 误导性群名片 */
+  removeAliases: List[String] = Nil,
   familiarityDelta: Int = 0,
   affinityDelta: Int = 0,
   stance: Option[String] = None,
@@ -107,6 +109,14 @@ final case class SocialSeatContext(
   topicFallback: List[ChatTopicCardRecord] = Nil,
   pendingMentions: List[SocialPendingProfileRecord] = Nil,
   extraNamesByQq: Map[Long, String] = Map.empty,
+  /** 机器人自己的可见事实（群聊补充的经历） */
+  selfFacts: List[SocialProfileFactRecord] = Nil,
+  /** 大家给机器人起的外号 */
+  selfAliases: List[String] = Nil,
+  /** 与在场人相关的自我关系边 */
+  selfRelations: List[SocialRelationRecord] = Nil,
+  /** 群成员按需查询结果（只含 Bot 认识的本群成员） */
+  rosterHint: Option[String] = None,
 )
 
 object SocialKinds {
@@ -118,6 +128,9 @@ object SocialKinds {
   val StatusActive: String = "active"
   val StatusSuppressed: String = "suppressed"
   val PendingStatusPending: String = "pending"
+
+  /** 存于 social_profile_facts 的内部标记：表示主人已通过命令锁定该人的首选称呼。 */
+  val MasterNameLockPrefix: String = "首选称呼锁定:"
   val PendingStatusClaimed: String = "claimed"
   val PendingStatusExpired: String = "expired"
   val ScopeGlobal: String = "global"
@@ -169,4 +182,78 @@ object SocialAliasCodec {
 
   def merge(existing: String, observed: Iterable[String]): String =
     encode(decode(existing) ++ observed)
+
+  /** 从外号串里去掉指定词（大小写不敏感、去空白后精确匹配）。 */
+  def without(existing: String, remove: Iterable[String]): String = {
+    val drop = remove.iterator.map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).toSet
+    if (drop.isEmpty) existing
+    else encode(decode(existing).filterNot(n => drop.contains(n.trim.toLowerCase)))
+  }
+}
+
+/**
+ * 外号归 aliases、记忆归 facts：识别「只在说外号」的事实，避免把称呼清单写进印象。
+ */
+object SocialAliasFactRules {
+
+  // 被群友叫色魔的玩梗外号 / 外号是色魔 / 色魔是玩梗外号
+  // 用非贪婪捕获，避免把「的玩梗」吃进外号；不匹配「叫我九零九」这类无「外号」二字的称呼偏好
+  private val PureNicknameFact: scala.util.matching.Regex =
+    """(?iu)^(?:被(?:群友|人|大家))?叫[作成为]?[「『"“]?(.+?)[」』"”]?(?:的玩梗外号|的外号|外号)$""".r
+  private val NicknameIsAlias: scala.util.matching.Regex =
+    """(?iu)^(?:外号(?:是|叫)|叫作|称作)[「『"“]?([^」』"”\s，。；;]{1,20})[」』"”]?$""".r
+  private val AliasIsNickname: scala.util.matching.Regex =
+    """(?iu)^[「『"“]?([^」』"”\s，。；;]{1,20})[」』"”]?(?:是|为)(?:玩梗)?外号$""".r
+
+  /** 纯外号陈述：应进 aliases，不进印象。 */
+  def isNicknameOnlyFact(content: String): Boolean =
+    extractNicknameFromFact(content).isDefined
+
+  def extractNicknameFromFact(content: String): Option[String] = {
+    val t = Option(content).map(_.trim).getOrElse("")
+    if (t.isEmpty) None
+    else
+      PureNicknameFact
+        .findFirstMatchIn(t)
+        .orElse(NicknameIsAlias.findFirstMatchIn(t))
+        .orElse(AliasIsNickname.findFirstMatchIn(t))
+        .map(_.group(1).trim)
+        .filter(_.nonEmpty)
+  }
+
+  /**
+   * 删外号时：事实正文含该外号，且明显在讲称呼/外号，则一并抑制。
+   * 保留「可称呼为 A、B；某某词只在叫名字时指他」这类用法规则。
+   */
+  def isNicknameRelatedFact(content: String, alias: String): Boolean = {
+    val a = Option(alias).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    val c = Option(content).map(_.trim).getOrElse("")
+    if (a.isEmpty || c.isEmpty || !c.contains(a)) false
+    else if (isNicknameOnlyFact(c)) true
+    else {
+      val looksLikeNaming =
+        c.contains("外号") || c.contains("称呼") || c.contains("可称呼") ||
+          c.contains("被叫") || c.contains(s"叫$a") || c.contains(s"叫「$a」") ||
+          c.contains(s"叫『$a』")
+      val looksLikeUsageRule =
+        c.contains("语境") || c.contains("只在") || c.contains("普通词") ||
+          c.contains("词义") || c.contains("讨论") || c.contains("；") || c.contains(";")
+      looksLikeNaming && !looksLikeUsageRule
+    }
+  }
+
+  /**
+   * 把纯外号事实拆成「应写入的外号」与「真正该留的记忆事实」。
+   */
+  def partitionFacts(facts: List[SocialFactDraft]): (List[String], List[SocialFactDraft]) = {
+    val aliases = List.newBuilder[String]
+    val kept = List.newBuilder[SocialFactDraft]
+    facts.foreach { f =>
+      extractNicknameFromFact(f.content) match {
+        case Some(name) => aliases += name
+        case None       => kept += f
+      }
+    }
+    (aliases.result().distinct, kept.result())
+  }
 }

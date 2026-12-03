@@ -53,7 +53,37 @@ object SocialPromptFormatter {
       parts += ("刚听群友提过但还没认出本人：" + lines.mkString("；"))
     }
 
-    clip(parts.result().filter(_.trim.nonEmpty).mkString("\n"), maxChars)
+    val selfBits = List.newBuilder[String]
+    val selfAliases = seat.selfAliases.map(_.trim).filter(_.nonEmpty).distinct.take(4)
+    if (selfAliases.nonEmpty) {
+      selfBits += s"群友偶尔会叫你：${selfAliases.mkString("/")}"
+    }
+    seat.selfFacts.take(3).foreach { f =>
+      val c = Option(f.content).map(_.trim).filter(_.nonEmpty)
+      c.foreach(selfBits += _)
+    }
+    seat.selfRelations.take(3).foreach { r =>
+      selfBits += formatRelation(r, namesByQq)
+    }
+    val selfLine = selfBits.result().filter(_.nonEmpty)
+    if (selfLine.nonEmpty) {
+      parts += (
+        "关于你自己（群聊新记下的关系/外号/经历，不覆盖常驻人设）：" +
+          selfLine.mkString("；")
+      )
+    }
+
+    val baseBody = parts.result().filter(_.trim.nonEmpty).mkString("\n")
+    seat.rosterHint.map(_.trim).filter(_.nonEmpty) match {
+      case None =>
+        clip(baseBody, maxChars)
+      case Some(roster) =>
+        // 按需群成员统计优先保留，避免被前面的在场人详情截断
+        val cappedRoster = clip(roster, maxChars)
+        val remain = maxChars - cappedRoster.length - 1
+        if (remain <= 20 || baseBody.isEmpty) cappedRoster
+        else s"$cappedRoster\n${clip(baseBody, remain)}"
+    }
   }
 
   def formatPerson(

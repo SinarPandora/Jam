@@ -4,7 +4,7 @@ import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.{Cq, ReplyExpand}
-import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -84,30 +84,53 @@ class ChatFallbackService(
           } else {
             val immediate = shouldReplyImmediately(event, c)
             val burstKey = SenderBurst.key(chat.serialize, event.senderId)
+            val shortHail =
+              event.isInstanceOf[GroupMessage] &&
+                immediate &&
+                c.shortImmediateWaitMs > 0 &&
+                SenderBurst.isShortImmediateHail(expanded, event.selfId, characterName())
+            TopicStallTracker.shared.noteHuman(chat.serialize, expanded)
             val decided =
               observe *>
                 coordinator.noteHuman(chat.serialize) *>
                 replyGate().noteHumanMessage(chat) *>
+                bursts.cancelOthersInChat(chat.serialize, event.senderId) *>
                 (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
                  else ZIO.succeed(false)).flatMap {
                   case true =>
-                    (if (immediate) bursts.cancel(burstKey) else ZIO.unit) *>
+                    (if (immediate && !shortHail) bursts.cancel(burstKey) else ZIO.unit) *>
                       ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
                   case false =>
-                    if (immediate)
+                    if (immediate && !shortHail)
                       bursts.cancel(burstKey) *>
                         runImmediatePath(event, chat, c, expanded, Set(event.messageId))
-                    else if (c.burstMs <= 0)
+                    else if (c.burstMs <= 0 && !shortHail && !bursts.hasPending(burstKey))
                       judgeThenReply(event, chat, c, expanded, Set(event.messageId))
-                    else
-                      bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
-                        (pieces, last) =>
-                          val joined = SenderBurst.join(pieces)
-                          val ids = pieces.iterator.map(_.messageId).toSet
-                          expandReplies(joined).flatMap { joinedExpanded =>
-                            judgeThenReply(last, chat, c, joinedExpanded, ids)
-                          }
+                    else {
+                      val firstMs = if (shortHail) c.shortImmediateWaitMs else c.burstMs
+                      val continueMs =
+                        if (shortHail) c.shortImmediateWaitMs else c.burstContinueMs
+                      val maxMs =
+                        if (shortHail) c.shortImmediateWaitMs * 3
+                        else c.burstMaxWaitMs
+                      bursts.offer(
+                        burstKey,
+                        firstMs,
+                        continueMs,
+                        maxMs,
+                        SenderBurst.Piece(raw, event.messageId),
+                        event,
+                        isImmediate = shortHail,
+                      ) { (pieces, last, wasImmediate) =>
+                        val joined = SenderBurst.join(pieces)
+                        val ids = pieces.iterator.map(_.messageId).toSet
+                        expandReplies(joined).flatMap { joinedExpanded =>
+                          if (wasImmediate || shouldReplyImmediately(last, c))
+                            runImmediatePath(last, chat, c, joinedExpanded, ids)
+                          else judgeThenReply(last, chat, c, joinedExpanded, ids)
+                        }
                       }
+                    }
                 }
             decided *> armLull(event, chat, c)
           }
@@ -620,7 +643,11 @@ class ChatFallbackService(
         else personNoteLookup(chat.chatType, event.senderId)
       eventMem = bits.eventMemory
       expr <- loadExpressionHabits(chat, currentText, c)
-      facts <- loadPersonaFacts(currentText, c)
+      facts <- loadPersonaFacts(
+        currentText,
+        c,
+        recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
+      )
       jargon <-
         if (c.useJargon)
           ExpressionJargonPool.shared.matchJargonHints(
@@ -667,9 +694,14 @@ class ChatFallbackService(
         redactHistoryImages = visionOn,
         replyRules = c.replyRulesPrompt,
       )
-      user =
-        if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
-        else prompt.user
+      stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
+      user = {
+        val base =
+          if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
+          else prompt.user
+        if (stallHard.isEmpty) base
+        else base + "\n\n" + stallHard
+      }
       richReply = shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
         if (deepThink) c.reflectMaxTokens
@@ -767,7 +799,8 @@ class ChatFallbackService(
           val joined = sent.mkString("\n")
           if (sent.isEmpty) ZIO.unit
           else
-            (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
+            ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
+              (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
               (if (engine.handlesSocialMemory) ZIO.unit
@@ -825,22 +858,41 @@ class ChatFallbackService(
             }
       }
 
-  private def loadPersonaFacts(queryText: String, c: LlmChatConfig): Task[String] =
-    if (c.personaFactsTopK <= 0 || c.embeddingModel.isBlank || queryText.isBlank) ZIO.succeed("")
-    else
-      embedder
-        .embed(queryText)
-        .flatMap { vec =>
-          val lit = PgVectorLiteral.fromFloats(vec)
-          val maxDist = 1.0 - c.personaFactsMinScore
-          PersonaFactsPool.shared.recallByVector(lit, c.personaFactsTopK, maxDist).map { hits =>
-            if (hits.isEmpty) ""
-            else hits.map(f => s"- $f").mkString("\n")
+  private[llm] def loadPersonaFacts(
+    queryText: String,
+    c: LlmChatConfig,
+    recentPlain: Seq[String] = Nil,
+  ): Task[String] = {
+    val inlineBody = ChatFallbackService.formatInlinePersonaFacts(c.personaFactsText)
+    if (
+      c.personaFactsInlineMaxChars > 0 &&
+      inlineBody.nonEmpty &&
+      inlineBody.length <= c.personaFactsInlineMaxChars
+    ) ZIO.succeed(inlineBody)
+    else if (c.personaFactsTopK <= 0 || c.embeddingModel.isBlank) ZIO.succeed("")
+    else {
+      val query =
+        (recentPlain.takeRight(2).map(_.trim).filter(_.nonEmpty) :+ Option(queryText).getOrElse(""))
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .mkString("\n")
+      if (query.isBlank) ZIO.succeed("")
+      else
+        embedder
+          .embed(query)
+          .flatMap { vec =>
+            val lit = PgVectorLiteral.fromFloats(vec)
+            val maxDist = 1.0 - c.personaFactsMinScore
+            PersonaFactsPool.shared.recallByVector(lit, c.personaFactsTopK, maxDist).map { hits =>
+              if (hits.isEmpty) ""
+              else hits.map(f => s"- $f").mkString("\n")
+            }
           }
-        }
-        .catchAll { err =>
-          ZIO.succeed(logDebug(s"详细设定召回失败：${err.getMessage}")).as("")
-        }
+          .catchAll { err =>
+            ZIO.succeed(logDebug(s"详细设定召回失败：${err.getMessage}")).as("")
+          }
+    }
+  }
 
   private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
     if (!c.useExpression) ZIO.succeed("")
@@ -887,6 +939,21 @@ object ChatFallbackService {
   val shared: ChatFallbackService = new ChatFallbackService(
     personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
   )
+
+  /** 与 PersonaFactsSync 相同的切行规则，供短设定常驻注入。 */
+  private[llm] def formatInlinePersonaFacts(raw: String): String =
+    Option(raw)
+      .getOrElse("")
+      .linesIterator
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .filterNot(_.startsWith("#"))
+      .filterNot(line => line.startsWith("【") && line.endsWith("】"))
+      .map(_.take(400))
+      .toSeq
+      .distinct
+      .map(line => s"- $line")
+      .mkString("\n")
 
   /**
    * 认真思考轮追加在 user 末尾：心里可以想透，嘴上仍要像人设短聊。

@@ -89,6 +89,7 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
       dreamContextSize = 12,
       memoryEngine = "mai_bot",
       burstMs = 0L,
+      shortImmediateWaitMs = 0L,
       attentionMs = 0L,
       typingCharsPerSec = 1000.0,
       typingMaxMs = 0,
