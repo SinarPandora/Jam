@@ -1,0 +1,335 @@
+package o.lartifa.jam.llm.memory.topic_card
+
+import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.database.ChatTopicCardRecord
+import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
+import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext}
+import _root_.zio.{Duration, Semaphore, Task, UIO, ZIO}
+
+import java.time.{Instant, LocalDateTime, ZoneId}
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * 单表滚动群话题卡引擎：旁听攒批 + reflect 切题 + 混合召回 / 时间段直查。
+ */
+final class TopicCardMemoryEngine(
+  pool: ChatTopicCardPool = ChatTopicCardPool.shared,
+  embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
+  chatClient: OpenAiChatClient = OpenAiChatClient.shared,
+  buffer: TopicCardBuffer = TopicCardBuffer.shared,
+  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  nowMs: () => Long = () => System.currentTimeMillis(),
+) extends MemoryEngine {
+
+  private val chatLocks: ConcurrentHashMap[String, Semaphore] = new ConcurrentHashMap()
+
+  private def logDebug(msg: String): Unit =
+    Option(JamContext.loggerFactory.get())
+      .map(_.getLogger(classOf[TopicCardMemoryEngine]))
+      .foreach(_.debug(msg))
+
+  private def settings: TopicCardSettings = cfg().topicCard
+
+  def dialogueContextSize: Int = math.max(1, settings.contextSize)
+
+  def loadForPrompt(chat: ChatInfo, event: ChatMessage): Task[MemoryPromptBits] =
+    loadForPrompt(chat, event, recentLines = Nil, currentText = Option(event.message).getOrElse(""))
+
+  override def loadForPrompt(
+    chat: ChatInfo,
+    event: ChatMessage,
+    recentLines: Seq[String],
+    currentText: String,
+  ): Task[MemoryPromptBits] = {
+    val s = settings
+    val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
+    for {
+      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
+      bits <- RecapIntentParser.detect(currentText, now) match {
+        case Some(range) =>
+          pool
+            .listByTimeRange(chat, range.start, range.end, s.recapMaxCards)
+            .map { cards =>
+              val formatted = TopicCardRanker.formatCardsForPrompt(cards, now, s.recapMaxPromptChars)
+              // 保留空态占位，避免 ChatPromptBuilder.optionalBlock 把回顾提示头整块吞掉
+              val body = if (formatted.nonEmpty) formatted else "(该时段暂无话题记录)"
+              MemoryPromptBits(
+                eventMemory = body,
+                eventHeaderOverride = Some(
+                  s"本群${range.label}的话题记录（对方明确要求总结或回顾，请直接根据这些记录自然概括，不要回避或推脱；如果记录为空就如实说没印象）：",
+                ),
+                isRecap = true,
+                recapMaxTokens = Some(s.recapMaxTokens),
+                recapMaxChars = Some(s.recapMaxChars),
+              )
+            }
+            .catchAll { err =>
+              ZIO.succeed(logDebug(s"topic_card 时间段回顾失败：${err.getMessage}")).as(MemoryPromptBits())
+            }
+        case None =>
+          loadSemanticOrLatest(chat, recentLines, currentText, now, s)
+      }
+    } yield bits
+  }
+
+  override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {
+    val chat = ChatInfo(event)
+    val key = chat.serialize
+    val who =
+      event.sender.card.map(_.trim).filter(_.nonEmpty)
+        .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
+        .getOrElse(s"用户${event.senderId}")
+    val line = IncomingLine(
+      messageId = event.messageId,
+      senderId = event.senderId,
+      senderName = who,
+      text = Option(expandedText).getOrElse(""),
+      atMs = nowMs(),
+    )
+    buffer
+      .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
+      .flatMap { flushed =>
+        if (flushed.isEmpty) ZIO.unit
+        else flushBatch(chat, flushed).ignore
+      }
+  }
+
+  def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {
+    val chat = ChatInfo(event)
+    val key = chat.serialize
+    val reply = Option(botReply).map(_.trim).getOrElse("")
+    if (reply.isEmpty) ZIO.unit
+    else {
+      val line = IncomingLine(
+        messageId = event.messageId,
+        senderId = event.selfId,
+        senderName = "你",
+        text = reply,
+        atMs = nowMs(),
+      )
+      buffer
+        .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
+        .flatMap { flushed =>
+          if (flushed.isEmpty) ZIO.unit
+          else flushBatch(chat, flushed).ignore
+        }
+    }
+  }
+
+  private[topic_card] def flushBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = {
+    val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
+    if (usable.isEmpty) ZIO.unit
+    else
+      withChatLock(chat.serialize) {
+        val s = settings
+        val t = nowMs()
+        val since = LocalDateTime
+          .ofInstant(Instant.ofEpochMilli(t - math.max(0L, s.mergeWindowMs)), ZoneId.systemDefault())
+        for {
+          open <- pool
+            .listRecentForMerge(chat, since, s.maxMergeCandidates)
+            .catchAll { err =>
+              ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
+            }
+          actions <- reflectActions(usable, open, t)
+          _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
+        } yield ()
+      }
+  }
+
+  /**
+   * 开口前先冲刷本会话缓冲；后台独立运行写库，只对当前等待加超时，
+   * 避免超时中断把已经 drain 出来的消息直接丢掉。
+   */
+  private[topic_card] def drainAndFlush(chat: ChatInfo, timeoutMs: Long): Task[Unit] =
+    buffer.drain(chat.serialize).flatMap { lines =>
+      if (lines.isEmpty) ZIO.unit
+      else
+        for {
+          fiber <- flushBatch(chat, lines)
+            .catchAll(err => ZIO.succeed(logDebug(s"topic_card 开口前冲刷失败：${err.getMessage}")))
+            .forkDaemon
+          _ <- fiber.await.timeout(Duration.fromMillis(math.max(0L, timeoutMs))).unit
+        } yield ()
+    }
+
+  private def withChatLock[A](chatKey: String)(effect: Task[A]): Task[A] =
+    ZIO
+      .succeed(chatLocks.get(chatKey))
+      .flatMap {
+        case null =>
+          Semaphore.make(1).map { fresh =>
+            val prev = chatLocks.putIfAbsent(chatKey, fresh)
+            if (prev != null) prev else fresh
+          }
+        case existing => ZIO.succeed(existing)
+      }
+      .flatMap(_.withPermit(effect))
+
+  private def reflectActions(
+    batch: List[IncomingLine],
+    open: Seq[ChatTopicCardRecord],
+    t: Long,
+  ): Task[List[TopicCardAction]] = {
+    val c = cfg()
+    if (c.resolvedReflectApiKey.isBlank) {
+      ZIO.succeed(TopicCardReflector.fallbackAction(batch, open, t).toList)
+    } else {
+      val prompt = TopicCardReflector.buildPrompt(batch, open)
+      chatClient
+        .complete(prompt.system, prompt.user, reflect = true)
+        .map { raw =>
+          TopicCardReflector.parseActionsStrict(raw, open.map(_.id).toSet) match {
+            case Some(actions) => actions
+            case None          => TopicCardReflector.fallbackAction(batch, open, t).toList
+          }
+        }
+        .catchAll { err =>
+          ZIO
+            .succeed(logDebug(s"topic_card reflect 失败，降级：${err.getMessage}"))
+            .as(TopicCardReflector.fallbackAction(batch, open, t).toList)
+        }
+    }
+  }
+
+  private def applyAction(
+    chat: ChatInfo,
+    batch: List[IncomingLine],
+    open: Seq[ChatTopicCardRecord],
+    action: TopicCardAction,
+    t: Long,
+  ): Task[Unit] = {
+    val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), ZoneId.systemDefault())
+    val firstMsg = batch.map(_.messageId).filter(_ > 0).minOption.getOrElse(0L)
+    val lastMsg = batch.map(_.messageId).filter(_ > 0).maxOption.getOrElse(0L)
+    action match {
+      case TopicCardAction.CreateCard(title, summary, participants, messageCount) =>
+        for {
+          emb <- embedText(s"$title\n$summary")
+          _ <- pool
+            .insertCard(
+              chat = chat,
+              title = title,
+              summary = summary,
+              participants = participants.mkString("、"),
+              messageCount = messageCount,
+              firstMsgId = firstMsg,
+              lastMsgId = lastMsg,
+              embeddingLiteral = emb,
+              startedAt = now,
+              lastActiveAt = now,
+            )
+            .unit
+        } yield ()
+      case TopicCardAction.UpdateCard(id, title, summary, participants, messageCountDelta) =>
+        val old = open.find(_.id == id)
+        val mergedPeople =
+          (old.map(o => splitPeople(o.participants)).getOrElse(Nil) ++ participants).distinct
+        val mc = old.map(_.messageCount).getOrElse(0) + math.max(1, messageCountDelta)
+        for {
+          emb <- embedText(s"$title\n$summary")
+          _ <- pool
+            .updateCard(
+              chat = chat,
+              id = id,
+              title = title,
+              summary = summary,
+              participants = mergedPeople.mkString("、"),
+              messageCount = mc,
+              lastMsgId = if (lastMsg > 0) lastMsg else old.map(_.lastMsgId).getOrElse(0L),
+              embeddingLiteral = emb,
+              lastActiveAt = now,
+            )
+            .unit
+        } yield ()
+    }
+  }
+
+  private def loadSemanticOrLatest(
+    chat: ChatInfo,
+    recentLines: Seq[String],
+    currentText: String,
+    now: LocalDateTime,
+    s: TopicCardSettings,
+  ): Task[MemoryPromptBits] = {
+    val cleanedRecent = recentLines.map(TopicCardBuffer.cleanForMemory).filter(_.nonEmpty).takeRight(3)
+    val cleanedCurrent = TopicCardBuffer.cleanForMemory(currentText)
+    val queryText = (cleanedRecent :+ cleanedCurrent).filter(_.nonEmpty).mkString("\n").take(800)
+    val fallbackLatest =
+      pool
+        .listLatest(chat, s.recallTopK)
+        .map { cards =>
+          MemoryPromptBits(
+            eventMemory = TopicCardRanker.formatCardsForPrompt(cards, now, s.maxPromptChars),
+          )
+        }
+        .catchAll { err =>
+          ZIO.succeed(logDebug(s"topic_card 取最近卡片失败：${err.getMessage}")).as(MemoryPromptBits())
+        }
+
+    if (queryText.isEmpty || cfg().embeddingModel.isBlank || cfg().resolvedEmbeddingApiKey.isBlank)
+      fallbackLatest
+    else {
+      embedder
+        .embed(queryText)
+        .flatMap { emb =>
+          if (emb.isEmpty) fallbackLatest
+          else {
+            val lit = PgVectorLiteral.fromFloats(emb)
+            val maxDistance = 1.0 - s.minSemanticScore
+            pool
+              .recallByVector(chat, lit, math.max(1, s.recallTopK) * 3, maxDistance)
+              .map { hits =>
+                val candidates = hits.map { h =>
+                  val card = ChatTopicCardRecord(
+                    id = h.id,
+                    chatType = h.chatType,
+                    chatId = h.chatId,
+                    title = h.title,
+                    summary = h.summary,
+                    participants = h.participants,
+                    messageCount = h.messageCount,
+                    firstMsgId = h.firstMsgId,
+                    lastMsgId = h.lastMsgId,
+                    startedAt = h.startedAt,
+                    lastActiveAt = h.lastActiveAt,
+                    updatedAt = h.updatedAt,
+                  )
+                  val sim = 1.0 - h.distance
+                  (card, sim)
+                }
+                val ranked = TopicCardRanker.rank(candidates, now, s).map(_.card)
+                MemoryPromptBits(
+                  eventMemory = TopicCardRanker.formatCardsForPrompt(ranked, now, s.maxPromptChars),
+                )
+              }
+          }
+        }
+        .catchAll { err =>
+          ZIO.succeed(logDebug(s"topic_card 语义召回失败：${err.getMessage}")) *> fallbackLatest
+        }
+    }
+  }
+
+  private def embedText(text: String): Task[Option[String]] = {
+    val c = cfg()
+    if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank) ZIO.succeed(None)
+    else
+      embedder
+        .embed(text.take(800))
+        .map(arr => if (arr.isEmpty) None else Some(PgVectorLiteral.fromFloats(arr)))
+        .catchAll { err =>
+          ZIO.succeed(logDebug(s"topic_card 嵌入失败：${err.getMessage}")).as(None)
+        }
+  }
+
+  private def splitPeople(raw: String): List[String] =
+    Option(raw).getOrElse("").split("[,，、]").iterator.map(_.trim).filter(_.nonEmpty).toList
+}
+
+object TopicCardMemoryEngine {
+  lazy val shared: TopicCardMemoryEngine = new TopicCardMemoryEngine()
+}

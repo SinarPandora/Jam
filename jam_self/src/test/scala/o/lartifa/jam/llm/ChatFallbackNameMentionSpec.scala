@@ -131,6 +131,15 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     out.map(_.length).sum should be <= 30
   }
 
+  "ChatFallbackService.formatPlainReply" should "allow more than 4 lines when maxLines is relaxed for recap" in {
+    val raw = (1 to 6).map(i => s"第${i}件事：大家聊了一会儿话题$i").mkString("\n")
+    val defaultCut = ChatFallbackService.formatPlainReply(raw, maxChars = 450, splitInTwo = false)
+    defaultCut.mkString("\n") should not include "第5件事"
+
+    val recapKeep = ChatFallbackService.formatPlainReply(raw, maxChars = 450, splitInTwo = false, maxLines = 12)
+    recapKeep.mkString("\n") should include("第6件事")
+  }
+
   private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
     LlmChatConfig(
       enabled = true,

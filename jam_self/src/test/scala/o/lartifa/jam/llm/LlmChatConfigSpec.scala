@@ -106,7 +106,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    detail = "high"
         |  }
         |  memory {
-        |    engine = "neuron"
+        |    engine = "topic_card"
         |    mai_bot.gate { cooldown_ms = 5000, max_replies_per_min = 6 }
         |    neuron {
         |      context_size = 10
@@ -118,6 +118,18 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |      recall_top_k = 15
         |      max_active = 4
         |      gate { cooldown_ms = 3000, max_replies_per_min = 7 }
+        |    }
+        |    topic_card {
+        |      context_size = 14
+        |      batch_size = 5
+        |      batch_idle_ms = 12000
+        |      recall_top_k = 4
+        |      min_semantic_score = 0.4
+        |      max_prompt_chars = 900
+        |      recap_max_prompt_chars = 2000
+        |      recap_max_tokens = 400
+        |      recap_max_chars = 500
+        |      gate { cooldown_ms = 9000, max_replies_per_min = 5 }
         |    }
         |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
         |    event { enabled = false, batch_size = 12, batch_ms = 120000, inject_limit = 2, prompt = "记事" }
@@ -189,13 +201,24 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionMaxCount shouldBe 2
     cfg.visionDetail shouldBe "high"
 
-    cfg.memoryEngine shouldBe "neuron"
+    cfg.memoryEngine shouldBe "topic_card"
     cfg.maiBotGate.cooldownMs shouldBe 5000L
     cfg.maiBotGate.maxRepliesPerMin shouldBe 6
     cfg.neuron.contextSize shouldBe 10
     cfg.neuron.newTopicMinScore shouldBe 0.5
     cfg.neuronGate.cooldownMs shouldBe 3000L
     cfg.neuronGate.maxRepliesPerMin shouldBe 7
+    cfg.topicCard.contextSize shouldBe 14
+    cfg.topicCard.batchSize shouldBe 5
+    cfg.topicCard.batchIdleMs shouldBe 12000L
+    cfg.topicCard.recallTopK shouldBe 4
+    cfg.topicCard.minSemanticScore shouldBe 0.4 +- 0.001
+    cfg.topicCard.maxPromptChars shouldBe 900
+    cfg.topicCard.recapMaxPromptChars shouldBe 2000
+    cfg.topicCard.recapMaxTokens shouldBe 400
+    cfg.topicCard.recapMaxChars shouldBe 500
+    cfg.topicCardGate.cooldownMs shouldBe 9000L
+    cfg.topicCardGate.maxRepliesPerMin shouldBe 5
     cfg.autoPersonMemory shouldBe false
     cfg.personMemoryBatchSize shouldBe 10
     cfg.personMemoryBatchMs shouldBe 60000

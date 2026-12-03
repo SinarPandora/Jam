@@ -19,6 +19,12 @@ class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
     MemoryEngines.normalize("NEURON") shouldBe MemoryEngines.Neuron
   }
 
+  it should "recognize topic_card aliases" in {
+    MemoryEngines.normalize("topic_card") shouldBe MemoryEngines.TopicCard
+    MemoryEngines.normalize("topiccard") shouldBe MemoryEngines.TopicCard
+    MemoryEngines.normalize("topic-card") shouldBe MemoryEngines.TopicCard
+  }
+
   "LlmChatConfig.readMemoryEngine" should "default to mai_bot" in {
     LlmChatConfig.readMemoryEngine(ConfigFactory.empty()) shouldBe "mai_bot"
   }
@@ -26,6 +32,11 @@ class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
   it should "read memory.engine" in {
     val conf = ConfigFactory.parseString("""memory { engine = "neuron" }""")
     LlmChatConfig.readMemoryEngine(conf) shouldBe "neuron"
+  }
+
+  it should "read topic_card engine" in {
+    val conf = ConfigFactory.parseString("""memory { engine = "topic_card" }""")
+    LlmChatConfig.readMemoryEngine(conf) shouldBe "topic_card"
   }
 
   "MaiBotMemoryEngine" should "expose dialogueContextSize from config" in {

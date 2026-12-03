@@ -66,41 +66,54 @@ class ChatFallbackService(
       val chat = ChatInfo(event)
       if (!sessionAllowed(chat)) {
         ZIO.succeed(logDebug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
-      } else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
-        // 关看图时不接带图消息，避免模型对着 CQ 瞎猜
-        ZIO.succeed(logDebug("看图已关，跳过带图消息"))
       } else {
-        val immediate = shouldReplyImmediately(event, c)
         val raw = Option(event.message).getOrElse("")
-        val burstKey = SenderBurst.key(chat.serialize, event.senderId)
-        val decided =
-          coordinator.noteHuman(chat.serialize) *>
-            replyGate().noteHumanMessage(chat) *>
-            (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
-             else ZIO.succeed(false)).flatMap {
-              case true =>
-                (if (immediate) bursts.cancel(burstKey) else ZIO.unit) *>
-                  ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
-              case false =>
-                expandReplies(raw).flatMap { text =>
-                  if (immediate)
-                    bursts.cancel(burstKey) *>
-                      runImmediatePath(event, chat, c, text, Set(event.messageId))
-                  else if (c.burstMs <= 0)
-                    judgeThenReply(event, chat, c, text, Set(event.messageId))
-                  else
-                    bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
-                      (pieces, last) =>
-                        val joined = SenderBurst.join(pieces)
-                        val ids = pieces.iterator.map(_.messageId).toSet
-                        expandReplies(joined).flatMap { expanded =>
-                          judgeThenReply(last, chat, c, expanded, ids)
-                        }
-                    }
+        // 旁听先展开一次并复用；即使后续关看图跳过回复 / 门禁静默，有文字也进记忆
+        val handled = expandReplies(raw).flatMap { expanded =>
+          val observe =
+            memoryEngine()
+              .observeIncoming(event, expanded)
+              .catchAll { err =>
+                ZIO.succeed(logDebug(s"记忆旁听失败：${err.getMessage}"))
+              }
+              .forkDaemon
+              .unit
+          if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+            // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
+            observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
+          } else {
+            val immediate = shouldReplyImmediately(event, c)
+            val burstKey = SenderBurst.key(chat.serialize, event.senderId)
+            val decided =
+              observe *>
+                coordinator.noteHuman(chat.serialize) *>
+                replyGate().noteHumanMessage(chat) *>
+                (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
+                 else ZIO.succeed(false)).flatMap {
+                  case true =>
+                    (if (immediate) bursts.cancel(burstKey) else ZIO.unit) *>
+                      ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
+                  case false =>
+                    if (immediate)
+                      bursts.cancel(burstKey) *>
+                        runImmediatePath(event, chat, c, expanded, Set(event.messageId))
+                    else if (c.burstMs <= 0)
+                      judgeThenReply(event, chat, c, expanded, Set(event.messageId))
+                    else
+                      bursts.offer(burstKey, c.burstMs, SenderBurst.Piece(raw, event.messageId), event) {
+                        (pieces, last) =>
+                          val joined = SenderBurst.join(pieces)
+                          val ids = pieces.iterator.map(_.messageId).toSet
+                          expandReplies(joined).flatMap { joinedExpanded =>
+                            judgeThenReply(last, chat, c, joinedExpanded, ids)
+                          }
+                      }
                 }
-            }
+            decided *> armLull(event, chat, c)
+          }
+        }
         // Die / NoClassDefFoundError 等不会进 catchAll；缺类时旧逻辑会整段静默
-        (decided *> armLull(event, chat, c)).catchAllCause { cause =>
+        handled.catchAllCause { cause =>
           ZIO.succeed(logWarning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}"))
         }
       }
@@ -563,12 +576,21 @@ class ChatFallbackService(
       // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
       history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
       note <- personNoteLookup(chat.chatType, event.senderId)
-      bits <- engine.loadForPrompt(chat, event)
-      eventMem = bits.eventMemory
       dropIds = excludeIds + event.messageId
       hist = ChatPromptBuilder
         .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
         .take(ctxSize)
+      visionOn = LlmVisionGate.isEnabled
+      justSaid =
+        if (visionOn) ChatCurrentImages.redactCqImages(currentText)
+        else currentText
+      // hist 是最新在前的倒序，取最近 3 条反转为时间正序且始终去掉图片 CQ 码供向量检索
+      recentLines = hist
+        .take(3)
+        .reverse
+        .map(r => ChatPromptBuilder.formatRecord(r, event.selfId, redactImages = true))
+      bits <- engine.loadForPrompt(chat, event, recentLines = recentLines, currentText = justSaid)
+      eventMem = bits.eventMemory
       expr <- loadExpressionHabits(chat, currentText, c)
       facts <- loadPersonaFacts(currentText, c)
       jargon <-
@@ -580,7 +602,6 @@ class ChatFallbackService(
         else ZIO.succeed("")
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
-      visionOn = LlmVisionGate.isEnabled
       imageTexts = ChatFallbackService.visionImageTexts(
         visionOn = visionOn,
         replyScoped = replyScopedVision,
@@ -595,9 +616,6 @@ class ChatFallbackService(
           c.visionMaxCount,
         )
       hasVision = images.nonEmpty
-      justSaid =
-        if (visionOn) ChatCurrentImages.redactCqImages(currentText)
-        else currentText
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
         history = hist,
@@ -608,6 +626,8 @@ class ChatFallbackService(
         jargonHints = jargon,
         focusContext = focus,
         eventMemory = eventMem,
+        eventHeaderOverride = bits.eventHeaderOverride,
+        recapMode = bits.isRecap,
         personaFacts = facts,
         webSearch = searchOn,
         vision = hasVision,
@@ -620,7 +640,7 @@ class ChatFallbackService(
         if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
         else prompt.user
       richReply = shouldReplyImmediately(event, c) || hasVision
-      tokenBudget =
+      baseTokenBudget =
         if (deepThink) c.reflectMaxTokens
         else
           ChatFallbackService.tokenBudget(
@@ -628,10 +648,14 @@ class ChatFallbackService(
             rich = richReply,
             webSearch = searchOn,
           )
+      tokenBudget =
+        bits.recapMaxTokens.map(n => math.max(baseTokenBudget, n)).getOrElse(baseTokenBudget)
       // 思考档生成可以长，说出来仍按富文本字数上限收，避免说明文刷屏（大白饭问题）
-      charBudget =
+      baseCharBudget =
         if (deepThink || richReply || searchOn) c.maxCharsRich
         else c.maxChars
+      charBudget =
+        bits.recapMaxChars.map(n => math.max(baseCharBudget, n)).getOrElse(baseCharBudget)
       reply <- client.complete(
         prompt.system,
         user,
@@ -641,10 +665,11 @@ class ChatFallbackService(
         imageDetail = c.visionDetail,
         deepThink = deepThink,
       )
+      maxLines = if (bits.isRecap) 12 else 4
       parts =
         if (deepThink)
-          ChatFallbackService.formatDeepThinkReply(reply, charBudget, c.splitReplyInTwo)
-        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo)
+          ChatFallbackService.formatDeepThinkReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
+        else ChatFallbackService.formatPlainReply(reply, charBudget, c.splitReplyInTwo, maxLines = maxLines)
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- pickEmoji(cleaned, c)
@@ -834,8 +859,9 @@ object ChatFallbackService {
     splitInTwo: Boolean,
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
+    maxLines: Int = 4,
   ): List[String] =
-    formatPlainReply(ReplyBubbles.stripThinking(raw), maxChars, splitInTwo, mergeProb, nextDouble)
+    formatPlainReply(ReplyBubbles.stripThinking(raw), maxChars, splitInTwo, mergeProb, nextDouble, maxLines)
 
   /**
    * 消息里点到角色名（character.name）时，与 @机器人 一样视为点名。
@@ -854,6 +880,7 @@ object ChatFallbackService {
     splitInTwo: Boolean,
     mergeProb: Double = ReplyBubbles.DefaultMergeAdjacentProb,
     nextDouble: () => Double = () => scala.util.Random.nextDouble(),
+    maxLines: Int = 4,
   ): List[String] = {
     val body =
       Option(raw)
@@ -861,7 +888,7 @@ object ChatFallbackService {
         .linesIterator
         .map(_.trim)
         .filter(_.nonEmpty)
-        .take(4)
+        .take(math.max(1, maxLines))
         .mkString("\n")
     val one = ReplyBubbles.clipAtSentence(body, maxChars)
     if (one.isEmpty) Nil

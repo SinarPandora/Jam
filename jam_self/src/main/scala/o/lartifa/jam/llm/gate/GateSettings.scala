@@ -11,4 +11,5 @@ final case class GateSettings(
 object GateSettings {
   val MaiBotDefault: GateSettings = GateSettings(silenceHumanMsgs = 6, useNeuronRelevance = false)
   val NeuronDefault: GateSettings = GateSettings(silenceHumanMsgs = 8, useNeuronRelevance = true)
+  val TopicCardDefault: GateSettings = GateSettings(silenceHumanMsgs = 8, useNeuronRelevance = false)
 }

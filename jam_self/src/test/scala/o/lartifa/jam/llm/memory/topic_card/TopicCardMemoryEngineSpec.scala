@@ -1,0 +1,365 @@
+package o.lartifa.jam.llm.memory.topic_card
+
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import o.lartifa.jam.cool.qq.CoolQQLoader
+import o.lartifa.jam.database.ChatTopicCardHit
+import o.lartifa.jam.llm.memory.MemoryPromptBits
+import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
+import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext}
+import org.scalatest.BeforeAndAfterAll
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.blocks.sql.zio.TransactorZIO
+import _root_.zio.{Duration, Runtime, Task, Unsafe, ZIO}
+
+import java.time.{LocalDateTime, ZoneId}
+import java.util.UUID
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
+import zio.blocks.sql.*
+
+class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
+
+  override def beforeAll(): Unit = {
+    if (JamContext.loggerFactory.get() == null) {
+      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
+    }
+  }
+
+  private def run[A](task: Task[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
+    }
+
+  private def baseCfg(
+    topic: TopicCardSettings = TopicCardSettings(batchSize = 4, drainTimeoutMs = 500L),
+    embeddingModel: String = "",
+  ): LlmChatConfig =
+    LlmChatConfig(
+      enabled = true,
+      baseUrl = "http://localhost",
+      apiKey = "sk-test",
+      model = "m",
+      persona = "测试人设",
+      contextSize = 8,
+      temperature = 0.5,
+      timeoutMs = 5000,
+      maxTokens = 64,
+      debounceMs = 0,
+      replyFrequency = 100,
+      immediateOnAt = true,
+      immediateOnPrivate = true,
+      useExpression = false,
+      useJargon = false,
+      expressionSampleSize = 0,
+      appendEmoji = false,
+      focusGroups = Nil,
+      focusContextSize = 0,
+      focusCoplan = false,
+      embeddingModel = embeddingModel,
+      useVectorExpression = false,
+      useVectorEmoji = false,
+      vectorMinScore = 0.35,
+      autoLearnJargon = false,
+      visionMaxBytes = 0,
+      visionMaxSide = 0,
+      visionMaxCount = 0,
+      visionDetail = "low",
+      autoPersonMemory = false,
+      personMemoryBatchSize = 6,
+      personMemoryBatchMs = 0,
+      autoEventMemory = false,
+      eventMemoryBatchSize = 8,
+      eventMemoryBatchMs = 0,
+      eventMemoryInjectLimit = 0,
+      autoDream = false,
+      dreamContextSize = 12,
+      memoryEngine = "topic_card",
+      topicCard = topic,
+      reflectApiKey = "sk-reflect",
+    )
+
+  private def withEngine[A](
+    reflectTask: => Task[String],
+    now: LocalDateTime,
+    topic: TopicCardSettings = TopicCardSettings(batchSize = 4, drainTimeoutMs = 500L),
+    embeddingModel: String = "",
+    embedderOverride: Option[OpenAiEmbeddingClient] = None,
+    poolFactory: TransactorZIO => ChatTopicCardPool = xa => new ChatTopicCardPool(xa),
+  )(body: (TopicCardMemoryEngine, ChatTopicCardPool, ChatInfo) => A): A = {
+    Class.forName("org.h2.Driver")
+    val cfg = new HikariConfig()
+    cfg.setJdbcUrl(
+      s"jdbc:h2:mem:jam-tc-engine-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+    )
+    cfg.setDriverClassName("org.h2.Driver")
+    cfg.setMaximumPoolSize(2)
+    val ds = new HikariDataSource(cfg)
+    try {
+      val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
+      run(xa.connect {
+        sql"""
+          CREATE TABLE chat_topic_cards (
+            id BIGSERIAL PRIMARY KEY,
+            chat_type VARCHAR NOT NULL,
+            chat_id BIGINT NOT NULL,
+            title VARCHAR(120) NOT NULL,
+            summary TEXT NOT NULL,
+            participants TEXT NOT NULL DEFAULT '',
+            message_count INT NOT NULL DEFAULT 1,
+            first_msg_id BIGINT NOT NULL DEFAULT 0,
+            last_msg_id BIGINT NOT NULL DEFAULT 0,
+            started_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            last_active_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        """.update
+      })
+      val pool = poolFactory(xa)
+      val chat = ChatInfo("group", 88L)
+      val clock = new AtomicLong(now.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli)
+      val appCfg = baseCfg(topic = topic, embeddingModel = embeddingModel)
+      val stubChat = new OpenAiChatClient(() => appCfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int] = None,
+          webSearch: Boolean = false,
+          images: List[String] = Nil,
+          imageDetail: String = "low",
+          reflect: Boolean = false,
+          deepThink: Boolean = false,
+        ): Task[String] = reflectTask
+      }
+      val buffer = run(TopicCardBuffer.make(new ChatDebouncer()))
+      val engine = new TopicCardMemoryEngine(
+        pool = pool,
+        embedder = embedderOverride.getOrElse(new OpenAiEmbeddingClient(() => appCfg)),
+        chatClient = stubChat,
+        buffer = buffer,
+        cfg = () => appCfg,
+        nowMs = () => clock.get(),
+      )
+      body(engine, pool, chat)
+    } finally ds.close()
+  }
+
+  private def groupMsg(id: Long, text: String, sender: Long, groupId: Long): GroupMessage =
+    GroupMessage(
+      postType = "message",
+      messageType = "group",
+      messageId = id,
+      senderId = sender,
+      selfId = 9L,
+      time = 1L,
+      message = text,
+      rawMessage = text,
+      font = 0L,
+      subType = None,
+      groupId = groupId,
+      sender = SenderInfo(sender, nickname = Some(s"用户$sender")),
+      outbound = null.asInstanceOf[OutboundGateway],
+    )
+
+  "TopicCardMemoryEngine" should "observeIncoming until batchSize, skip water words, and split topics via reflect" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 0)
+    val json =
+      """[
+        |  {"op":"create","title":"绝区零","summary":"大家在聊新活动","participants":["用户1","用户2"],"message_count":2},
+        |  {"op":"create","title":"拔电源","summary":"有人在开玩笑","participants":["用户3"],"message_count":2}
+        |]""".stripMargin
+    withEngine(ZIO.succeed(json), now, topic = TopicCardSettings(batchSize = 3, batchIdleMs = 60_000L)) {
+      (engine, pool, chat) =>
+        // 水词和纯表情包不应计入批次
+        run(engine.observeIncoming(groupMsg(1, "哈哈", 1L, chat.chatId), "哈哈"))
+        run(engine.observeIncoming(groupMsg(2, "[CQ:image,file=a.jpg]", 1L, chat.chatId), "[CQ:image,file=a.jpg]"))
+        run(pool.listLatest(chat, 10)) shouldBe empty
+
+        // 连续 3 条有效发言，Bot 全程沉默，第 3 条满批自动触发 reflect 写库
+        run(engine.observeIncoming(groupMsg(3, "绝区零新活动来了", 1L, chat.chatId), "绝区零新活动来了"))
+        run(engine.observeIncoming(groupMsg(4, "我也想打新活动", 2L, chat.chatId), "我也想打新活动"))
+        run(pool.listLatest(chat, 10)) shouldBe empty
+
+        run(engine.observeIncoming(groupMsg(5, "别拔电源啊开玩笑的", 3L, chat.chatId), "别拔电源啊开玩笑的"))
+        val cards = run(pool.listLatest(chat, 10))
+        cards.map(_.title).toSet shouldBe Set("绝区零", "拔电源")
+
+        val bits = run(
+          engine.loadForPrompt(
+            chat,
+            groupMsg(99, "绝区零好玩吗", 1L, chat.chatId),
+            recentLines = Seq("用户1：绝区零新活动来了"),
+            currentText = "绝区零好玩吗",
+          ),
+        )
+        bits.isRecap shouldBe false
+        bits.eventMemory should include("绝区零")
+    }
+  }
+
+  it should "not create fallback card when reflect explicitly returns [] for water chat" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 0)
+    withEngine(ZIO.succeed("[]"), now, topic = TopicCardSettings(batchSize = 2, batchIdleMs = 60_000L)) {
+      (engine, pool, chat) =>
+        run(engine.observeIncoming(groupMsg(1, "我路过一下", 1L, chat.chatId), "我路过一下"))
+        run(engine.observeIncoming(groupMsg(2, "我也路过一下", 2L, chat.chatId), "我也路过一下"))
+        run(pool.listLatest(chat, 10)) shouldBe empty
+    }
+  }
+
+  it should "recall by vector, clean image CQ from query, and rerank with recency" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 0)
+    val seenQuery = new AtomicReference[String]("")
+    val stubEmbedder = new OpenAiEmbeddingClient(() => baseCfg(embeddingModel = "bge-m3")) {
+      override def embed(text: String): Task[Array[Float]] = {
+        seenQuery.set(text)
+        ZIO.succeed(Array(1.0f, 0.0f, 0.0f))
+      }
+    }
+    val fakePoolFactory: TransactorZIO => ChatTopicCardPool = xa =>
+      new ChatTopicCardPool(xa) {
+        override def recallByVector(
+          chat: ChatInfo,
+          queryLiteral: String,
+          limit: Int,
+          maxDistance: Double,
+        ): Task[Seq[ChatTopicCardHit]] =
+          ZIO.succeed(
+            Seq(
+              ChatTopicCardHit(
+                id = 1L,
+                chatType = chat.chatType,
+                chatId = chat.chatId,
+                title = "三天前旧话题",
+                summary = "旧内容",
+                participants = "甲",
+                messageCount = 2,
+                firstMsgId = 1L,
+                lastMsgId = 2L,
+                startedAt = now.minusHours(72),
+                lastActiveAt = now.minusHours(72),
+                updatedAt = now.minusHours(72),
+                distance = 0.12, // sim = 0.88
+              ),
+              ChatTopicCardHit(
+                id = 2L,
+                chatType = chat.chatType,
+                chatId = chat.chatId,
+                title = "刚才绝区零",
+                summary = "大家刚聊完新图",
+                participants = "乙",
+                messageCount = 5,
+                firstMsgId = 3L,
+                lastMsgId = 7L,
+                startedAt = now.minusMinutes(30),
+                lastActiveAt = now.minusMinutes(10),
+                updatedAt = now.minusMinutes(10),
+                distance = 0.20, // sim = 0.80，但新鲜度高应排第一
+              ),
+            ),
+          )
+      }
+
+    withEngine(
+      ZIO.succeed("[]"),
+      now,
+      topic = TopicCardSettings(recallTopK = 1, minSemanticScore = 0.32),
+      embeddingModel = "bge-m3",
+      embedderOverride = Some(stubEmbedder),
+      poolFactory = fakePoolFactory,
+    ) { (engine, _, chat) =>
+      val bits = run(
+        engine.loadForPrompt(
+          chat,
+          groupMsg(10, "绝区零[CQ:image,file=x.png]好玩吗", 1L, chat.chatId),
+          recentLines = Seq("用户1：旧消息", "用户2：最新消息[CQ:image,file=y.png]"),
+          currentText = "绝区零[CQ:image,file=x.png]好玩吗",
+        ),
+      )
+      seenQuery.get() should not include "[CQ:image"
+      seenQuery.get() should include("最新消息")
+      bits.eventMemory should include("刚才绝区零")
+      bits.eventMemory should not include "三天前旧话题"
+    }
+  }
+
+  it should "detect noon recap and return relaxed prompt bits" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 30)
+    withEngine(ZIO.succeed("[]"), now) { (engine, pool, chat) =>
+      val noon = LocalDateTime.of(2026, 12, 2, 12, 10)
+      run(
+        pool.insertCard(
+          chat = chat,
+          title = "中午闲聊",
+          summary = "中午聊了午饭和绝区零",
+          participants = "甲、乙",
+          messageCount = 4,
+          firstMsgId = 1L,
+          lastMsgId = 4L,
+          embeddingLiteral = None,
+          startedAt = noon.minusMinutes(20),
+          lastActiveAt = noon,
+        ),
+      )
+      val bits: MemoryPromptBits = run(
+        engine.loadForPrompt(
+          chat,
+          groupMsg(100, "总结一下今天中午大家都说了什么", 1L, chat.chatId),
+          recentLines = Nil,
+          currentText = "总结一下今天中午大家都说了什么",
+        ),
+      )
+      bits.isRecap shouldBe true
+      bits.eventHeaderOverride.isDefined shouldBe true
+      bits.eventHeaderOverride.get should include("今天中午")
+      bits.recapMaxTokens shouldBe Some(360)
+      bits.recapMaxChars shouldBe Some(450)
+      bits.eventMemory should include("中午闲聊")
+    }
+  }
+
+  it should "keep recap header in prompt even when no cards exist in the requested time range" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 30)
+    withEngine(ZIO.succeed("[]"), now) { (engine, _, chat) =>
+      val msg = groupMsg(101, "总结一下今天中午大家都说了什么", 1L, chat.chatId)
+      val bits = run(engine.loadForPrompt(chat, msg, recentLines = Nil, currentText = msg.message))
+      bits.isRecap shouldBe true
+      bits.eventMemory should include("暂无话题记录")
+
+      val built = ChatPromptBuilder.build(
+        persona = "人设",
+        history = Nil,
+        current = msg,
+        botSelfId = 9L,
+        eventMemory = bits.eventMemory,
+        eventHeaderOverride = bits.eventHeaderOverride,
+        recapMode = bits.isRecap,
+      )
+      built.system should include("今天中午")
+      built.system should include("如实说没印象")
+      built.system should include("暂无话题记录")
+    }
+  }
+
+  it should "not drop buffered messages when drainAndFlush times out before reflect finishes" in {
+    val now = LocalDateTime.of(2026, 12, 2, 15, 30)
+    val slowReflect =
+      ZIO.sleep(Duration.fromMillis(180)) *>
+        ZIO.succeed("""[{"op":"create","title":"慢速话题","summary":"超时后依然落库","participants":["用户1"],"message_count":1}]""")
+    withEngine(
+      slowReflect,
+      now,
+      topic = TopicCardSettings(batchSize = 8, batchIdleMs = 60_000L, drainTimeoutMs = 30L),
+    ) { (engine, pool, chat) =>
+      run(engine.observeIncoming(groupMsg(200, "这是一条待冲刷的有效话题消息", 1L, chat.chatId), "这是一条待冲刷的有效话题消息"))
+      // 30ms 超时先返回，不阻塞回复
+      run(engine.drainAndFlush(chat, timeoutMs = 30L))
+      // 后台 fiber 不应被中断，稍等后卡片仍应落库
+      run(ZIO.sleep(Duration.fromMillis(350)))
+      val cards = run(pool.listLatest(chat, 10))
+      cards.map(_.title) should contain("慢速话题")
+    }
+  }
+}
