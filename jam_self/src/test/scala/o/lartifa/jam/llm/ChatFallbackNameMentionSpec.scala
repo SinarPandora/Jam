@@ -119,6 +119,16 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ) shouldBe List("？")
   }
 
+  it should "keep tiny multi bubbles when softJunkGuard is off" in {
+    ChatFallbackService.formatPlainReply(
+      "毛，毛，毛肚",
+      maxChars = 60,
+      splitInTwo = true,
+      mergeProb = 0.0,
+      softJunkGuard = false,
+    ) shouldBe List("毛", "毛", "毛肚")
+  }
+
   "ChatFallbackService.formatDeepThinkReply" should "strip thinking then apply plain reply caps" in {
     val essay =
       "<think>长篇推理不要发出去</think>" +
