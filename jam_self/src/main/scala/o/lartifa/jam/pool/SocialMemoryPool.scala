@@ -11,6 +11,7 @@ import o.lartifa.jam.llm.memory.social.{
   SocialAliasCodec,
   SocialAliasFactRules,
   SocialDelta,
+  SocialFactConsolidator,
   SocialFactDraft,
   SocialKinds,
   SocialPendingDelta,
@@ -728,10 +729,19 @@ class SocialMemoryPool(
           if (blocked && source != SocialKinds.SourceMaster) ZIO.unit
           else
             listActiveFactsRaw(qqId).flatMap { existing =>
-              val hit = existing.find { f =>
+              val normContent = normalizeForDedupe(content)
+              val draftBucket = SocialFactConsolidator.normalizeBucket(draft.scope, draft.sourceChat)
+              val sameBucketHit = existing.find { f =>
                 SocialKinds.normalizeKind(f.kind) == kind &&
-                normalizeForDedupe(f.content) == normalizeForDedupe(content)
+                normalizeForDedupe(f.content) == normContent &&
+                SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat) == draftBucket
               }
+              val globalHit = existing.find { f =>
+                SocialKinds.normalizeKind(f.kind) == kind &&
+                normalizeForDedupe(f.content) == normContent &&
+                SocialKinds.normalizeScope(f.scope) == SocialKinds.ScopeGlobal
+              }
+              val hit = sameBucketHit.orElse(globalHit)
               hit match {
                 case Some(old)
                     if SocialKinds.normalizeSource(old.source) == SocialKinds.SourceMaster &&
@@ -744,12 +754,13 @@ class SocialMemoryPool(
                       SocialKinds.SourceMaster
                     else source
                   val status = SocialKinds.StatusActive
+                  val oldIsGlobal = SocialKinds.normalizeScope(old.scope) == SocialKinds.ScopeGlobal
                   val scope =
-                    if (keepSource == SocialKinds.SourceMaster) SocialKinds.ScopeGlobal
+                    if (keepSource == SocialKinds.SourceMaster || oldIsGlobal) SocialKinds.ScopeGlobal
                     else SocialKinds.normalizeScope(draft.scope)
                   val sourceChat =
                     if (scope == SocialKinds.ScopeGlobal) ""
-                    else Option(draft.sourceChat).map(_.trim).getOrElse(old.sourceChat)
+                    else Option(draft.sourceChat).map(_.trim).filter(_.nonEmpty).getOrElse(old.sourceChat)
                   transactor
                     .connect {
                       sql"""
@@ -999,35 +1010,163 @@ class SocialMemoryPool(
         }.unit
       } yield ()
 
-  /** 夜间：折叠同一人下内容高度重复的自动印象。 */
+  /**
+   * 夜间规则折叠：
+   * 1) 本群非 impression 的 auto 条目若已被全局同 kind 条目重复/包含，收起本群保留全局
+   * 2) 同一 (kind, scope, source_chat) 桶内去重与短包含折叠
+   * 淘汰行直接删除，不写成 suppressed，以免污染禁写回关键词表。
+   */
   def collapseNearDuplicateAutoFacts(qqId: Long): Task[Int] =
-    listActiveFactsRaw(qqId).flatMap { facts =>
-      val autos =
-        facts.filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
-      val groups = autos.groupBy(f => SocialKinds.normalizeKind(f.kind) -> normalizeForDedupe(f.content))
-      val dropped = groups.values.flatMap { gs =>
-        if (gs.sizeIs <= 1) Nil
-        else gs.sortBy(_.id).drop(1)
-      }.toList
-      val now = LocalDateTime.now()
-      val status = SocialKinds.StatusSuppressed
-      val until = now.plus(7, ChronoUnit.DAYS)
+    listActiveFactsRaw(qqId).flatMap { rawFacts =>
+      val usable = rawFacts.filterNot(SocialFactConsolidator.isInternalLock)
+      val globalNormsByKind: Map[String, List[String]] =
+        usable
+          .filter(f => SocialKinds.normalizeScope(f.scope) == SocialKinds.ScopeGlobal)
+          .groupBy(f => SocialKinds.normalizeKind(f.kind))
+          .view
+          .mapValues(_.map(f => normalizeForDedupe(f.content)).filter(_.nonEmpty))
+          .toMap
+
+      val dropIds = scala.collection.mutable.LinkedHashSet.empty[Long]
+
+      // 1) 本群 address/preference 被全局同 kind 覆盖 → 收起本群留全局
+      usable.foreach { f =>
+        val kind = SocialKinds.normalizeKind(f.kind)
+        val isAuto = SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto
+        val isChat = SocialKinds.normalizeScope(f.scope) == SocialKinds.ScopeChat
+        if (isAuto && isChat && kind != SocialKinds.Impression) {
+          val norm = normalizeForDedupe(f.content)
+          val globals = globalNormsByKind.getOrElse(kind, Nil)
+          val covered = globals.exists { g =>
+            g == norm || (norm.length >= 4 && g.contains(norm))
+          }
+          if (covered) dropIds.add(f.id)
+        }
+      }
+
+      // 2) 同 (kind, scope, sourceChat) 桶内去重与短包含折叠
+      val remaining = usable.filterNot(f => dropIds.contains(f.id))
+      val byBucket =
+        remaining.groupBy { f =>
+          (SocialKinds.normalizeKind(f.kind), SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat))
+        }
+      byBucket.values.foreach { bucketFacts =>
+        val (masters, autos) =
+          bucketFacts.partition(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster)
+        val masterNorms = masters.map(f => normalizeForDedupe(f.content)).filter(_.nonEmpty)
+
+        // 先收起被同桶 master 重复/包含的 auto
+        val afterMaster = autos.filter { a =>
+          val norm = normalizeForDedupe(a.content)
+          val dupMaster = masterNorms.exists(m => m == norm || (norm.length >= 4 && m.contains(norm)))
+          if (dupMaster) { dropIds.add(a.id); false }
+          else true
+        }
+
+        // 同桶完全去噪相同的 auto：留最新确认/最新 id
+        val uniqAutos =
+          afterMaster
+            .groupBy(a => normalizeForDedupe(a.content))
+            .values
+            .flatMap { gs =>
+              val sorted = gs.sortBy { f =>
+                (
+                  f.lastConfirmedAt.toEpochSecond(java.time.ZoneOffset.UTC),
+                  f.lastConfirmedAt.getNano,
+                  f.id,
+                )
+              }.reverse
+              sorted.drop(1).foreach(f => dropIds.add(f.id))
+              sorted.headOption
+            }
+            .toList
+
+        // 同桶长句包含短句（短句 >= 6 去噪字符）→ 收起短句
+        val byLenDesc = uniqAutos.sortBy(f => (-normalizeForDedupe(f.content).length, -f.id))
+        byLenDesc.foreach { short =>
+          val sn = normalizeForDedupe(short.content)
+          if (sn.length >= 6 && !dropIds.contains(short.id)) {
+            val subsumed = byLenDesc.exists { long =>
+              long.id != short.id && !dropIds.contains(long.id) && {
+                val ln = normalizeForDedupe(long.content)
+                ln.length > sn.length && ln.contains(sn)
+              }
+            }
+            if (subsumed) dropIds.add(short.id)
+          }
+        }
+      }
+
+      val ids = dropIds.toList
       ZIO
-        .foreachDiscard(dropped) { f =>
-          val id = f.id
+        .foreachDiscard(ids) { id =>
           transactor
             .connect {
               sql"""
-                UPDATE social_profile_facts
-                SET status = $status,
-                    suppress_until = $until,
-                    updated_at = $now
-                WHERE id = $id
+                DELETE FROM social_profile_facts
+                WHERE id = $id AND qq_id = $qqId
               """.update
             }
             .unit
         }
-        .as(dropped.size)
+        .as(ids.size)
+    }
+
+  /** 读取单人全部活跃事实（不含内部称呼锁定标记），供夜间按桶整理使用。 */
+  def listActiveFactsForConsolidation(qqId: Long): Task[List[SocialProfileFactRecord]] =
+    listActiveFactsRaw(qqId).map(_.filterNot(SocialFactConsolidator.isInternalLock))
+
+  /**
+   * 仅替换指定 (scope, sourceChat) 桶里已确认待替换的 auto 条目；
+   * 绝对不碰 master、其他桶、或并发新插入的行。
+   */
+  def replaceBucketAutoFacts(
+    qqId: Long,
+    bucket: SocialFactConsolidator.BucketKey,
+    expectedReplacedIds: List[Long],
+    newDrafts: List[SocialFactDraft],
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Unit] =
+    if (qqId <= 0 || expectedReplacedIds.isEmpty) ZIO.unit
+    else {
+      val autoSource = SocialKinds.SourceAuto
+      val bucketScope = SocialKinds.normalizeScope(bucket.scope)
+      val bucketChat = if (bucketScope == SocialKinds.ScopeGlobal) "" else bucket.sourceChat
+      val activeStatus = SocialKinds.StatusActive
+      for {
+        _ <- ZIO.foreachDiscard(expectedReplacedIds.distinct) { id =>
+          transactor
+            .connect {
+              sql"""
+                DELETE FROM social_profile_facts
+                WHERE id = $id
+                  AND qq_id = $qqId
+                  AND source = $autoSource
+                  AND scope = $bucketScope
+              """.update
+            }
+            .unit
+        }
+        _ <- ZIO.foreachDiscard(newDrafts) { d =>
+          val kind = SocialKinds.normalizeKind(d.kind)
+          val content = Option(d.content).map(_.trim.take(200)).getOrElse("")
+          if (content.isEmpty) ZIO.unit
+          else
+            transactor
+              .connect {
+                sql"""
+                  INSERT INTO social_profile_facts (
+                    qq_id, kind, content, source, status, suppress_until,
+                    last_confirmed_at, updated_at, scope, source_chat
+                  ) VALUES (
+                    $qqId, $kind, $content, $autoSource, $activeStatus, NULL,
+                    $now, $now, $bucketScope, $bucketChat
+                  )
+                """.update
+              }
+              .unit
+        }
+      } yield ()
     }
 
   def collapseAllNearDuplicateAutoFacts(): Task[Int] =
