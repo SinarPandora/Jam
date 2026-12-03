@@ -575,7 +575,6 @@ class ChatFallbackService(
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
       history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
-      note <- personNoteLookup(chat.chatType, event.senderId)
       dropIds = excludeIds + event.messageId
       hist = ChatPromptBuilder
         .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
@@ -589,7 +588,16 @@ class ChatFallbackService(
         .take(3)
         .reverse
         .map(r => ChatPromptBuilder.formatRecord(r, event.selfId, redactImages = true))
-      bits <- engine.loadForPrompt(chat, event, recentLines = recentLines, currentText = justSaid)
+      bits <- engine.loadForPrompt(
+        chat,
+        event,
+        recentLines = recentLines,
+        currentText = justSaid,
+        history = hist,
+      )
+      note <-
+        if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
+        else personNoteLookup(chat.chatType, event.senderId)
       eventMem = bits.eventMemory
       expr <- loadExpressionHabits(chat, currentText, c)
       facts <- loadPersonaFacts(currentText, c)
@@ -622,6 +630,7 @@ class ChatFallbackService(
         current = event,
         botSelfId = event.selfId,
         personNote = note,
+        personHeaderOverride = bits.socialHeaderOverride,
         expressionHabits = expr,
         jargonHints = jargon,
         focusContext = focus,
@@ -726,10 +735,12 @@ class ChatFallbackService(
             (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
-              observePersonMemory(event, justSaid, joined)
-                .catchAll { err =>
-                  ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
-                } *>
+              (if (engine.handlesSocialMemory) ZIO.unit
+               else
+                 observePersonMemory(event, justSaid, joined)
+                   .catchAll { err =>
+                     ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
+                   }) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>

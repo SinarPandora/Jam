@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
+import o.lartifa.jam.llm.memory.social.SocialSettings
+
 import java.time.LocalDateTime
 
 /** topic_card 引擎配置（安全默认值）。 */
@@ -20,6 +22,7 @@ final case class TopicCardSettings(
   recapMaxTokens: Int = 360,
   recapMaxChars: Int = 450,
   drainTimeoutMs: Long = 4_000L,
+  social: SocialSettings = SocialSettings(),
 )
 
 final case class IncomingLine(

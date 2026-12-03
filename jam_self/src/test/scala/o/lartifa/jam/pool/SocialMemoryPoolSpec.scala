@@ -1,0 +1,200 @@
+package o.lartifa.jam.pool
+
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import o.lartifa.jam.llm.memory.social.{
+  SocialDelta,
+  SocialFactDraft,
+  SocialKinds,
+  SocialProfileDelta,
+  SocialRelationDelta,
+  SocialSettings,
+}
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.blocks.sql.zio.TransactorZIO
+import zio.blocks.sql.SqlDialect
+import _root_.zio.{Runtime, Task, Unsafe}
+
+import java.time.LocalDateTime
+import java.util.UUID
+
+class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
+
+  private def run[A](task: Task[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
+    }
+
+  private def withPool[A](body: SocialMemoryPool => A): A = {
+    Class.forName("org.h2.Driver")
+    val cfg = new HikariConfig()
+    cfg.setJdbcUrl(
+      s"jdbc:h2:mem:jam-social-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+    )
+    cfg.setDriverClassName("org.h2.Driver")
+    cfg.setMaximumPoolSize(2)
+    val ds = new HikariDataSource(cfg)
+    try {
+      val conn = ds.getConnection
+      try {
+        val st = conn.createStatement()
+        st.execute(
+          """CREATE TABLE social_profiles (
+            |  qq_id BIGINT PRIMARY KEY,
+            |  preferred_name VARCHAR(80) DEFAULT '' NOT NULL,
+            |  aliases TEXT DEFAULT '' NOT NULL,
+            |  familiarity INT DEFAULT 10 NOT NULL,
+            |  affinity INT DEFAULT 0 NOT NULL,
+            |  stance VARCHAR(160) DEFAULT '' NOT NULL,
+            |  stance_source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  interaction_count INT DEFAULT 0 NOT NULL,
+            |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_profile_facts (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  qq_id BIGINT NOT NULL,
+            |  kind VARCHAR(16) DEFAULT 'preference' NOT NULL,
+            |  content TEXT DEFAULT '' NOT NULL,
+            |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  status VARCHAR(16) DEFAULT 'active' NOT NULL,
+            |  suppress_until TIMESTAMP,
+            |  last_confirmed_at TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP NOT NULL
+            |)""".stripMargin,
+        )
+        st.execute(
+          """CREATE TABLE social_relations (
+            |  id BIGSERIAL PRIMARY KEY,
+            |  user_a BIGINT NOT NULL,
+            |  user_b BIGINT NOT NULL,
+            |  relation VARCHAR(200) DEFAULT '' NOT NULL,
+            |  evidence_count INT DEFAULT 1 NOT NULL,
+            |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
+            |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
+            |)""".stripMargin,
+        )
+        st.close()
+      } finally conn.close()
+      val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
+      body(new SocialMemoryPool(xa))
+    } finally ds.close()
+  }
+
+  "SocialMemoryPool" should "touch speaker and merge observed names into aliases" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 10, 0)
+    run(pool.touchSpeaker(101L, "真葱", now))
+    val first = run(pool.getProfile(101L)).get
+    first.preferredName shouldBe "真葱"
+    first.aliases should include("真葱")
+    first.interactionCount shouldBe 1
+    first.familiarity shouldBe 10
+
+    run(pool.touchSpeaker(101L, "葱葱", now.plusMinutes(1)))
+    val second = run(pool.getProfile(101L)).get
+    second.preferredName shouldBe "真葱"
+    second.aliases should include("葱葱")
+    second.interactionCount shouldBe 2
+  }
+
+  it should "normalize relation pairs and require evidence for auto recall" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 11, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(SocialRelationDelta(202L, 101L, "常一起聊游戏")),
+        ),
+        settings,
+        now,
+      ),
+    )
+    val once = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    once shouldBe empty
+
+    val raw = run(pool.listRelationsFor(101L))
+    raw should have size 1
+    raw.head.userA shouldBe 101L
+    raw.head.userB shouldBe 202L
+    raw.head.evidenceCount shouldBe 1
+
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(SocialRelationDelta(101L, 202L, "常一起聊游戏")),
+        ),
+        settings,
+        now.plusMinutes(2),
+      ),
+    )
+    val twice = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    twice.map(_.relation) shouldBe List("常一起聊游戏")
+    twice.head.evidenceCount shouldBe 2
+  }
+
+  it should "honor suppress window against auto fact rewrite" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 12, 0)
+    val settings = SocialSettings(suppressTtlDays = 30)
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 303L,
+              facts = List(SocialFactDraft(303L, SocialKinds.Preference, "喜欢香菜")),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(pool.listActiveFactsFor(303L)).map(_.content) shouldBe List("喜欢香菜")
+
+    run(pool.suppressByKeyword(303L, "香菜", settings.suppressTtlDays, now))
+    run(pool.listActiveFactsFor(303L)) shouldBe empty
+
+    val suppressions = run(pool.listActiveSuppressionTerms(Seq(303L), now.plusDays(1)))
+    suppressions(303L).exists(_.contains("香菜")) shouldBe true
+
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 303L,
+              facts = List(SocialFactDraft(303L, SocialKinds.Preference, "喜欢香菜")),
+            ),
+          ),
+        ),
+        settings,
+        now.plusDays(1),
+      ),
+    )
+    run(pool.listActiveFactsFor(303L)) shouldBe empty
+  }
+
+  it should "lock master stance against auto overwrite" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 13, 0)
+    run(pool.setMasterStance(404L, "主人定的口吻"))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(qqId = 404L, stance = Some("模型想改的口吻"), familiarityDelta = 3),
+          ),
+        ),
+        SocialSettings(),
+        now,
+      ),
+    )
+    val p = run(pool.getProfile(404L)).get
+    p.stance shouldBe "主人定的口吻"
+    p.stanceSource shouldBe SocialKinds.SourceMaster
+    p.familiarity shouldBe 13
+  }
+}

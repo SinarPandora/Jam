@@ -6,6 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
+import o.lartifa.jam.llm.memory.social.SocialSettings
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 
 import java.nio.charset.StandardCharsets
@@ -532,6 +533,24 @@ object LlmChatConfig extends Reloadable {
       recapMaxTokens = math.max(16, n.getIntOrElse("recap_max_tokens", d.recapMaxTokens)),
       recapMaxChars = math.max(16, n.getIntOrElse("recap_max_chars", d.recapMaxChars)),
       drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
+      social = readSocialSettings(n),
+    )
+  }
+
+  private def readSocialSettings(topicCardConf: Config): SocialSettings = {
+    val d = SocialSettings()
+    val n = sub(topicCardConf, "social")
+    SocialSettings(
+      enabled = n.getBooleanOrElse("enabled", d.enabled),
+      maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
+      maxMentionedPeople = math.max(0, n.getIntOrElse("max_mentioned_people", d.maxMentionedPeople)),
+      maxRelations = math.max(0, n.getIntOrElse("max_relations", d.maxRelations)),
+      relationMinEvidence = math.max(1, n.getIntOrElse("relation_min_evidence", d.relationMinEvidence)),
+      maxFamiliarityStep = math.max(0, n.getIntOrElse("max_familiarity_step", d.maxFamiliarityStep)),
+      maxAffinityStep = math.max(0, n.getIntOrElse("max_affinity_step", d.maxAffinityStep)),
+      suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
+      aliasMatchTopN = math.max(1, n.getIntOrElse("alias_match_top_n", d.aliasMatchTopN)),
+      topicFallbackCards = math.max(0, n.getIntOrElse("topic_fallback_cards", d.topicFallbackCards)),
     )
   }
 

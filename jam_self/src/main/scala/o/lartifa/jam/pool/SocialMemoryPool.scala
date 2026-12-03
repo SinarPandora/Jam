@@ -1,0 +1,671 @@
+package o.lartifa.jam.pool
+
+import o.lartifa.jam.database.{
+  BlocksSql,
+  SocialProfileFactRecord,
+  SocialProfileRecord,
+  SocialRelationRecord,
+}
+import o.lartifa.jam.llm.memory.social.{
+  SocialAliasCodec,
+  SocialDelta,
+  SocialFactDraft,
+  SocialKinds,
+  SocialProfileDelta,
+  SocialRelationDelta,
+  SocialSettings,
+}
+import zio.blocks.sql.zio.TransactorZIO
+import _root_.zio.{Task, ZIO}
+
+import java.time.LocalDateTime
+import java.time.temporal.ChronoUnit
+import zio.blocks.sql.*
+
+/**
+ * B 区社交记忆持久层：跨群人物卡、印象条目与两两关系。
+ */
+class SocialMemoryPool(
+  transactor: TransactorZIO = BlocksSql.sharedTransactor,
+) {
+
+  def getProfile(qqId: Long): Task[Option[SocialProfileRecord]] =
+    if (qqId <= 0) ZIO.succeed(None)
+    else
+      transactor
+        .connect {
+          sql"""
+            SELECT qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                   interaction_count, last_seen_at, updated_at
+            FROM social_profiles
+            WHERE qq_id = $qqId
+            LIMIT 1
+          """.query[SocialProfileRecord]
+        }
+        .map(_.headOption)
+
+  def getProfiles(qqIds: Iterable[Long]): Task[Map[Long, SocialProfileRecord]] = {
+    val ids = qqIds.iterator.filter(_ > 0).toList.distinct
+    if (ids.isEmpty) ZIO.succeed(Map.empty)
+    else
+      ZIO
+        .foreach(ids)(id => getProfile(id).map(_.map(id -> _)))
+        .map(_.flatten.toMap)
+  }
+
+  def listActiveFacts(qqIds: Iterable[Long]): Task[Map[Long, List[SocialProfileFactRecord]]] = {
+    val ids = qqIds.iterator.filter(_ > 0).toList.distinct
+    if (ids.isEmpty) ZIO.succeed(Map.empty)
+    else
+      ZIO
+        .foreach(ids) { id =>
+          listActiveFactsFor(id).map(id -> _)
+        }
+        .map(_.toMap)
+  }
+
+  def listActiveFactsFor(qqId: Long): Task[List[SocialProfileFactRecord]] =
+    if (qqId <= 0) ZIO.succeed(Nil)
+    else {
+      val status = SocialKinds.StatusActive
+      transactor
+        .connect {
+          sql"""
+            SELECT id, qq_id, kind, content, source, status, suppress_until,
+                   last_confirmed_at, updated_at
+            FROM social_profile_facts
+            WHERE qq_id = $qqId AND status = $status
+            ORDER BY id ASC
+          """.query[SocialProfileFactRecord]
+        }
+        .map(_.toList)
+    }
+
+  def listActiveSuppressionTerms(
+    qqIds: Iterable[Long],
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Map[Long, List[String]]] = {
+    val ids = qqIds.iterator.filter(_ > 0).toList.distinct
+    if (ids.isEmpty) ZIO.succeed(Map.empty)
+    else
+      ZIO
+        .foreach(ids) { id =>
+          listSuppressionsFor(id, now).map(id -> _)
+        }
+        .map(_.toMap)
+  }
+
+  private def listSuppressionsFor(qqId: Long, now: LocalDateTime): Task[List[String]] = {
+    val status = SocialKinds.StatusSuppressed
+    transactor
+      .connect {
+        sql"""
+          SELECT id, qq_id, kind, content, source, status, suppress_until,
+                 last_confirmed_at, updated_at
+          FROM social_profile_facts
+          WHERE qq_id = $qqId
+            AND status = $status
+            AND (suppress_until IS NULL OR suppress_until > $now)
+          ORDER BY id ASC
+        """.query[SocialProfileFactRecord]
+      }
+      .map(_.iterator.map(_.content.trim).filter(_.nonEmpty).toList)
+  }
+
+  def listRecentProfilesForAliasMatch(limit: Int): Task[List[SocialProfileRecord]] = {
+    val n = math.max(0, limit)
+    if (n == 0) ZIO.succeed(Nil)
+    else {
+      val lim = SqlLiteral(n.toString)
+      transactor
+        .connect {
+          sql"""
+            SELECT qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                   interaction_count, last_seen_at, updated_at
+            FROM social_profiles
+            ORDER BY last_seen_at DESC, qq_id DESC
+            LIMIT $lim
+          """.query[SocialProfileRecord]
+        }
+        .map(_.toList)
+    }
+  }
+
+  def listRelationsAmong(
+    qqIds: Iterable[Long],
+    minEvidence: Int,
+  ): Task[List[SocialRelationRecord]] = {
+    val ids = qqIds.iterator.filter(_ > 0).toList.distinct
+    if (ids.sizeIs < 2) ZIO.succeed(Nil)
+    else {
+      val minEv = math.max(1, minEvidence)
+      ZIO
+        .foreach(ids)(listRelationsFor)
+        .map { nested =>
+          nested.flatten
+            .groupBy(_.id)
+            .values
+            .map(_.head)
+            .filter { r =>
+              ids.contains(r.userA) && ids.contains(r.userB) &&
+                (SocialKinds.normalizeSource(r.source) == SocialKinds.SourceMaster ||
+                  r.evidenceCount >= minEv)
+            }
+            .toList
+            .sortBy(_.id)
+        }
+    }
+  }
+
+  def listRelationsFor(qqId: Long): Task[List[SocialRelationRecord]] =
+    if (qqId <= 0) ZIO.succeed(Nil)
+    else listRelationsTouching(qqId)
+
+  private def listRelationsTouching(qqId: Long): Task[List[SocialRelationRecord]] =
+    transactor
+      .connect {
+        sql"""
+          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+          FROM social_relations
+          WHERE user_a = $qqId OR user_b = $qqId
+          ORDER BY id ASC
+        """.query[SocialRelationRecord]
+      }
+      .map(_.toList)
+
+  /** 实时触达：新建或更新名片 / 互动计数 / 最近现身时间。 */
+  def touchSpeaker(
+    qqId: Long,
+    observedName: String,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Unit] = {
+    if (qqId <= 0) ZIO.unit
+    else {
+      val name = Option(observedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+      getProfile(qqId).flatMap {
+        case None =>
+          val aliases = if (name.isEmpty) "" else SocialAliasCodec.encode(List(name))
+          val preferred = name.take(80)
+          val fam = 10
+          val aff = 0
+          val stance = ""
+          val source = SocialKinds.SourceAuto
+          val count = 1
+          transactor
+            .connect {
+              sql"""
+                INSERT INTO social_profiles (
+                  qq_id, preferred_name, aliases, familiarity, affinity, stance, stance_source,
+                  interaction_count, last_seen_at, updated_at
+                ) VALUES (
+                  $qqId, $preferred, $aliases, $fam, $aff, $stance, $source,
+                  $count, $now, $now
+                )
+              """.update
+            }
+            .unit
+        case Some(old) =>
+          val mergedAliases = SocialAliasCodec.merge(old.aliases, Option(name).filter(_.nonEmpty))
+          val preferred =
+            if (old.preferredName.trim.nonEmpty) old.preferredName
+            else name.take(80)
+          val count = old.interactionCount + 1
+          transactor
+            .connect {
+              sql"""
+                UPDATE social_profiles
+                SET preferred_name = $preferred,
+                    aliases = $mergedAliases,
+                    interaction_count = $count,
+                    last_seen_at = $now,
+                    updated_at = $now
+                WHERE qq_id = $qqId
+              """.update
+            }
+            .unit
+      }
+    }
+  }
+
+  def applyDelta(
+    delta: SocialDelta,
+    settings: SocialSettings,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Unit] =
+    for {
+      _ <- ZIO.foreachDiscard(delta.profiles)(applyProfileDelta(_, settings, now))
+      _ <- ZIO.foreachDiscard(delta.relations)(applyRelationDelta(_, now))
+    } yield ()
+
+  private def applyProfileDelta(
+    d: SocialProfileDelta,
+    settings: SocialSettings,
+    now: LocalDateTime,
+  ): Task[Unit] =
+    if (d.qqId <= 0) ZIO.unit
+    else {
+      val seedName = d.preferredName.getOrElse("").trim
+      for {
+        _ <- touchSpeaker(d.qqId, seedName, now)
+        oldOpt <- getProfile(d.qqId)
+        _ <- oldOpt match {
+          case None => ZIO.unit
+          case Some(old) =>
+            val famStep = math.max(0, settings.maxFamiliarityStep)
+            val affStep = math.max(0, settings.maxAffinityStep)
+            val famDelta = math.max(-famStep, math.min(famStep, d.familiarityDelta))
+            val affDelta = math.max(-affStep, math.min(affStep, d.affinityDelta))
+            val familiarity = math.max(0, math.min(100, old.familiarity + famDelta))
+            val affinity = math.max(-50, math.min(50, old.affinity + affDelta))
+            val preferred =
+              d.preferredName.map(_.trim.take(80)).filter(_.nonEmpty).getOrElse(old.preferredName)
+            val aliases = SocialAliasCodec.merge(old.aliases, d.addAliases ++ d.preferredName.toList)
+            val lockedMaster =
+              SocialKinds.normalizeSource(old.stanceSource) == SocialKinds.SourceMaster
+            val stance =
+              if (lockedMaster) old.stance
+              else
+                d.stance.map(_.trim.take(160)).filter(_.nonEmpty).getOrElse(old.stance)
+            val stanceSource =
+              if (lockedMaster) old.stanceSource else SocialKinds.SourceAuto
+            val qqId = d.qqId
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_profiles
+                  SET preferred_name = $preferred,
+                      aliases = $aliases,
+                      familiarity = $familiarity,
+                      affinity = $affinity,
+                      stance = $stance,
+                      stance_source = $stanceSource,
+                      last_seen_at = $now,
+                      updated_at = $now
+                  WHERE qq_id = $qqId
+                """.update
+              }
+              .unit
+        }
+        _ <- ZIO.foreachDiscard(d.facts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
+      } yield ()
+    }
+
+  private def applyRelationDelta(
+    d: SocialRelationDelta,
+    now: LocalDateTime,
+  ): Task[Unit] = {
+    val rawA = d.userA
+    val rawB = d.userB
+    val relation = Option(d.relation).map(_.trim.take(200)).getOrElse("")
+    if (rawA <= 0 || rawB <= 0 || rawA == rawB || relation.isEmpty) ZIO.unit
+    else {
+      val userA = math.min(rawA, rawB)
+      val userB = math.max(rawA, rawB)
+      val source = SocialKinds.normalizeSource(d.source)
+      findRelation(userA, userB).flatMap {
+        case None =>
+          val evidence = 1
+          transactor
+            .connect {
+              sql"""
+                INSERT INTO social_relations (
+                  user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+                ) VALUES (
+                  $userA, $userB, $relation, $evidence, $source, $now, $now
+                )
+              """.update
+            }
+            .unit
+        case Some(old) =>
+          if (SocialKinds.normalizeSource(old.source) == SocialKinds.SourceMaster &&
+            source != SocialKinds.SourceMaster
+          ) {
+            // 主人锁定的关系边：自动路径只刷新时间、加印证，不改文案
+            val evidence = old.evidenceCount + 1
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_relations
+                  SET evidence_count = $evidence,
+                      last_seen_at = $now,
+                      updated_at = $now
+                  WHERE user_a = $userA AND user_b = $userB
+                """.update
+              }
+              .unit
+          } else {
+            val evidence = old.evidenceCount + 1
+            val src =
+              if (source == SocialKinds.SourceMaster) SocialKinds.SourceMaster else old.source
+            val text =
+              if (source == SocialKinds.SourceMaster || old.relation.trim.isEmpty) relation
+              else old.relation
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_relations
+                  SET relation = $text,
+                      evidence_count = $evidence,
+                      source = $src,
+                      last_seen_at = $now,
+                      updated_at = $now
+                  WHERE user_a = $userA AND user_b = $userB
+                """.update
+              }
+              .unit
+          }
+      }
+    }
+  }
+
+  private def findRelation(userA: Long, userB: Long): Task[Option[SocialRelationRecord]] =
+    transactor
+      .connect {
+        sql"""
+          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+          FROM social_relations
+          WHERE user_a = $userA AND user_b = $userB
+          LIMIT 1
+        """.query[SocialRelationRecord]
+      }
+      .map(_.headOption)
+
+  private def upsertFact(
+    draft: SocialFactDraft,
+    settings: SocialSettings,
+    now: LocalDateTime,
+  ): Task[Unit] = {
+    val qqId = draft.qqId
+    val content = Option(draft.content).map(_.trim.take(200)).getOrElse("")
+    if (qqId <= 0 || content.isEmpty) ZIO.unit
+    else if (draft.suppress) suppressByKeyword(qqId, content, settings.suppressTtlDays, now).unit
+    else {
+      val kind = SocialKinds.normalizeKind(draft.kind)
+      val source = SocialKinds.normalizeSource(draft.source)
+      for {
+        needles <- listSuppressionsFor(qqId, now)
+        blocked = needles.exists(n => content.contains(n) || n.contains(content.take(20)))
+        _ <-
+          if (blocked && source != SocialKinds.SourceMaster) ZIO.unit
+          else
+            listActiveFactsFor(qqId).flatMap { existing =>
+              val hit = existing.find { f =>
+                SocialKinds.normalizeKind(f.kind) == kind &&
+                normalizeForDedupe(f.content) == normalizeForDedupe(content)
+              }
+              hit match {
+                case Some(old)
+                    if SocialKinds.normalizeSource(old.source) == SocialKinds.SourceMaster &&
+                      source != SocialKinds.SourceMaster =>
+                  ZIO.unit
+                case Some(old) =>
+                  val id = old.id
+                  val keepSource =
+                    if (SocialKinds.normalizeSource(old.source) == SocialKinds.SourceMaster)
+                      SocialKinds.SourceMaster
+                    else source
+                  val status = SocialKinds.StatusActive
+                  transactor
+                    .connect {
+                      sql"""
+                        UPDATE social_profile_facts
+                        SET content = $content,
+                            kind = $kind,
+                            source = $keepSource,
+                            status = $status,
+                            suppress_until = NULL,
+                            last_confirmed_at = $now,
+                            updated_at = $now
+                        WHERE id = $id
+                      """.update
+                    }
+                    .unit
+                case None =>
+                  val status = SocialKinds.StatusActive
+                  transactor
+                    .connect {
+                      sql"""
+                        INSERT INTO social_profile_facts (
+                          qq_id, kind, content, source, status, suppress_until,
+                          last_confirmed_at, updated_at
+                        ) VALUES (
+                          $qqId, $kind, $content, $source, $status, NULL,
+                          $now, $now
+                        )
+                      """.update
+                    }
+                    .unit
+              }
+            }
+      } yield ()
+    }
+  }
+
+  def addMasterFact(qqId: Long, content: String, kindHint: String = ""): Task[Unit] = {
+    val text = Option(content).map(_.trim.take(200)).getOrElse("")
+    if (qqId <= 0 || text.isEmpty) ZIO.unit
+    else {
+      val kind =
+        if (kindHint.trim.nonEmpty) SocialKinds.normalizeKind(kindHint)
+        else guessKind(text)
+      val now = LocalDateTime.now()
+      val draft = SocialFactDraft(qqId, kind, text, SocialKinds.SourceMaster)
+      for {
+        _ <- touchSpeaker(qqId, "", now)
+        _ <- upsertFact(draft, SocialSettings(), now)
+      } yield ()
+    }
+  }
+
+  def setMasterStance(qqId: Long, stance: String): Task[Unit] = {
+    val text = Option(stance).map(_.trim.take(160)).getOrElse("")
+    if (qqId <= 0 || text.isEmpty) ZIO.unit
+    else {
+      val now = LocalDateTime.now()
+      val source = SocialKinds.SourceMaster
+      for {
+        _ <- touchSpeaker(qqId, "", now)
+        _ <- transactor
+          .connect {
+            sql"""
+              UPDATE social_profiles
+              SET stance = $text,
+                  stance_source = $source,
+                  updated_at = $now
+              WHERE qq_id = $qqId
+            """.update
+          }
+          .unit
+      } yield ()
+    }
+  }
+
+  def setPreferredName(qqId: Long, name: String): Task[Unit] = {
+    val text = Option(name).map(_.trim.take(80)).getOrElse("")
+    if (qqId <= 0 || text.isEmpty) ZIO.unit
+    else {
+      val now = LocalDateTime.now()
+      for {
+        _ <- touchSpeaker(qqId, text, now)
+        _ <- getProfile(qqId).flatMap {
+          case None => ZIO.unit
+          case Some(old) =>
+            val aliases = SocialAliasCodec.merge(old.aliases, List(text))
+            transactor
+              .connect {
+                sql"""
+                  UPDATE social_profiles
+                  SET preferred_name = $text,
+                      aliases = $aliases,
+                      updated_at = $now
+                  WHERE qq_id = $qqId
+                """.update
+              }
+              .unit
+        }
+      } yield ()
+    }
+  }
+
+  def upsertMasterRelation(userA: Long, userB: Long, relation: String): Task[Unit] =
+    applyRelationDelta(
+      SocialRelationDelta(userA, userB, relation, SocialKinds.SourceMaster),
+      LocalDateTime.now(),
+    )
+
+  def deleteRelation(userA: Long, userB: Long): Task[Boolean] = {
+    if (userA <= 0 || userB <= 0 || userA == userB) ZIO.succeed(false)
+    else {
+      val a = math.min(userA, userB)
+      val b = math.max(userA, userB)
+      transactor
+        .connect {
+          sql"""
+            DELETE FROM social_relations
+            WHERE user_a = $a AND user_b = $b
+          """.update
+        }
+        .map(_ > 0)
+    }
+  }
+
+  def suppressByKeyword(
+    qqId: Long,
+    keyword: String,
+    ttlDays: Int,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[List[String]] = {
+    val key = Option(keyword).map(_.trim).getOrElse("")
+    if (qqId <= 0 || key.isEmpty) ZIO.succeed(Nil)
+    else {
+      val days = math.max(1, ttlDays)
+      val until = now.plus(days.toLong, ChronoUnit.DAYS)
+      for {
+        facts <- listActiveFactsFor(qqId)
+        hit = facts.filter(f => f.content.contains(key))
+        status = SocialKinds.StatusSuppressed
+        _ <- ZIO.foreachDiscard(hit) { f =>
+          val id = f.id
+          transactor
+            .connect {
+              sql"""
+                UPDATE social_profile_facts
+                SET status = $status,
+                    suppress_until = $until,
+                    updated_at = $now
+                WHERE id = $id
+              """.update
+            }
+            .unit
+        }
+        _ <-
+          if (hit.nonEmpty) ZIO.unit
+          else {
+            val kind = SocialKinds.Preference
+            val source = SocialKinds.SourceMaster
+            val content = key.take(200)
+            transactor
+              .connect {
+                sql"""
+                  INSERT INTO social_profile_facts (
+                    qq_id, kind, content, source, status, suppress_until,
+                    last_confirmed_at, updated_at
+                  ) VALUES (
+                    $qqId, $kind, $content, $source, $status, $until,
+                    $now, $now
+                  )
+                """.update
+              }
+              .unit
+          }
+      } yield hit.map(_.content)
+    }
+  }
+
+  def clearPerson(qqId: Long): Task[Unit] =
+    if (qqId <= 0) ZIO.unit
+    else
+      for {
+        _ <- transactor.connect {
+          sql"DELETE FROM social_profile_facts WHERE qq_id = $qqId".update
+        }.unit
+        _ <- transactor.connect {
+          sql"DELETE FROM social_profiles WHERE qq_id = $qqId".update
+        }.unit
+        _ <- transactor.connect {
+          sql"""
+            DELETE FROM social_relations
+            WHERE user_a = $qqId OR user_b = $qqId
+          """.update
+        }.unit
+      } yield ()
+
+  /** 夜间：折叠同一人下内容高度重复的自动印象。 */
+  def collapseNearDuplicateAutoFacts(qqId: Long): Task[Int] =
+    listActiveFactsFor(qqId).flatMap { facts =>
+      val autos =
+        facts.filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
+      val groups = autos.groupBy(f => SocialKinds.normalizeKind(f.kind) -> normalizeForDedupe(f.content))
+      val dropped = groups.values.flatMap { gs =>
+        if (gs.sizeIs <= 1) Nil
+        else gs.sortBy(_.id).drop(1)
+      }.toList
+      val now = LocalDateTime.now()
+      val status = SocialKinds.StatusSuppressed
+      val until = now.plus(7, ChronoUnit.DAYS)
+      ZIO
+        .foreachDiscard(dropped) { f =>
+          val id = f.id
+          transactor
+            .connect {
+              sql"""
+                UPDATE social_profile_facts
+                SET status = $status,
+                    suppress_until = $until,
+                    updated_at = $now
+                WHERE id = $id
+              """.update
+            }
+            .unit
+        }
+        .as(dropped.size)
+    }
+
+  def collapseAllNearDuplicateAutoFacts(): Task[Int] =
+    listRecentProfilesForAliasMatch(5000).flatMap { profiles =>
+      ZIO
+        .foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
+          collapseNearDuplicateAutoFacts(qqId).map(acc + _)
+        }
+    }
+
+  def expireOldSuppressions(now: LocalDateTime = LocalDateTime.now()): Task[Int] = {
+    val status = SocialKinds.StatusSuppressed
+    transactor
+      .connect {
+        sql"""
+          DELETE FROM social_profile_facts
+          WHERE status = $status
+            AND suppress_until IS NOT NULL
+            AND suppress_until <= $now
+        """.update
+      }
+  }
+
+  private def guessKind(content: String): String = {
+    val t = content.trim
+    if (
+      t.contains("称呼") || t.contains("叫") || t.contains("姐姐") || t.contains("哥哥") ||
+        t.contains("主人") || t.startsWith("称")
+    ) SocialKinds.Address
+    else if (t.contains("觉得") || t.contains("印象") || t.contains("人设")) SocialKinds.Impression
+    else SocialKinds.Preference
+  }
+
+  private def normalizeForDedupe(raw: String): String =
+    Option(raw).getOrElse("").replaceAll("\\s+", "").toLowerCase
+}
+
+object SocialMemoryPool {
+  lazy val shared: SocialMemoryPool = new SocialMemoryPool()
+}

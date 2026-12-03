@@ -1,12 +1,13 @@
 package o.lartifa.jam.llm.memory
 
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import zio.{Task, ZIO}
 
 /**
  * 闲聊「会话工作记忆」引擎端口：互斥可替换（mai_bot | neuron | topic_card）。
- * 人物笔记 / 做梦不在此端口内。
+ * 人物笔记 / 做梦不在此端口内；topic_card 可额外声明 handlesSocialMemory。
  */
 trait MemoryEngine {
 
@@ -27,11 +28,26 @@ trait MemoryEngine {
   ): Task[MemoryPromptBits] =
     loadForPrompt(chat, event)
 
+  /**
+   * 带消息历史的召回（topic_card 社交座位图用；默认忽略 history）。
+   */
+  def loadForPrompt(
+    chat: ChatInfo,
+    event: ChatMessage,
+    recentLines: Seq[String],
+    currentText: String,
+    history: Seq[MessageRecord],
+  ): Task[MemoryPromptBits] =
+    loadForPrompt(chat, event, recentLines, currentText)
+
   /** 回复发出后观察（攒批摘要 / 神经元激活 / 话题卡缓冲等） */
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit]
 
   /** 旁听入站（默认空实现；topic_card 用于攒批写话题卡） */
   def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = ZIO.unit
+
+  /** true 时 ChatFallback 不再读写旧 person_note，改用 bits.socialMemory */
+  def handlesSocialMemory: Boolean = false
 }
 
 final case class MemoryPromptBits(
@@ -40,4 +56,6 @@ final case class MemoryPromptBits(
   isRecap: Boolean = false,
   recapMaxTokens: Option[Int] = None,
   recapMaxChars: Option[Int] = None,
+  socialMemory: Option[String] = None,
+  socialHeaderOverride: Option[String] = None,
 )

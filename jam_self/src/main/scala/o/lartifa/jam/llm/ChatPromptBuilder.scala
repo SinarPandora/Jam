@@ -58,6 +58,7 @@ object ChatPromptBuilder {
     current: ChatMessage,
     botSelfId: Long,
     personNote: Option[String] = None,
+    personHeaderOverride: Option[String] = None,
     expressionHabits: String = "",
     jargonHints: String = "",
     focusContext: String = "",
@@ -73,8 +74,12 @@ object ChatPromptBuilder {
     replyRules: String = DefaultRules,
     clockHint: String = ClockHint.line(),
   ): BuiltPrompt = {
+    val personHeader = personHeaderOverride
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：")
     val noteBlock = optionalBlock(
-      "关于当前说话的人（仅作静默背景参考，没聊到不要主动翻旧账）：",
+      personHeader,
       personNote.getOrElse(""),
     )
     val eventHeader = eventHeaderOverride

@@ -4,6 +4,7 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.ChatTopicCardHit
 import o.lartifa.jam.llm.memory.MemoryPromptBits
+import o.lartifa.jam.llm.memory.social.{SocialMemoryService, SocialSettings}
 import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
@@ -33,8 +34,20 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
+  private def quietTopic(
+    batchSize: Int = 4,
+    drainTimeoutMs: Long = 500L,
+    batchIdleMs: Long = 25_000L,
+  ): TopicCardSettings =
+    TopicCardSettings(
+      batchSize = batchSize,
+      drainTimeoutMs = drainTimeoutMs,
+      batchIdleMs = batchIdleMs,
+      social = SocialSettings(enabled = false),
+    )
+
   private def baseCfg(
-    topic: TopicCardSettings = TopicCardSettings(batchSize = 4, drainTimeoutMs = 500L),
+    topic: TopicCardSettings = quietTopic(),
     embeddingModel: String = "",
   ): LlmChatConfig =
     LlmChatConfig(
@@ -84,7 +97,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
   private def withEngine[A](
     reflectTask: => Task[String],
     now: LocalDateTime,
-    topic: TopicCardSettings = TopicCardSettings(batchSize = 4, drainTimeoutMs = 500L),
+    topic: TopicCardSettings = quietTopic(),
     embeddingModel: String = "",
     embedderOverride: Option[OpenAiEmbeddingClient] = None,
     poolFactory: TransactorZIO => ChatTopicCardPool = xa => new ChatTopicCardPool(xa),
@@ -134,11 +147,19 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         ): Task[String] = reflectTask
       }
       val buffer = run(TopicCardBuffer.make(new ChatDebouncer()))
+      // 单测默认关掉社交；仍注入同一 cfg，避免走到未初始化的 LlmChatConfig.config
+      val socialSvc = new SocialMemoryService(
+        topicPool = pool,
+        chatClient = stubChat,
+        cfg = () => appCfg,
+        nowMs = () => clock.get(),
+      )
       val engine = new TopicCardMemoryEngine(
         pool = pool,
         embedder = embedderOverride.getOrElse(new OpenAiEmbeddingClient(() => appCfg)),
         chatClient = stubChat,
         buffer = buffer,
+        social = socialSvc,
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
@@ -170,7 +191,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         |  {"op":"create","title":"绝区零","summary":"大家在聊新活动","participants":["用户1","用户2"],"message_count":2},
         |  {"op":"create","title":"拔电源","summary":"有人在开玩笑","participants":["用户3"],"message_count":2}
         |]""".stripMargin
-    withEngine(ZIO.succeed(json), now, topic = TopicCardSettings(batchSize = 3, batchIdleMs = 60_000L)) {
+    withEngine(ZIO.succeed(json), now, topic = quietTopic(batchSize = 3, batchIdleMs = 60_000L)) {
       (engine, pool, chat) =>
         // 水词和纯表情包不应计入批次
         run(engine.observeIncoming(groupMsg(1, "哈哈", 1L, chat.chatId), "哈哈"))
@@ -201,7 +222,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
 
   it should "not create fallback card when reflect explicitly returns [] for water chat" in {
     val now = LocalDateTime.of(2026, 12, 2, 15, 0)
-    withEngine(ZIO.succeed("[]"), now, topic = TopicCardSettings(batchSize = 2, batchIdleMs = 60_000L)) {
+    withEngine(ZIO.succeed("[]"), now, topic = quietTopic(batchSize = 2, batchIdleMs = 60_000L)) {
       (engine, pool, chat) =>
         run(engine.observeIncoming(groupMsg(1, "我路过一下", 1L, chat.chatId), "我路过一下"))
         run(engine.observeIncoming(groupMsg(2, "我也路过一下", 2L, chat.chatId), "我也路过一下"))
@@ -265,7 +286,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     withEngine(
       ZIO.succeed("[]"),
       now,
-      topic = TopicCardSettings(recallTopK = 1, minSemanticScore = 0.32),
+      topic = quietTopic().copy(recallTopK = 1, minSemanticScore = 0.32),
       embeddingModel = "bge-m3",
       embedderOverride = Some(stubEmbedder),
       poolFactory = fakePoolFactory,
@@ -351,7 +372,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     withEngine(
       slowReflect,
       now,
-      topic = TopicCardSettings(batchSize = 8, batchIdleMs = 60_000L, drainTimeoutMs = 30L),
+      topic = quietTopic(batchSize = 8, batchIdleMs = 60_000L, drainTimeoutMs = 30L),
     ) { (engine, pool, chat) =>
       run(engine.observeIncoming(groupMsg(200, "这是一条待冲刷的有效话题消息", 1L, chat.chatId), "这是一条待冲刷的有效话题消息"))
       // 30ms 超时先返回，不阻塞回复
