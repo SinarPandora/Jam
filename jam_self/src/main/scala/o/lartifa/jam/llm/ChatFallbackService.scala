@@ -1057,6 +1057,18 @@ object ChatFallbackService {
     else Option(message).exists(_.contains(name))
   }
 
+  /**
+   * 去前导空白后，角色名是否在消息首位（「艾尔菲斯，…」算直接叫她）。
+   */
+  def startsWithCharacterName(message: String, characterName: String): Boolean = {
+    val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+    if (name.isEmpty) false
+    else {
+      val stripped = Option(message).map(_.replaceFirst("^\\s+", "")).getOrElse("")
+      stripped.startsWith(name)
+    }
+  }
+
   /** 点名立刻回的分级：直接叫她 / 仅提名字 / 不当点名。 */
   sealed trait ImmediateKind
   object ImmediateKind {
@@ -1088,9 +1100,9 @@ object ChatFallbackService {
 
   /**
    * 立刻回分级：
-   * - Direct：私聊，或正文里 `@机器人`
-   * - NameOnly：正文含角色名，且没有 `@别人`（有人在跟别人聊时提名字不算点名）
-   * - None：普通群聊
+   * - Direct：私聊；正文 `@机器人`；或去空白后角色名在消息首位
+   * - NameOnly：句中提角色名、非句首、且没有 `@别人`（可尊裁判 Skip）
+   * - None：普通群聊；或 `@别人` 时顺带提名字
    */
   def classifyImmediateTrigger(
     event: ChatMessage,
@@ -1101,9 +1113,11 @@ object ChatFallbackService {
     val msg = Option(event.message).getOrElse("")
     val atBot = ReplyExpand.containsAtBot(msg, event.selfId)
     val atOthers = ReplyExpand.atsOthersNotBot(msg, event.selfId)
+    val nameAtStart = startsWithCharacterName(msg, characterName)
     val nameHit = mentionsCharacterName(msg, characterName)
     if (c.immediateOnPrivate && isPrivate) ImmediateKind.Direct
     else if (c.immediateOnAt && atBot) ImmediateKind.Direct
+    else if (c.immediateOnAt && nameAtStart) ImmediateKind.Direct
     else if (c.immediateOnAt && nameHit && !atOthers) ImmediateKind.NameOnly
     else ImmediateKind.None
   }
@@ -1161,7 +1175,8 @@ object ChatFallbackService {
     else currentText :: historyMessages.toList
 
   /**
-   * 私聊 / @机器人 / 仅提名字（且没 @ 别人）→ 走立刻回通道。
+   * 私聊 / @机器人 / 句首叫名 / 句中提名字（且没 @ 别人）→ 走立刻回通道。
+   * 句首叫名与 @机器人 同属 Direct（裁判 Skip 也要应一声）。
    * `@别人` 同时提名字不算点名，改走普通裁判。
    * SXDL 软命中无参考文案时，调用方可用此判断是否回落 LLM 兜底，避免点名静默。
    */
