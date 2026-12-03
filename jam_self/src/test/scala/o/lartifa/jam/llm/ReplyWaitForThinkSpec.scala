@@ -192,7 +192,7 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
     }
 
     judgeInputs.asScala.toList shouldBe List("问题一", "普通跟帖")
-    sent.asScala.toList shouldBe List("认真思考的回答。", "后来补上的短回复")
+    sent.asScala.toList shouldBe List("认真思考的回答", "后来补上的短回复")
   }
 
   it should "not interrupt deepThink on @mention when waitForThink=true, and reply after think finishes" in {
@@ -233,7 +233,7 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
       } yield ()
     }
 
-    sent.asScala.toList shouldBe List("思考完这一句。", "艾特你也在")
+    sent.asScala.toList shouldBe List("思考完这一句", "艾特你也在")
   }
 
   it should "still rerun ReplyJudge when deepThink fails" in {
@@ -322,8 +322,8 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
     }
 
     judgeCalls.get() shouldBe 2
-    judgeInputs.asScala.toList shouldBe List("主问题", "[CQ:at,qq=9] 优先问题")
-    sent.asScala.toList shouldBe List("思考结论。", "优先回艾特")
+    judgeInputs.asScala.toList shouldBe List("主问题", "@艾尔菲斯 优先问题")
+    sent.asScala.toList shouldBe List("思考结论", "优先回艾特")
   }
 
   it should "also defer SXDL soft-hit rewrite during deepThink and rerun after think finishes" in {
@@ -369,7 +369,7 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
     }
 
     judgeInputs.asScala.toList shouldBe List("深度话题", "早安")
-    sent.asScala.toList shouldBe List("思考先说完。", "软命中后补")
+    sent.asScala.toList shouldBe List("思考先说完", "软命中后补")
   }
 
   "ChatFallbackService (waitForThink=false)" should "allow @mention to interrupt ongoing deepThink as before" in {
