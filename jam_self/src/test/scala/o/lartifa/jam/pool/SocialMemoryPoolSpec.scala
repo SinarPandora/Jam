@@ -408,4 +408,79 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     // 私聊对象是 999L 时，即使 201-202 是 global 关系也不应被带入 999L 的私聊
     run(pool.listRelationsAmong(List(201L, 202L, 999L), 1, ChatInfo("private", 999L))) shouldBe empty
   }
+
+  it should "remove aliases, suppress write-back precisely, protect master-locked preferredName, and hard-lock bot preferred name" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 19, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 814L,
+              preferredName = Some("神父"),
+              addAliases = List("神父", "神父今天填坑了吗", "兔子"),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
+    val after = run(pool.getProfile(814L)).get
+    after.preferredName shouldBe ""
+    after.aliases shouldBe "兔子"
+    run(pool.isAliasSuppressed(814L, "神父今天填坑了吗", now)) shouldBe true
+    // 长抑制词不应误伤无关短名片
+    run(pool.isAliasSuppressed(814L, "今天", now)) shouldBe false
+    run(pool.touchSpeaker(814L, "神父今天填坑了吗", now.plusMinutes(1)))
+    run(pool.getProfile(814L)).get.aliases shouldBe "兔子"
+
+    // 主人锁定首选称呼后，自动反思和自动删外号都不得覆写或清空，且内部锁标不暴露给 prompt 事实列表
+    run(pool.setPreferredName(814L, "习"))
+    run(pool.listActiveFactsFor(814L)).exists(_.content.contains("首选称呼锁定")) shouldBe false
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 814L,
+              preferredName = Some("乱改名"),
+              removeAliases = List("习"),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(2),
+      ),
+    )
+    run(pool.getProfile(814L)).get.preferredName shouldBe "习"
+
+    // Bot 硬锁本名；即使后续传入空 botName 也不清空已有本名
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 9L,
+              preferredName = Some("花匠"),
+              addAliases = List("小艾"),
+              familiarityDelta = 20,
+            ),
+          ),
+        ),
+        settings,
+        now,
+        botSelfId = 9L,
+        botName = "艾尔菲斯",
+      ),
+    )
+    val bot = run(pool.getProfile(9L)).get
+    bot.preferredName shouldBe "艾尔菲斯"
+    bot.aliases shouldBe "小艾"
+
+    run(pool.touchSpeaker(9L, "别的名字", now.plusMinutes(3), botSelfId = 9L, botName = ""))
+    run(pool.getProfile(9L)).get.preferredName shouldBe "艾尔菲斯"
+  }
 }

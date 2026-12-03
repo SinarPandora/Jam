@@ -65,6 +65,8 @@ final case class SocialProfileDelta(
   qqId: Long,
   preferredName: Option[String] = None,
   addAliases: List[String] = Nil,
+  /** 明确纠偏时要删掉的误记外号 / 误导性群名片 */
+  removeAliases: List[String] = Nil,
   familiarityDelta: Int = 0,
   affinityDelta: Int = 0,
   stance: Option[String] = None,
@@ -107,6 +109,14 @@ final case class SocialSeatContext(
   topicFallback: List[ChatTopicCardRecord] = Nil,
   pendingMentions: List[SocialPendingProfileRecord] = Nil,
   extraNamesByQq: Map[Long, String] = Map.empty,
+  /** 机器人自己的可见事实（群聊补充的经历） */
+  selfFacts: List[SocialProfileFactRecord] = Nil,
+  /** 大家给机器人起的外号 */
+  selfAliases: List[String] = Nil,
+  /** 与在场人相关的自我关系边 */
+  selfRelations: List[SocialRelationRecord] = Nil,
+  /** 群成员按需查询结果（只含 Bot 认识的本群成员） */
+  rosterHint: Option[String] = None,
 )
 
 object SocialKinds {
@@ -118,6 +128,9 @@ object SocialKinds {
   val StatusActive: String = "active"
   val StatusSuppressed: String = "suppressed"
   val PendingStatusPending: String = "pending"
+
+  /** 存于 social_profile_facts 的内部标记：表示主人已通过命令锁定该人的首选称呼。 */
+  val MasterNameLockPrefix: String = "首选称呼锁定:"
   val PendingStatusClaimed: String = "claimed"
   val PendingStatusExpired: String = "expired"
   val ScopeGlobal: String = "global"
@@ -169,4 +182,11 @@ object SocialAliasCodec {
 
   def merge(existing: String, observed: Iterable[String]): String =
     encode(decode(existing) ++ observed)
+
+  /** 从外号串里去掉指定词（大小写不敏感、去空白后精确匹配）。 */
+  def without(existing: String, remove: Iterable[String]): String = {
+    val drop = remove.iterator.map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).toSet
+    if (drop.isEmpty) existing
+    else encode(decode(existing).filterNot(n => drop.contains(n.trim.toLowerCase)))
+  }
 }

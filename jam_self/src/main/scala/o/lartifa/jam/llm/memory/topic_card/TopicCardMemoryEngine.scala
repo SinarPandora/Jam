@@ -158,9 +158,17 @@ final class TopicCardMemoryEngine(
         }
     bEffect
       .map { bLine =>
-        Seq(aLine, bLine, cLine).flatten.map(_.trim).filter(_.nonEmpty).mkString("\n")
+        val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
+          .map(_.trim)
+          .filter(_.nonEmpty)
+        Seq(aLine, bLine, cLine, stall).flatten.map(_.trim).filter(_.nonEmpty).mkString("\n")
       }
-      .catchAll(_ => ZIO.succeed(Seq(aLine, cLine).flatten.mkString("\n")))
+      .catchAll { _ =>
+        val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
+          .map(_.trim)
+          .filter(_.nonEmpty)
+        ZIO.succeed(Seq(aLine, cLine, stall).flatten.mkString("\n"))
+      }
   }
 
   override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {

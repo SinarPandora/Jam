@@ -7,6 +7,7 @@ import o.lartifa.jam.model.ChatInfo
  * - 本人不在场：不改好感/熟度/口吻，事实锁在来源会话
  * - 主观评价默认仅本群；称呼与中性偏好可跨群
  * - 关系默认仅本群；多群印证或主人可升全局
+ * - Bot 自我档案：硬锁本名，不改熟度/好感/口吻；主人补充可全局，群友补充仅本群
  */
 object SocialScopeGuard {
 
@@ -26,11 +27,72 @@ object SocialScopeGuard {
     delta: SocialDelta,
     chat: ChatInfo,
     presentSpeakers: Set[Long],
+    botSelfId: Long = 0L,
+    botName: String = "",
+    masterPresent: Boolean = false,
+    otherKnownNames: Set[String] = Set.empty,
   ): SocialDelta = {
     val key = chatKey(chat)
-    val profiles = delta.profiles.map(enforceProfile(_, key, presentSpeakers))
-    val relations = delta.relations.map(enforceRelation(_, key))
+    val otherNamesLower =
+      (otherKnownNames ++ delta.profiles
+        .filterNot(p => botSelfId > 0 && p.qqId == botSelfId)
+        .flatMap(p => p.preferredName.toList))
+        .map(_.trim.toLowerCase)
+        .filter(_.nonEmpty)
+    val profiles = delta.profiles.map { p =>
+      if (botSelfId > 0 && p.qqId == botSelfId)
+        enforceBotSelf(p, key, botName, masterPresent, otherNamesLower)
+      else enforceProfile(p, key, presentSpeakers)
+    }
+    val relations = delta.relations.map { r =>
+      val scoped = enforceRelation(r, key)
+      val touchesBot = botSelfId > 0 && (r.userA == botSelfId || r.userB == botSelfId)
+      if (touchesBot && masterPresent)
+        scoped.copy(source = SocialKinds.SourceMaster, scope = SocialKinds.ScopeGlobal, sourceChat = "")
+      else if (touchesBot)
+        scoped.copy(scope = SocialKinds.ScopeChat, sourceChat = key)
+      else scoped
+    }
     delta.copy(profiles = profiles, relations = relations)
+  }
+
+  /** Bot 自我档案：本名硬锁、不计熟度/好感、不改口吻；屏蔽与其他群友重名的外号。 */
+  def enforceBotSelf(
+    d: SocialProfileDelta,
+    sourceChat: String,
+    botName: String,
+    masterPresent: Boolean,
+    otherNamesLower: Set[String] = Set.empty,
+  ): SocialProfileDelta = {
+    val lockedName = Option(botName).map(_.trim).filter(_.nonEmpty)
+    val lockedLower = lockedName.map(_.toLowerCase)
+    val facts =
+      d.facts.map { f =>
+        if (masterPresent)
+          classifyFact(
+            f.copy(source = SocialKinds.SourceMaster, privateToChat = false),
+            sourceChat,
+          )
+        else forceChatScope(f.copy(source = SocialKinds.SourceAuto), sourceChat)
+      }
+    val safeAliases =
+      d.addAliases
+        .map(_.trim)
+        .filter { a =>
+          val lower = a.toLowerCase
+          a.nonEmpty &&
+          !lockedLower.contains(lower) &&
+          !otherNamesLower.contains(lower)
+        }
+        .distinct
+    d.copy(
+      preferredName = lockedName,
+      addAliases = safeAliases,
+      familiarityDelta = 0,
+      affinityDelta = 0,
+      stance = None,
+      facts = facts,
+    )
   }
 
   def enforceProfile(

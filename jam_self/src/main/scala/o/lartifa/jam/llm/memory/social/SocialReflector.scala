@@ -22,6 +22,7 @@ object SocialReflector {
       |  - qq_id：数字
       |  - preferred_name：可选，首选称呼
       |  - add_aliases：可选，字符串数组（新外号/名片）
+      |  - remove_aliases：可选，字符串数组（要忘掉的误记外号/误导性群名片）
       |  - familiarity_delta：整数，本批对该人熟度变化（可正可负，绝对值不要太大）
       |  - affinity_delta：整数，本批机器人对ta主观喜好变化（可正可负）
       |  - stance：可选，一句话相处口吻（怎么跟ta说话）
@@ -43,11 +44,14 @@ object SocialReflector {
       |- 夸奖/照顾/认真听她说话 → affinity_delta 可小幅为正；凶她/冷嘲热讽/泼冷水 → 可小幅为负
       |- 老熟人互损玩梗（熟人/老熟人 + 玩笑口吻）不要扣好感；陌生人或眼熟者认真否定才扣
       |- 背后议论本人、主观吐槽、闲话一律把 private_to_chat 设为 true；本人亲口说的称呼/中性偏好可不标
+      |- 群里有人带 @ 明确澄清撞名或纠正称呼时：给目标写 preferred_name，并把误记外号/误导名片放进 remove_aliases；区分认真纠偏与起哄玩梗（玩梗不改名）
+      |- 已知人物卡列表里若含机器人自己的 qq_id：可以记「大家怎么叫她」的外号、她与某群友的明确关系、群聊补充的自我经历；禁止把她的 preferred_name 改成别人的名字
       |- 没有增量时输出 {"profiles":[],"relations":[],"pending_people":[]}""".stripMargin.trim
 
   def buildBatchPrompt(
     batch: List[IncomingLine],
     known: Seq[SocialProfileRecord],
+    botSelfId: Long = 0L,
   ): Prompt = {
     val lines =
       if (batch.isEmpty) "(本批无有效发言)"
@@ -74,8 +78,12 @@ object SocialReflector {
               .filterNot(_ == name)
               .take(4)
             val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
-            val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
-            s"${p.qqId} $name$aliasNote 相处：$tone"
+            if (botSelfId > 0 && p.qqId == botSelfId)
+              s"${p.qqId} $name$aliasNote 【机器人本人，禁止改 preferred_name】"
+            else {
+              val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
+              s"${p.qqId} $name$aliasNote 相处：$tone"
+            }
           }
           .mkString("\n")
     val user =
@@ -163,6 +171,14 @@ object SocialReflector {
             case _           => Nil
           }
       }
+      val removeAliases = (v \ "remove_aliases") match {
+        case JArray(arr) => arr.flatMap(stringOf)
+        case _ =>
+          (v \ "removeAliases") match {
+            case JArray(arr) => arr.flatMap(stringOf)
+            case _           => Nil
+          }
+      }
       val facts = (v \ "facts") match {
         case JArray(arr) =>
           arr.flatMap { f =>
@@ -194,6 +210,7 @@ object SocialReflector {
           qqId = qq,
           preferredName = preferred.map(_.take(80)).filter(_.nonEmpty),
           addAliases = aliases.map(_.trim).filter(_.nonEmpty).distinct,
+          removeAliases = removeAliases.map(_.trim).filter(_.nonEmpty).distinct,
           familiarityDelta = math.max(-famStep, math.min(famStep, fam)),
           affinityDelta = math.max(-affStep, math.min(affStep, aff)),
           stance = stance.map(_.take(160)).filter(_.nonEmpty),

@@ -85,19 +85,23 @@ object LlmMasterCommands {
     final case class SetName(name: String) extends ImpressionEdit
     final case class SetStance(stance: String) extends ImpressionEdit
     final case class AddFact(content: String) extends ImpressionEdit
+    final case class RemoveAlias(alias: String) extends ImpressionEdit
   }
 
   private val NamePrefix: Regex = """^称呼[:：]\s*(.+)$""".r
   private val StancePrefix: Regex = """^(?:口吻|相处)[:：]\s*(.+)$""".r
+
+  private val RemoveAliasPrefix: Regex = """^删外号[:：]\s*(.+)$""".r
 
   private[command] def parseImpressionEdit(raw: String): Option[ImpressionEdit] = {
     val content = Option(raw).map(_.trim).getOrElse("")
     if (content.isEmpty) None
     else
       content match {
-        case NamePrefix(v) if v.trim.nonEmpty   => Some(ImpressionEdit.SetName(v.trim))
-        case StancePrefix(v) if v.trim.nonEmpty => Some(ImpressionEdit.SetStance(v.trim))
-        case other                              => Some(ImpressionEdit.AddFact(other))
+        case NamePrefix(v) if v.trim.nonEmpty         => Some(ImpressionEdit.SetName(v.trim))
+        case StancePrefix(v) if v.trim.nonEmpty       => Some(ImpressionEdit.SetStance(v.trim))
+        case RemoveAliasPrefix(v) if v.trim.nonEmpty  => Some(ImpressionEdit.RemoveAlias(v.trim))
+        case other                                    => Some(ImpressionEdit.AddFact(other))
       }
   }
 
@@ -339,7 +343,7 @@ object LlmMasterCommands {
   private object EditImpression extends MasterEverywhereCommand("改印象") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 2)
-        ZIO.succeed("请这样写：改印象 @群友 内容（可写「称呼：xx」或「口吻：xx」）")
+        ZIO.succeed("请这样写：改印象 @群友 内容（可写「称呼：xx」「口吻：xx」或「删外号：xx」）")
       else
         parseQq(args.head) match {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
@@ -349,12 +353,19 @@ object LlmMasterCommands {
               case None => ZIO.succeed("印象内容不能为空")
               case Some(edit) =>
                 val pool = SocialMemoryPool.shared
-                val write = edit match {
-                  case ImpressionEdit.SetName(name)     => pool.setPreferredName(qid, name)
-                  case ImpressionEdit.SetStance(stance) => pool.setMasterStance(qid, stance)
-                  case ImpressionEdit.AddFact(fact)     => pool.addMasterFact(qid, fact)
+                val ttl = LlmChatConfig.config.topicCard.social.suppressTtlDays
+                edit match {
+                  case ImpressionEdit.SetName(name) =>
+                    pool.setPreferredName(qid, name).as(s"已记下「$qid」：$content")
+                  case ImpressionEdit.SetStance(stance) =>
+                    pool.setMasterStance(qid, stance).as(s"已记下「$qid」：$content")
+                  case ImpressionEdit.AddFact(fact) =>
+                    pool.addMasterFact(qid, fact).as(s"已记下「$qid」：$content")
+                  case ImpressionEdit.RemoveAlias(alias) =>
+                    pool
+                      .removeAliasesAndSuppress(qid, List(alias), ttl, fromMaster = true)
+                      .as(s"已从「$qid」删掉外号「$alias」，暂时不会自动记回")
                 }
-                write.as(s"已记下「$qid」：$content")
             }
         }
   }
