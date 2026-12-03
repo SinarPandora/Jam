@@ -588,6 +588,7 @@ object LlmChatConfig extends Reloadable {
       suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
       aliasMatchTopN = math.max(1, n.getIntOrElse("alias_match_top_n", d.aliasMatchTopN)),
       topicFallbackCards = math.max(0, n.getIntOrElse("topic_fallback_cards", d.topicFallbackCards)),
+      consolidateMinFacts = math.max(2, n.getIntOrElse("consolidate_min_facts", d.consolidateMinFacts)),
     )
   }
 

@@ -969,4 +969,105 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         }
       }
     }
+
+  "SocialMemoryService.runNightlyMaintenance" should "consolidate global and per-chat buckets while keeping group impressions isolated" in {
+    withSocialEngine { (_, socialPool, groupA) =>
+      val groupB = ChatInfo("group", 8888L)
+      val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+      val now = LocalDateTime.of(2026, 12, 3, 22, 30)
+      run(socialPool.touchSpeaker(3985L, "马雅茹", now))
+      run(socialPool.addMasterFact(3985L, "主人手动记下：怕冷", SocialKinds.Preference))
+      run(
+        socialPool.applyDelta(
+          SocialDelta(
+            profiles = List(
+              SocialProfileDelta(
+                qqId = 3985L,
+                facts = List(
+                  SocialFactDraft(3985L, SocialKinds.Preference, "居家办公、冬天怕冷", scope = SocialKinds.ScopeGlobal),
+                  SocialFactDraft(3985L, SocialKinds.Preference, "窝在被炉里五分钟就犯困", scope = SocialKinds.ScopeGlobal),
+                  SocialFactDraft(3985L, SocialKinds.Preference, "养了13岁小猫mushroom", scope = SocialKinds.ScopeGlobal),
+                  SocialFactDraft(3985L, SocialKinds.Address, "群友也叫她mayaru或玛雅蠕", scope = SocialKinds.ScopeGlobal),
+                  // groupA 里有一条与 global 语义重复的 address，外加两条碎 impression
+                  SocialFactDraft(3985L, SocialKinds.Address, "网名mayaru群里顺口叫玛雅蠕", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+                  SocialFactDraft(3985L, SocialKinds.Impression, "爱玩中二设定，自称法王手下", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+                  SocialFactDraft(3985L, SocialKinds.Impression, "喜欢自称邪恶的快乐触手", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+                  // groupB 只有 2 条独有 impression，不应被合并进 global 或 groupA
+                  SocialFactDraft(3985L, SocialKinds.Impression, "groupB内吐槽某人很严格", scope = SocialKinds.ScopeChat, sourceChat = groupB.serialize),
+                  SocialFactDraft(3985L, SocialKinds.Impression, "groupB内开玩笑自称隐士", scope = SocialKinds.ScopeChat, sourceChat = groupB.serialize),
+                ),
+              ),
+            ),
+          ),
+          cfg.topicCard.social,
+          now,
+        ),
+      )
+
+      val seenPrompts = new CopyOnWriteArrayList[(String, String)]()
+      val stubClient = new OpenAiChatClient(() => cfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] = {
+          seenPrompts.add((system, user))
+          if (user.contains("待整理全局条目")) {
+            ZIO.succeed(
+              """{"facts":[
+                |{"kind":"preference","content":"居家办公、冬天怕冷，进被炉容易犯困；养了13岁小猫mushroom"},
+                |{"kind":"address","content":"群友常叫她 mayaru 或玛雅蠕"}
+                |]}""".stripMargin,
+            )
+          } else {
+            // groupA：省掉已被全局覆盖的 address，把两条碎 impression 合成 1 条
+            ZIO.succeed(
+              """{"facts":[
+                |{"kind":"impression","content":"爱玩中二设定，常自称快乐触手或法王手下"}
+                |]}""".stripMargin,
+            )
+          }
+        }
+      }
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null),
+        chatClient = stubClient,
+        cfg = () => cfg,
+      )
+
+      run(svc.runNightlyMaintenance())
+
+      // 1) global 阶段看不到任何 groupA / groupB 的 impression
+      val captured = seenPrompts.toArray.toList.map(_.asInstanceOf[(String, String)])
+      val globalCall = captured.find(_._2.contains("待整理全局条目")).get
+      globalCall._2 should not include "中二设定"
+      globalCall._2 should not include "groupB"
+
+      // 2) groupA 阶段只看到 global（只读）和 groupA，不会看到 groupB
+      val groupACall = captured.find(_._2.contains(groupA.serialize)).get
+      groupACall._2 should not include "groupB"
+
+      // 3) 私聊 / groupB 看不到 groupA 的小圈子 impression，只能看到精简后的 global + master + 各自群
+      val dmFacts = run(socialPool.listActiveFactsFor(3985L, ChatInfo("private", 3985L))).map(_.content)
+      dmFacts should contain("主人手动记下：怕冷")
+      dmFacts should contain("居家办公、冬天怕冷，进被炉容易犯困；养了13岁小猫mushroom")
+      dmFacts should not contain "爱玩中二设定，常自称快乐触手或法王手下"
+      dmFacts should not contain "groupB内吐槽某人很严格"
+
+      val groupAFacts = run(socialPool.listActiveFactsFor(3985L, groupA)).map(_.content)
+      groupAFacts should contain("爱玩中二设定，常自称快乐触手或法王手下")
+      groupAFacts should not contain "网名mayaru群里顺口叫玛雅蠕"
+      groupAFacts should not contain "groupB内吐槽某人很严格"
+
+      val groupBFacts = run(socialPool.listActiveFactsFor(3985L, groupB)).map(_.content)
+      groupBFacts should contain allOf ("groupB内吐槽某人很严格", "groupB内开玩笑自称隐士")
+      groupBFacts should not contain "爱玩中二设定，常自称快乐触手或法王手下"
+    }
+  }
 }
