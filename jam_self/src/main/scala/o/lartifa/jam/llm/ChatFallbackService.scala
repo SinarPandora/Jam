@@ -3,7 +3,7 @@ package o.lartifa.jam.llm
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.onebot.cq.{Cq, ReplyExpand}
+import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
@@ -38,6 +38,8 @@ class ChatFallbackService(
     (event, limit) => JamContext.messagePool.lasts(event, limit, 1),
   lookupMessageById: Long => Task[Option[MessageRecord]] =
     id => JamContext.messagePool.findByMessageId(id),
+  lookupSenderName: (ChatInfo, Long) => Task[Option[String]] =
+    (chat, senderId) => JamContext.messagePool.findLatestSenderName(chat, senderId),
   recordBotReply: (ChatMessage, String) => Task[Boolean] =
     (event, text) => JamContext.messagePool.recordBotSaid(event, text),
   recordReplyPlaceholder: (ChatMessage, String) => Task[Boolean] =
@@ -69,7 +71,7 @@ class ChatFallbackService(
       } else {
         val raw = Option(event.message).getOrElse("")
         // 旁听先展开一次并复用；即使后续关看图跳过回复 / 门禁静默，有文字也进记忆
-        val handled = expandReplies(raw).flatMap { expanded =>
+        val handled = expandReplies(event, raw).flatMap { expanded =>
           val observe =
             memoryEngine()
               .observeIncoming(event, expanded)
@@ -82,7 +84,8 @@ class ChatFallbackService(
             // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
             observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
           } else {
-            val immediate = shouldReplyImmediately(event, c)
+            val triggerKind = classifyTrigger(event, c)
+            val immediate = triggerKind != ChatFallbackService.ImmediateKind.None
             val burstKey = SenderBurst.key(chat.serialize, event.senderId)
             val shortHail =
               event.isInstanceOf[GroupMessage] &&
@@ -103,7 +106,14 @@ class ChatFallbackService(
                   case false =>
                     if (immediate && !shortHail)
                       bursts.cancel(burstKey) *>
-                        runImmediatePath(event, chat, c, expanded, Set(event.messageId))
+                        runImmediatePath(
+                          event,
+                          chat,
+                          c,
+                          expanded,
+                          Set(event.messageId),
+                          respectJudgeSkip = triggerKind == ChatFallbackService.ImmediateKind.NameOnly,
+                        )
                     else if (c.burstMs <= 0 && !shortHail && !bursts.hasPending(burstKey))
                       judgeThenReply(event, chat, c, expanded, Set(event.messageId))
                     else {
@@ -124,9 +134,17 @@ class ChatFallbackService(
                       ) { (pieces, last, wasImmediate) =>
                         val joined = SenderBurst.join(pieces)
                         val ids = pieces.iterator.map(_.messageId).toSet
-                        expandReplies(joined).flatMap { joinedExpanded =>
-                          if (wasImmediate || shouldReplyImmediately(last, c))
-                            runImmediatePath(last, chat, c, joinedExpanded, ids)
+                        expandReplies(last, joined).flatMap { joinedExpanded =>
+                          val lastKind = classifyTrigger(last, c)
+                          if (wasImmediate || lastKind != ChatFallbackService.ImmediateKind.None)
+                            runImmediatePath(
+                              last,
+                              chat,
+                              c,
+                              joinedExpanded,
+                              ids,
+                              respectJudgeSkip = lastKind == ChatFallbackService.ImmediateKind.NameOnly,
+                            )
                           else judgeThenReply(last, chat, c, joinedExpanded, ids)
                         }
                       }
@@ -187,27 +205,52 @@ class ChatFallbackService(
   private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
     ChatFallbackService.isImmediateTrigger(event, c, characterName())
 
-  /** 把 [CQ:reply] 换成被引用正文；查不到就原样留下。 */
-  private def expandReplies(text: String): Task[String] = {
-    if (!ReplyExpand.containsReply(text)) ZIO.succeed(text)
+  private def classifyTrigger(event: ChatMessage, c: LlmChatConfig): ChatFallbackService.ImmediateKind =
+    ChatFallbackService.classifyImmediateTrigger(event, c, characterName())
+
+  /**
+   * 把 [CQ:reply] 换成被引用正文、[CQ:at] 换成 @人名；引用与正文换行隔开。
+   * 查不到引用就原样留下；查不到人名则用 @QQ号。
+   */
+  private def expandReplies(event: ChatMessage, text: String): Task[String] = {
+    val chat = ChatInfo(event)
+    val src = Option(text).getOrElse("")
+    if (src.isEmpty) ZIO.succeed(src)
     else {
-      val ids = ReplyExpand.extractIds(text)
-      ZIO
-        .foreach(ids) { id =>
-          lookupMessageById(id).map(id -> _)
-        }
-        .map { pairs =>
-          val found = pairs.toMap
-          ReplyExpand.expand(
-            text,
+      val replyIds = ReplyExpand.extractIds(src)
+      val atIds = ReplyExpand.extractAtQqIds(src)
+      if (replyIds.isEmpty && atIds.isEmpty) ZIO.succeed(src)
+      else {
+        val charName = characterName()
+        for {
+          replyPairs <- ZIO.foreach(replyIds)(id => lookupMessageById(id).map(id -> _))
+          foundById = replyPairs.toMap
+          fromReplies =
+            replyPairs.iterator.collect {
+              case (_, Some(record)) =>
+                val who = Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+                if (who.nonEmpty) Some(record.senderId -> who) else None
+            }.flatten.toMap
+          unknown = atIds.filter(id => id > 0 && id != event.selfId && !fromReplies.contains(id))
+          lookedUp <- ZIO.foreach(unknown)(id => lookupSenderName(chat, id).map(id -> _))
+        } yield {
+          val fromDb = lookedUp.iterator.collect { case (id, Some(name)) => id -> name }.toMap
+          val nameOf: Long => Option[String] = { id =>
+            if (id == event.selfId && charName.nonEmpty) Some(charName)
+            else fromReplies.get(id).orElse(fromDb.get(id))
+          }
+          ReplyExpand.expandForChat(
+            src,
             id =>
-              found.get(id).flatten.map { record =>
+              foundById.get(id).flatten.map { record =>
                 val who =
                   Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${record.senderId}")
                 ReplyExpand.formatQuote(who, Option(record.message).getOrElse(""))
               },
+            nameOf,
           )
         }
+      }
     }
   }
 
@@ -217,25 +260,32 @@ class ChatFallbackService(
     c: LlmChatConfig,
     turnText: String,
     excludeIds: Set[Long],
+    respectJudgeSkip: Boolean = false,
   ): Task[Unit] = {
     val chatKey = chat.serialize
     asideHint(event, chat, c).flatMap { hint =>
       judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap { verdict =>
-        val deep = useDeepThink(verdict, chatKey, immediate = true, c)
-        coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
-          case Some(token) =>
-            forkReply(
-              event,
-              chat,
-              c,
-              turnText,
-              excludeIds,
-              pace = false,
-              token = token,
-              deepThink = deep,
-            )
-          case None =>
-            coordinator.deferDuringThink(chatKey, event, immediate = true).unit
+        if (respectJudgeSkip && verdict == Verdict.Skip)
+          ZIO.succeed(logDebug("仅提名字，裁判判定不回"))
+        else {
+          // 直接点名时即使裁判 Skip 也按短回复应一声
+          val effective = if (verdict == Verdict.Skip) Verdict.Short else verdict
+          val deep = useDeepThink(effective, chatKey, immediate = true, c)
+          coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
+            case Some(token) =>
+              forkReply(
+                event,
+                chat,
+                c,
+                turnText,
+                excludeIds,
+                pace = false,
+                token = token,
+                deepThink = deep,
+              )
+            case None =>
+              coordinator.deferDuringThink(chatKey, event, immediate = true).unit
+          }
         }
       }
     }
@@ -256,9 +306,17 @@ class ChatFallbackService(
     else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
     else {
       val raw = Option(event.message).getOrElse("")
-      expandReplies(raw).flatMap { text =>
-        if (pending.hasImmediate)
-          runImmediatePath(event, chat, c, text, Set(event.messageId))
+      expandReplies(event, raw).flatMap { text =>
+        val kind = classifyTrigger(event, c)
+        if (pending.hasImmediate || kind != ChatFallbackService.ImmediateKind.None)
+          runImmediatePath(
+            event,
+            chat,
+            c,
+            text,
+            Set(event.messageId),
+            respectJudgeSkip = kind == ChatFallbackService.ImmediateKind.NameOnly,
+          )
         else
           judgeThenReply(event, chat, c, text, Set(event.messageId), skipGate = true)
       }
@@ -468,7 +526,7 @@ class ChatFallbackService(
                   ZIO.succeed(logDebug(s"静音补话门禁跳过：$reason"))
                 case Engage =>
                   coordinator.snapshotForLull(chatKey).flatMap { case (seenGen, seenHuman) =>
-                    expandReplies(Option(event.message).getOrElse("")).flatMap { text =>
+                    expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
                       judged(
                         event,
                         chat,
@@ -521,7 +579,7 @@ class ChatFallbackService(
   ): Task[Unit] = {
     val rawTrigger = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
-      triggerText <- expandReplies(rawTrigger)
+      triggerText <- expandReplies(event, rawTrigger)
       _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       shownTrigger =
@@ -612,16 +670,20 @@ class ChatFallbackService(
       ReplyExpand.containsReply(Option(event.message).getOrElse("")) ||
         ReplyExpand.containsReply(rawCurrent)
     for {
-      currentText <- expandReplies(rawCurrent)
+      currentText <- expandReplies(event, rawCurrent)
       _ <- maybeLearnJargon(chat, currentText, c)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
       history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
       dropIds = excludeIds + event.messageId
-      hist = ChatPromptBuilder
+      histRaw = ChatPromptBuilder
         .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
         .take(ctxSize)
+      nameOf = ChatFallbackService.senderNameResolver(histRaw, event.selfId, characterName())
+      hist = histRaw.map { r =>
+        r.copy(message = ReplyExpand.expandMentions(Option(r.message).getOrElse(""), nameOf))
+      }
       visionOn = LlmVisionGate.isEnabled
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
@@ -995,6 +1057,57 @@ object ChatFallbackService {
     else Option(message).exists(_.contains(name))
   }
 
+  /** 点名立刻回的分级：直接叫她 / 仅提名字 / 不当点名。 */
+  sealed trait ImmediateKind
+  object ImmediateKind {
+    case object Direct extends ImmediateKind
+    case object NameOnly extends ImmediateKind
+    case object None extends ImmediateKind
+  }
+
+  /**
+   * 从近期消息记录拼 QQ→称呼；机器人自己用角色名。
+   */
+  def senderNameResolver(
+    history: Seq[MessageRecord],
+    selfId: Long,
+    characterName: String,
+  ): Long => Option[String] = {
+    val fromHist =
+      history.iterator
+        .flatMap { r =>
+          val who = Option(r.senderName).map(_.trim).filter(_.nonEmpty)
+          who.map(r.senderId -> _)
+        }
+        .toMap
+    val selfName = Option(characterName).map(_.trim).filter(_.nonEmpty)
+    (id: Long) =>
+      if (selfId > 0 && id == selfId) selfName.orElse(fromHist.get(id))
+      else fromHist.get(id)
+  }
+
+  /**
+   * 立刻回分级：
+   * - Direct：私聊，或正文里 `@机器人`
+   * - NameOnly：正文含角色名，且没有 `@别人`（有人在跟别人聊时提名字不算点名）
+   * - None：普通群聊
+   */
+  def classifyImmediateTrigger(
+    event: ChatMessage,
+    c: LlmChatConfig = LlmChatConfig.config,
+    characterName: String = JamConfig.config.name,
+  ): ImmediateKind = {
+    val isPrivate = event.isInstanceOf[PrivateMessage]
+    val msg = Option(event.message).getOrElse("")
+    val atBot = ReplyExpand.containsAtBot(msg, event.selfId)
+    val atOthers = ReplyExpand.atsOthersNotBot(msg, event.selfId)
+    val nameHit = mentionsCharacterName(msg, characterName)
+    if (c.immediateOnPrivate && isPrivate) ImmediateKind.Direct
+    else if (c.immediateOnAt && atBot) ImmediateKind.Direct
+    else if (c.immediateOnAt && nameHit && !atOthers) ImmediateKind.NameOnly
+    else ImmediateKind.None
+  }
+
   /** 普通闲聊回复后处理：整理空白 → 按 maxChars 截断 → 可选按标点切句并概率两两合并 → 去掉每句结尾标点。 */
   def formatPlainReply(
     raw: String,
@@ -1048,18 +1161,14 @@ object ChatFallbackService {
     else currentText :: historyMessages.toList
 
   /**
-   * 私聊 / @机器人 / 点名 → 跳过裁判与防抖并尽快回。
+   * 私聊 / @机器人 / 仅提名字（且没 @ 别人）→ 走立刻回通道。
+   * `@别人` 同时提名字不算点名，改走普通裁判。
    * SXDL 软命中无参考文案时，调用方可用此判断是否回落 LLM 兜底，避免点名静默。
    */
   def isImmediateTrigger(
     event: ChatMessage,
     c: LlmChatConfig = LlmChatConfig.config,
     characterName: String = JamConfig.config.name,
-  ): Boolean = {
-    val isPrivate = event.isInstanceOf[PrivateMessage]
-    val msg = Option(event.message).getOrElse("")
-    val atBot = msg.contains(Cq.At(event.selfId).toCq)
-    val nameHit = mentionsCharacterName(msg, characterName)
-    (c.immediateOnPrivate && isPrivate) || (c.immediateOnAt && (atBot || nameHit))
-  }
+  ): Boolean =
+    classifyImmediateTrigger(event, c, characterName) != ImmediateKind.None
 }

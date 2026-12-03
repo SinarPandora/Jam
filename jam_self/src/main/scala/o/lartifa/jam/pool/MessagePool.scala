@@ -111,6 +111,39 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
         .map(_.headOption)
     }
 
+  /**
+   * 取某人在本会话里最近一次非空群名片/昵称（`@` 展开用人名时用）。
+   */
+  def findLatestSenderName(chatInfo: ChatInfo, senderId: Long): Task[Option[String]] = {
+    if (senderId <= 0L) ZIO.succeed(None)
+    else {
+      val ChatInfo(chatType, chatId) = chatInfo
+      val one = SqlLiteral("1")
+      val empty = ""
+      transactor
+        .connect {
+          if (MessageType.PRIVATE == chatType) {
+            sql"""
+              SELECT sender_name FROM message_records
+              WHERE message_type = $chatType AND sender_id = $senderId
+                AND sender_name <> $empty
+              ORDER BY id DESC
+              LIMIT $one
+            """.query[String]
+          } else {
+            sql"""
+              SELECT sender_name FROM message_records
+              WHERE message_type = $chatType AND group_id = $chatId AND sender_id = $senderId
+                AND sender_name <> $empty
+              ORDER BY id DESC
+              LIMIT $one
+            """.query[String]
+          }
+        }
+        .map(_.headOption.map(_.trim).filter(_.nonEmpty))
+    }
+  }
+
   @throws[ExecutionException]
   private def lastMessages(take: Int, from: Int, chatInfo: ChatInfo): Task[Seq[MessageRecord]] = {
     if (from < 1) ZIO.fail(ExecutionException("倒数条数必须大于或等于1"))

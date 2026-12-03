@@ -158,8 +158,13 @@ object SenderBurst {
         t = t.replaceAll(s"""\\[CQ:at,(?:[^\\[\\]]*?,)?qq=$selfId[^\\]]*\\]""", " ")
       }
       val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
-      if (name.nonEmpty) t = t.replace(name, " ")
+      if (name.nonEmpty) {
+        t = t.replace("@" + name, " ")
+        t = t.replace(name, " ")
+      }
       t = t.replaceAll("""\s+""", "").trim
+      // 展开后可能只剩孤立的 @
+      t = t.replaceAll("""@+""", "").trim
       t.isEmpty || t.length <= 4
     }
   }

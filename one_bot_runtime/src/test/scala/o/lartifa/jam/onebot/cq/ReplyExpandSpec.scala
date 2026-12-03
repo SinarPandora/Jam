@@ -40,4 +40,45 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
     ReplyExpand.expand("[CQ:reply,id=404] 评价一下", _ => None) shouldBe
       "[CQ:reply,id=404] 评价一下"
   }
+
+  "ReplyExpand.extractAtQqIds" should "collect at targets in order" in {
+    ReplyExpand.extractAtQqIds("[CQ:at,qq=11] hi [CQ:at,qq=22,name=葱]") shouldBe List(11L, 22L)
+    ReplyExpand.extractAtQqIds("无 at") shouldBe Nil
+  }
+
+  "ReplyExpand.containsAtBot / atsOthersNotBot" should "distinguish bot and others" in {
+    val msg = "[CQ:at,qq=9][CQ:at,qq=596] 你说"
+    ReplyExpand.containsAtBot(msg, 9L) shouldBe true
+    ReplyExpand.atsOthersNotBot(msg, 9L) shouldBe true
+    ReplyExpand.atsOthersNotBot("[CQ:at,qq=9] 在吗", 9L) shouldBe false
+    ReplyExpand.atsOthersNotBot("[CQ:at,qq=596] 你说艾尔菲斯", 9L) shouldBe true
+  }
+
+  "ReplyExpand.expandMentions" should "prefer CQ name, then resolver, then qq" in {
+    ReplyExpand.expandMentions(
+      "[CQ:at,qq=1,name=真葱] 你好",
+      _ => Some("忽略"),
+    ) shouldBe "@真葱 你好"
+
+    ReplyExpand.expandMentions(
+      "[CQ:at,qq=2] 你好",
+      id => if (id == 2L) Some("大菜狗") else None,
+    ) shouldBe "@大菜狗 你好"
+
+    ReplyExpand.expandMentions("[CQ:at,qq=3] 你好", _ => None) shouldBe "@3 你好"
+  }
+
+  "ReplyExpand.separateQuoteBody" should "break quote and body onto two lines" in {
+    ReplyExpand.separateQuoteBody("[引用]花匠：梦到寿司@真葱 评价一下") shouldBe
+      "[引用]花匠：梦到寿司\n@真葱 评价一下"
+  }
+
+  "ReplyExpand.expandForChat" should "expand reply, at, and separate quote" in {
+    val out = ReplyExpand.expandForChat(
+      "[CQ:reply,id=9][CQ:at,qq=1] 评价一下",
+      id => if (id == 9L) Some(ReplyExpand.formatQuote("花匠", "梦到寿司")) else None,
+      id => if (id == 1L) Some("真葱") else None,
+    )
+    out shouldBe "[引用]花匠：梦到寿司\n@真葱 评价一下"
+  }
 }
