@@ -6,6 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
+import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 
@@ -537,6 +538,23 @@ object LlmChatConfig extends Reloadable {
       recapMaxChars = math.max(16, n.getIntOrElse("recap_max_chars", d.recapMaxChars)),
       drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
       social = readSocialSettings(n),
+      preference = readPreferenceSettings(n),
+    )
+  }
+
+  private def readPreferenceSettings(topicCardConf: Config): PreferenceSettings = {
+    val d = PreferenceSettings()
+    val n = sub(topicCardConf, "preference")
+    PreferenceSettings(
+      enabled = n.getBooleanOrElse("enabled", d.enabled),
+      maxLearned = math.max(1, n.getIntOrElse("max_learned", d.maxLearned)),
+      maxValenceStep = math.max(0, n.getIntOrElse("max_valence_step", d.maxValenceStep)),
+      maxEngagementStep = math.max(0, n.getIntOrElse("max_engagement_step", d.maxEngagementStep)),
+      minSemanticScore =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("min_semantic_score", d.minSemanticScore))),
+      decayIdleDays = math.max(1, n.getIntOrElse("decay_idle_days", d.decayIdleDays)),
+      suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
+      maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
     )
   }
 

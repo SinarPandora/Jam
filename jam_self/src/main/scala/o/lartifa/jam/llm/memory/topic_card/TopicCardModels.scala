@@ -23,6 +23,8 @@ final case class TopicCardSettings(
   recapMaxChars: Int = 450,
   drainTimeoutMs: Long = 4_000L,
   social: SocialSettings = SocialSettings(),
+  preference: o.lartifa.jam.llm.memory.preference.PreferenceSettings =
+    o.lartifa.jam.llm.memory.preference.PreferenceSettings(),
 )
 
 final case class IncomingLine(

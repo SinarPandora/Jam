@@ -12,7 +12,13 @@ import o.lartifa.jam.llm.{
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.llm.memory.social.{FamiliarityTier, SocialAliasCodec, SocialPromptFormatter}
+import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
+import o.lartifa.jam.llm.memory.social.{
+  FamiliarityTier,
+  SocialAliasCodec,
+  SocialKinds,
+  SocialPromptFormatter,
+}
 import o.lartifa.jam.pool.{
   BotSchedulePool,
   ChatTopicCardPool,
@@ -55,6 +61,10 @@ object LlmMasterCommands {
     RememberRelation,
     ForgetRelation,
     DeletePerson,
+    ShowPreferences,
+    AddPreference,
+    ForgetPreference,
+    ClearPreferences,
     AddExpression,
     AddJargon,
     AddEmoji,
@@ -231,10 +241,11 @@ object LlmMasterCommands {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
           case Some(qid) =>
             val pool = SocialMemoryPool.shared
+            val viewer = ChatInfo(chat)
             for {
               profileOpt <- pool.getProfile(qid)
-              facts <- pool.listActiveFactsFor(qid)
-              relations <- pool.listRelationsFor(qid)
+              facts <- pool.listActiveFactsFor(qid, viewer)
+              relations <- pool.listRelationsFor(qid, viewer)
               relatedIds = relations.flatMap(r => List(r.userA, r.userB)).distinct
               relatedProfiles <- pool.getProfiles(relatedIds)
             } yield (profileOpt, facts, relations) match {
@@ -269,12 +280,21 @@ object LlmMasterCommands {
                     .getOrElse("陌生")
                 val factLines =
                   if (facts.isEmpty) "（暂无印象条目）"
-                  else facts.map(f => s"- [${f.kind}/${f.source}] ${f.content}").mkString("\n")
+                  else
+                    facts
+                      .map { f =>
+                        val scope = SocialKinds.scopeLabel(f.scope)
+                        s"- [${scope}/${f.kind}/${f.source}] ${f.content}"
+                      }
+                      .mkString("\n")
                 val relLines =
                   if (relations.isEmpty) "（暂无关系边）"
                   else
                     relations
-                      .map(r => s"- ${labelOf(r.userA)}<->${labelOf(r.userB)}：${r.relation}（印证${r.evidenceCount}）")
+                      .map { r =>
+                        val scope = SocialKinds.scopeLabel(r.scope)
+                        s"- [${scope}] ${labelOf(r.userA)}<->${labelOf(r.userB)}：${r.relation}（印证${r.evidenceCount}）"
+                      }
                       .mkString("\n")
                 val aliasLine = aliases.map(a => s"外号：$a\n").getOrElse("")
                 s"""「$name」($qid)
@@ -286,6 +306,34 @@ object LlmMasterCommands {
                    |$relLines""".stripMargin
             }
         }
+  }
+
+  private object ShowPreferences extends MasterEverywhereCommand("看喜好") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      PreferenceMemoryService.shared.listForMaster()
+  }
+
+  private object AddPreference extends MasterEverywhereCommand("加喜好") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.sizeIs < 2)
+        ZIO.succeed("请这样写：加喜好 喜欢|好奇|无感|讨厌 主题 [理由]")
+      else {
+        val stance = args.head
+        val topic = args(1)
+        val reason = args.drop(2).mkString(" ").trim
+        PreferenceMemoryService.shared.addMaster(stance, topic, reason)
+      }
+  }
+
+  private object ForgetPreference extends MasterEverywhereCommand("忘喜好") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (args.isEmpty) ZIO.succeed("请这样写：忘喜好 主题")
+      else PreferenceMemoryService.shared.forget(args.mkString(" ").trim)
+  }
+
+  private object ClearPreferences extends MasterEverywhereCommand("清喜好") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      PreferenceMemoryService.shared.clearLearned()
   }
 
   private object EditImpression extends MasterEverywhereCommand("改印象") {
@@ -452,10 +500,16 @@ object LlmMasterCommands {
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
         val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
         val chatKey = ChatInfo(chat).serialize
+        val prefOn = c.memoryEngine == "topic_card" && c.topicCard.preference.enabled
+        val (innateCnt, masterCnt, learnedCnt) = PreferenceMemoryService.shared.cachedOriginCounts()
+        val prefLine =
+          if (prefOn) s"开（天生 $innateCnt / 主人 $masterCnt / 后天 $learnedCnt）"
+          else "关"
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |记忆引擎：${c.memoryEngine}
            |社交记忆：${if (c.memoryEngine == "topic_card" && c.topicCard.social.enabled) "开" else "关"}
+           |个人喜好：$prefLine
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}

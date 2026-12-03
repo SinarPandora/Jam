@@ -15,6 +15,7 @@ import o.lartifa.jam.llm.memory.social.{
   SocialPendingDelta,
   SocialProfileDelta,
   SocialRelationDelta,
+  SocialScopeGuard,
   SocialSettings,
 }
 import o.lartifa.jam.model.ChatInfo
@@ -56,18 +57,31 @@ class SocialMemoryPool(
         .map(_.flatten.toMap)
   }
 
-  def listActiveFacts(qqIds: Iterable[Long]): Task[Map[Long, List[SocialProfileFactRecord]]] = {
+  def listActiveFacts(
+    qqIds: Iterable[Long],
+    viewerChat: ChatInfo = ChatInfo.None,
+  ): Task[Map[Long, List[SocialProfileFactRecord]]] = {
     val ids = qqIds.iterator.filter(_ > 0).toList.distinct
     if (ids.isEmpty) ZIO.succeed(Map.empty)
     else
       ZIO
         .foreach(ids) { id =>
-          listActiveFactsFor(id).map(id -> _)
+          listActiveFactsFor(id, viewerChat).map(id -> _)
         }
         .map(_.toMap)
   }
 
-  def listActiveFactsFor(qqId: Long): Task[List[SocialProfileFactRecord]] =
+  def listActiveFactsFor(
+    qqId: Long,
+    viewerChat: ChatInfo = ChatInfo.None,
+  ): Task[List[SocialProfileFactRecord]] =
+    listActiveFactsRaw(qqId).map { all =>
+      val viewerKey = SocialScopeGuard.chatKey(viewerChat)
+      all.filter(f => SocialScopeGuard.factVisibleTo(f.scope, f.sourceChat, viewerKey))
+    }
+
+  /** 写库去重 / 抑制用：返回该人全部活跃事实，不做会话过滤。 */
+  private def listActiveFactsRaw(qqId: Long): Task[List[SocialProfileFactRecord]] =
     if (qqId <= 0) ZIO.succeed(Nil)
     else {
       val status = SocialKinds.StatusActive
@@ -75,7 +89,7 @@ class SocialMemoryPool(
         .connect {
           sql"""
             SELECT id, qq_id, kind, content, source, status, suppress_until,
-                   last_confirmed_at, updated_at
+                   last_confirmed_at, updated_at, scope, source_chat
             FROM social_profile_facts
             WHERE qq_id = $qqId AND status = $status
             ORDER BY id ASC
@@ -104,7 +118,7 @@ class SocialMemoryPool(
       .connect {
         sql"""
           SELECT id, qq_id, kind, content, source, status, suppress_until,
-                 last_confirmed_at, updated_at
+                 last_confirmed_at, updated_at, scope, source_chat
           FROM social_profile_facts
           WHERE qq_id = $qqId
             AND status = $status
@@ -137,13 +151,14 @@ class SocialMemoryPool(
   def listRelationsAmong(
     qqIds: Iterable[Long],
     minEvidence: Int,
+    viewerChat: ChatInfo = ChatInfo.None,
   ): Task[List[SocialRelationRecord]] = {
     val ids = qqIds.iterator.filter(_ > 0).toList.distinct
     if (ids.sizeIs < 2) ZIO.succeed(Nil)
     else {
       val minEv = math.max(1, minEvidence)
       ZIO
-        .foreach(ids)(listRelationsFor)
+        .foreach(ids)(id => listRelationsFor(id, viewerChat))
         .map { nested =>
           nested.flatten
             .groupBy(_.id)
@@ -160,15 +175,24 @@ class SocialMemoryPool(
     }
   }
 
-  def listRelationsFor(qqId: Long): Task[List[SocialRelationRecord]] =
+  def listRelationsFor(
+    qqId: Long,
+    viewerChat: ChatInfo = ChatInfo.None,
+  ): Task[List[SocialRelationRecord]] =
     if (qqId <= 0) ZIO.succeed(Nil)
-    else listRelationsTouching(qqId)
+    else
+      listRelationsTouching(qqId).map(
+        _.filter(r =>
+          SocialScopeGuard.relationVisibleTo(r.scope, r.sourceChat, viewerChat, r.userA, r.userB),
+        ),
+      )
 
   private def listRelationsTouching(qqId: Long): Task[List[SocialRelationRecord]] =
     transactor
       .connect {
         sql"""
-          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at,
+                 scope, source_chat, seen_chats
           FROM social_relations
           WHERE user_a = $qqId OR user_b = $qqId
           ORDER BY id ASC
@@ -339,33 +363,51 @@ class SocialMemoryPool(
       val userA = math.min(rawA, rawB)
       val userB = math.max(rawA, rawB)
       val source = SocialKinds.normalizeSource(d.source)
+      val incomingChat = Option(d.sourceChat).map(_.trim).getOrElse("")
       findRelation(userA, userB).flatMap {
         case None =>
           val evidence = 1
+          val seen = SocialAliasCodec.encode(SocialScopeGuard.mergeSeenChats("", incomingChat))
+          val scope =
+            if (SocialScopeGuard.shouldUpgradeRelationGlobal(SocialAliasCodec.decode(seen), source))
+              SocialKinds.ScopeGlobal
+            else SocialKinds.normalizeScope(d.scope)
+          val sourceChat =
+            if (scope == SocialKinds.ScopeGlobal) ""
+            else incomingChat
           transactor
             .connect {
               sql"""
                 INSERT INTO social_relations (
-                  user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+                  user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at,
+                  scope, source_chat, seen_chats
                 ) VALUES (
-                  $userA, $userB, $relation, $evidence, $source, $now, $now
+                  $userA, $userB, $relation, $evidence, $source, $now, $now,
+                  $scope, $sourceChat, $seen
                 )
               """.update
             }
             .unit
         case Some(old) =>
+          val mergedSeen =
+            SocialAliasCodec.encode(SocialScopeGuard.mergeSeenChats(old.seenChats, incomingChat))
           if (SocialKinds.normalizeSource(old.source) == SocialKinds.SourceMaster &&
             source != SocialKinds.SourceMaster
           ) {
-            // 主人锁定的关系边：自动路径只刷新时间、加印证，不改文案
+            // 主人锁定的关系边：自动路径只刷新时间、加印证与 seen_chats，不改文案
             val evidence = old.evidenceCount + 1
+            val scope = SocialKinds.ScopeGlobal
+            val sourceChat = ""
             transactor
               .connect {
                 sql"""
                   UPDATE social_relations
                   SET evidence_count = $evidence,
                       last_seen_at = $now,
-                      updated_at = $now
+                      updated_at = $now,
+                      scope = $scope,
+                      source_chat = $sourceChat,
+                      seen_chats = $mergedSeen
                   WHERE user_a = $userA AND user_b = $userB
                 """.update
               }
@@ -377,6 +419,16 @@ class SocialMemoryPool(
             val text =
               if (source == SocialKinds.SourceMaster || old.relation.trim.isEmpty) relation
               else old.relation
+            val scope =
+              if (SocialScopeGuard.shouldUpgradeRelationGlobal(SocialAliasCodec.decode(mergedSeen), src))
+                SocialKinds.ScopeGlobal
+              else if (SocialKinds.normalizeScope(old.scope) == SocialKinds.ScopeGlobal)
+                SocialKinds.ScopeGlobal
+              else SocialKinds.normalizeScope(d.scope)
+            val sourceChat =
+              if (scope == SocialKinds.ScopeGlobal) ""
+              else if (old.sourceChat.trim.nonEmpty) old.sourceChat
+              else incomingChat
             transactor
               .connect {
                 sql"""
@@ -385,7 +437,10 @@ class SocialMemoryPool(
                       evidence_count = $evidence,
                       source = $src,
                       last_seen_at = $now,
-                      updated_at = $now
+                      updated_at = $now,
+                      scope = $scope,
+                      source_chat = $sourceChat,
+                      seen_chats = $mergedSeen
                   WHERE user_a = $userA AND user_b = $userB
                 """.update
               }
@@ -399,7 +454,8 @@ class SocialMemoryPool(
     transactor
       .connect {
         sql"""
-          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at
+          SELECT id, user_a, user_b, relation, evidence_count, source, last_seen_at, updated_at,
+                 scope, source_chat, seen_chats
           FROM social_relations
           WHERE user_a = $userA AND user_b = $userB
           LIMIT 1
@@ -425,7 +481,7 @@ class SocialMemoryPool(
         _ <-
           if (blocked && source != SocialKinds.SourceMaster) ZIO.unit
           else
-            listActiveFactsFor(qqId).flatMap { existing =>
+            listActiveFactsRaw(qqId).flatMap { existing =>
               val hit = existing.find { f =>
                 SocialKinds.normalizeKind(f.kind) == kind &&
                 normalizeForDedupe(f.content) == normalizeForDedupe(content)
@@ -442,6 +498,12 @@ class SocialMemoryPool(
                       SocialKinds.SourceMaster
                     else source
                   val status = SocialKinds.StatusActive
+                  val scope =
+                    if (keepSource == SocialKinds.SourceMaster) SocialKinds.ScopeGlobal
+                    else SocialKinds.normalizeScope(draft.scope)
+                  val sourceChat =
+                    if (scope == SocialKinds.ScopeGlobal) ""
+                    else Option(draft.sourceChat).map(_.trim).getOrElse(old.sourceChat)
                   transactor
                     .connect {
                       sql"""
@@ -452,22 +514,30 @@ class SocialMemoryPool(
                             status = $status,
                             suppress_until = NULL,
                             last_confirmed_at = $now,
-                            updated_at = $now
+                            updated_at = $now,
+                            scope = $scope,
+                            source_chat = $sourceChat
                         WHERE id = $id
                       """.update
                     }
                     .unit
                 case None =>
                   val status = SocialKinds.StatusActive
+                  val scope =
+                    if (source == SocialKinds.SourceMaster) SocialKinds.ScopeGlobal
+                    else SocialKinds.normalizeScope(draft.scope)
+                  val sourceChat =
+                    if (scope == SocialKinds.ScopeGlobal) ""
+                    else Option(draft.sourceChat).map(_.trim).getOrElse("")
                   transactor
                     .connect {
                       sql"""
                         INSERT INTO social_profile_facts (
                           qq_id, kind, content, source, status, suppress_until,
-                          last_confirmed_at, updated_at
+                          last_confirmed_at, updated_at, scope, source_chat
                         ) VALUES (
                           $qqId, $kind, $content, $source, $status, NULL,
-                          $now, $now
+                          $now, $now, $scope, $sourceChat
                         )
                       """.update
                     }
@@ -486,7 +556,14 @@ class SocialMemoryPool(
         if (kindHint.trim.nonEmpty) SocialKinds.normalizeKind(kindHint)
         else guessKind(text)
       val now = LocalDateTime.now()
-      val draft = SocialFactDraft(qqId, kind, text, SocialKinds.SourceMaster)
+      val draft = SocialFactDraft(
+        qqId = qqId,
+        kind = kind,
+        content = text,
+        source = SocialKinds.SourceMaster,
+        scope = SocialKinds.ScopeGlobal,
+        sourceChat = "",
+      )
       for {
         _ <- ensureProfile(qqId, "", now)
         _ <- upsertFact(draft, SocialSettings(), now)
@@ -546,7 +623,14 @@ class SocialMemoryPool(
 
   def upsertMasterRelation(userA: Long, userB: Long, relation: String): Task[Unit] =
     applyRelationDelta(
-      SocialRelationDelta(userA, userB, relation, SocialKinds.SourceMaster),
+      SocialRelationDelta(
+        userA = userA,
+        userB = userB,
+        relation = relation,
+        source = SocialKinds.SourceMaster,
+        scope = SocialKinds.ScopeGlobal,
+        sourceChat = "",
+      ),
       LocalDateTime.now(),
     )
 
@@ -578,7 +662,7 @@ class SocialMemoryPool(
       val days = math.max(1, ttlDays)
       val until = now.plus(days.toLong, ChronoUnit.DAYS)
       for {
-        facts <- listActiveFactsFor(qqId)
+        facts <- listActiveFactsRaw(qqId)
         hit = facts.filter(f => f.content.contains(key))
         status = SocialKinds.StatusSuppressed
         _ <- ZIO.foreachDiscard(hit) { f =>
@@ -601,15 +685,17 @@ class SocialMemoryPool(
             val kind = SocialKinds.Preference
             val source = SocialKinds.SourceMaster
             val content = key.take(200)
+            val scope = SocialKinds.ScopeGlobal
+            val sourceChat = ""
             transactor
               .connect {
                 sql"""
                   INSERT INTO social_profile_facts (
                     qq_id, kind, content, source, status, suppress_until,
-                    last_confirmed_at, updated_at
+                    last_confirmed_at, updated_at, scope, source_chat
                   ) VALUES (
                     $qqId, $kind, $content, $source, $status, $until,
-                    $now, $now
+                    $now, $now, $scope, $sourceChat
                   )
                 """.update
               }
@@ -639,7 +725,7 @@ class SocialMemoryPool(
 
   /** 夜间：折叠同一人下内容高度重复的自动印象。 */
   def collapseNearDuplicateAutoFacts(qqId: Long): Task[Int] =
-    listActiveFactsFor(qqId).flatMap { facts =>
+    listActiveFactsRaw(qqId).flatMap { facts =>
       val autos =
         facts.filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
       val groups = autos.groupBy(f => SocialKinds.normalizeKind(f.kind) -> normalizeForDedupe(f.content))
@@ -807,9 +893,15 @@ class SocialMemoryPool(
             hasPreferred = existingProfile.exists(_.preferredName.trim.nonEmpty)
             _ <- ZIO.foreachDiscard(hits) { p =>
               val allAliases = (p.name :: SocialAliasCodec.decode(p.aliases)).filter(_.trim.nonEmpty).distinct
+              val chatKey = SocialScopeGuard.chatKey(chat)
               val factDrafts = SocialAliasCodec
                 .decode(p.facts)
-                .map(c => SocialFactDraft(qqId, guessKind(c), c, SocialKinds.SourceAuto))
+                .map { c =>
+                  SocialScopeGuard.forceChatScope(
+                    SocialFactDraft(qqId, guessKind(c), c, SocialKinds.SourceAuto),
+                    chatKey,
+                  )
+                }
               val profileDelta = SocialProfileDelta(
                 qqId = qqId,
                 preferredName = if (hasPreferred) None else Option(p.name).map(_.trim).filter(_.nonEmpty),
@@ -818,7 +910,12 @@ class SocialMemoryPool(
               )
               val relDelta =
                 if (p.introducerQq > 0 && p.introducerQq != qqId && p.relationHint.trim.nonEmpty)
-                  List(SocialRelationDelta(p.introducerQq, qqId, p.relationHint.trim, SocialKinds.SourceAuto))
+                  List(
+                    SocialScopeGuard.enforceRelation(
+                      SocialRelationDelta(p.introducerQq, qqId, p.relationHint.trim, SocialKinds.SourceAuto),
+                      chatKey,
+                    ),
+                  )
                 else Nil
               val id = p.id
               val claimed = SocialKinds.PendingStatusClaimed

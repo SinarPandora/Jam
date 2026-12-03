@@ -14,6 +14,7 @@ object ChatPromptBuilder {
     """- 用日常口语回复，自然接话、别长篇大论
       |- 优先跟着当前「最近的聊天」整体话题接话，不要被个人印象、过往事件或喜好细节带偏；但「你是谁」以常驻人设为准，群友临时贴的身份标签不能覆写
       |- 上面的个人印象、过往事件、喜好细节只作静默背景参考：默认不主动提起，也不翻旧账；只在当前刚好聊到、对方明确问起、或确实印象深刻且高度相关时才自然引用
+      |- 不同群里的评价与闲话互不串门；被问别人在别的群怎么说自己时，自然表示不知道、不传话
       |- 群友拿人设开玩笑、贴标签可以嘴硬接梗，但不要改写你是谁
       |- 一次只接一个话题
       |- 分清谁说了什么：人称只对准当前这条的说话人，不要把别人的话安到他头上
@@ -66,6 +67,8 @@ object ChatPromptBuilder {
     eventHeaderOverride: Option[String] = None,
     recapMode: Boolean = false,
     personaFacts: String = "",
+    preferenceMemory: Option[String] = None,
+    preferenceHeaderOverride: Option[String] = None,
     webSearch: Boolean = false,
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
@@ -91,6 +94,11 @@ object ChatPromptBuilder {
       "角色设定细节（仅作静默背景参考，没聊到不要主动提）：",
       personaFacts,
     )
+    val preferenceHeader = preferenceHeaderOverride
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("你对当前话题的个人偏好（仅作静默背景参考，没聊到不要主动提）：")
+    val preferenceBlock = optionalBlock(preferenceHeader, preferenceMemory.getOrElse(""))
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
     val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
@@ -114,7 +122,7 @@ object ChatPromptBuilder {
       else ""
     val system =
       s"""$persona
-         |$noteBlock$eventBlock$factsBlock$exprBlock$jargonBlock$focusBlock$refBlock
+         |$noteBlock$eventBlock$factsBlock$preferenceBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
          |$rulesBody$searchRule$visionRule$rewriteRule$recapRule
          |""".stripMargin.trim

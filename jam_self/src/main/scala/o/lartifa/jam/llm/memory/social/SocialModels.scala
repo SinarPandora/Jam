@@ -55,6 +55,10 @@ final case class SocialFactDraft(
   content: String,
   source: String = "auto",
   suppress: Boolean = false,
+  /** 模型标记或代码强制：仅限来源会话可见 */
+  privateToChat: Boolean = false,
+  scope: String = SocialKinds.ScopeGlobal,
+  sourceChat: String = "",
 )
 
 final case class SocialProfileDelta(
@@ -72,6 +76,8 @@ final case class SocialRelationDelta(
   userB: Long,
   relation: String,
   source: String = "auto",
+  scope: String = SocialKinds.ScopeChat,
+  sourceChat: String = "",
 )
 
 final case class SocialPendingDelta(
@@ -114,6 +120,8 @@ object SocialKinds {
   val PendingStatusPending: String = "pending"
   val PendingStatusClaimed: String = "claimed"
   val PendingStatusExpired: String = "expired"
+  val ScopeGlobal: String = "global"
+  val ScopeChat: String = "chat"
 
   def normalizeKind(raw: String): String =
     Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
@@ -127,6 +135,15 @@ object SocialKinds {
       case SourceMaster | "主人" | "手动" => SourceMaster
       case _                              => SourceAuto
     }
+
+  def normalizeScope(raw: String): String =
+    Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
+      case ScopeGlobal | "全局" | "跨群" => ScopeGlobal
+      case _                             => ScopeChat
+    }
+
+  def scopeLabel(scope: String): String =
+    if (normalizeScope(scope) == ScopeGlobal) "全局" else "仅本群"
 }
 
 object SocialAliasCodec {

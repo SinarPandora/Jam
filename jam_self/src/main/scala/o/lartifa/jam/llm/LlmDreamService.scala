@@ -4,6 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.database.PersonNoteFactRecord
 import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.social.SocialMemoryService
 import o.lartifa.jam.pool.{ChatEventSummaryPool, JamContext, PersonNotesPool}
 import zio.{Task, ZIO}
@@ -13,7 +14,7 @@ import java.time.LocalDateTime
 /**
  * 夜间 dreaming：就寝后整理开闲聊会话的近期片段 → 事件摘要，
  * 顺带折叠/合并人物笔记里的近义重复，并向主人推送梦境。
- * topic_card 模式下改跑 B 区社交夜间整理，不再读写旧 person_note。
+ * topic_card 模式下改跑 B 区社交与 C 区喜好夜间整理，不再读写旧 person_note。
  * 睡觉时 BotMode 已切走 SXDL/LLM 热路径；此处只跑后台整理。
  */
 class LlmDreamService(
@@ -21,6 +22,7 @@ class LlmDreamService(
   eventPool: ChatEventSummaryPool = ChatEventSummaryPool.shared,
   notes: PersonNotesPool = PersonNotesPool.shared,
   social: SocialMemoryService = SocialMemoryService.shared,
+  preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
 ) {
   private lazy val logger: HyLogger =
@@ -35,7 +37,8 @@ class LlmDreamService(
       val topicCardMode = c.memoryEngine == "topic_card"
       for {
         _ <-
-          if (topicCardMode) social.runNightlyMaintenance()
+          if (topicCardMode)
+            social.runNightlyMaintenance() *> preference.runNightlyMaintenance()
           else collapsePersonNotesCheap(c)
         logs <-
           if (chats.isEmpty)

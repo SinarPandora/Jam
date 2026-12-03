@@ -28,4 +28,12 @@ class LlmMasterCommandsSocialSpec extends AnyFlatSpec with Matchers {
       Some(ImpressionEdit.AddFact("说话很快，爱玩梗"))
     LlmMasterCommands.parseImpressionEdit("   ") shouldBe None
   }
+
+  "LlmMasterCommands.commands" should "register preference management commands" in {
+    val names = LlmMasterCommands.commands.map(_.getClass.getSimpleName)
+    names.exists(_.contains("ShowPreferences")) shouldBe true
+    names.exists(_.contains("AddPreference")) shouldBe true
+    names.exists(_.contains("ForgetPreference")) shouldBe true
+    names.exists(_.contains("ClearPreferences")) shouldBe true
+  }
 }

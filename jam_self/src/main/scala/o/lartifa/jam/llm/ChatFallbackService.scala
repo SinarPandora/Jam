@@ -270,7 +270,15 @@ class ChatFallbackService(
                 ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
               case Engage =>
                 asideHint(event, chat, c).flatMap { hint =>
-                  judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap {
+                  judged(
+                    event,
+                    chat,
+                    lull = false,
+                    turnText,
+                    excludeIds,
+                    hint,
+                    attachMemoryHint = true,
+                  ).flatMap {
                     case Verdict.Skip =>
                       ZIO.succeed(logDebug("接话裁判：不回"))
                     case verdict =>
@@ -380,11 +388,22 @@ class ChatFallbackService(
     turnText: String,
     excludeIds: Set[Long],
     extraHint: String,
+    attachMemoryHint: Boolean = false,
   ): Task[Verdict] =
     replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val silence =
+      val baseSilence =
         Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      replyJudge(event, lull, silence, turnText, excludeIds)
+      val hintEffect: Task[String] =
+        if (!attachMemoryHint) ZIO.succeed("")
+        else
+          memoryEngine()
+            .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
+            .catchAll(_ => ZIO.succeed(""))
+      hintEffect.flatMap { memoryHint =>
+        val silence =
+          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
+        replyJudge(event, lull, silence, turnText, excludeIds)
+      }
     }
 
   private def scheduleSend(
@@ -434,6 +453,7 @@ class ChatFallbackService(
                         text,
                         Set(event.messageId),
                         "",
+                        attachMemoryHint = true,
                       ).flatMap {
                         case Verdict.Skip =>
                           ZIO.succeed(logDebug("静音裁判：不回"))
@@ -638,6 +658,8 @@ class ChatFallbackService(
         eventHeaderOverride = bits.eventHeaderOverride,
         recapMode = bits.isRecap,
         personaFacts = facts,
+        preferenceMemory = bits.preferenceMemory,
+        preferenceHeaderOverride = bits.preferenceHeaderOverride,
         webSearch = searchOn,
         vision = hasVision,
         currentTextOverride = Some(justSaid),

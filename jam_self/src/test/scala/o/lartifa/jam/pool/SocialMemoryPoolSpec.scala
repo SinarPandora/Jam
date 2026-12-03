@@ -64,7 +64,9 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
             |  status VARCHAR(16) DEFAULT 'active' NOT NULL,
             |  suppress_until TIMESTAMP,
             |  last_confirmed_at TIMESTAMP NOT NULL,
-            |  updated_at TIMESTAMP NOT NULL
+            |  updated_at TIMESTAMP NOT NULL,
+            |  scope VARCHAR(16) DEFAULT 'global' NOT NULL,
+            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL
             |)""".stripMargin,
         )
         st.execute(
@@ -77,6 +79,9 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
             |  source VARCHAR(16) DEFAULT 'auto' NOT NULL,
             |  last_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
             |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            |  scope VARCHAR(16) DEFAULT 'chat' NOT NULL,
+            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL,
+            |  seen_chats TEXT DEFAULT '' NOT NULL,
             |  CONSTRAINT social_relations_pair_uid UNIQUE (user_a, user_b)
             |)""".stripMargin,
         )
@@ -122,19 +127,28 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
   it should "normalize relation pairs and require evidence for auto recall" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 11, 0)
     val settings = SocialSettings()
+    val chat = ChatInfo("group", 55L)
     run(
       pool.applyDelta(
         SocialDelta(
-          relations = List(SocialRelationDelta(202L, 101L, "常一起聊游戏")),
+          relations = List(
+            SocialRelationDelta(
+              202L,
+              101L,
+              "常一起聊游戏",
+              scope = SocialKinds.ScopeChat,
+              sourceChat = chat.serialize,
+            ),
+          ),
         ),
         settings,
         now,
       ),
     )
-    val once = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    val once = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
     once shouldBe empty
 
-    val raw = run(pool.listRelationsFor(101L))
+    val raw = run(pool.listRelationsFor(101L, chat))
     raw should have size 1
     raw.head.userA shouldBe 101L
     raw.head.userB shouldBe 202L
@@ -143,13 +157,21 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     run(
       pool.applyDelta(
         SocialDelta(
-          relations = List(SocialRelationDelta(101L, 202L, "常一起聊游戏")),
+          relations = List(
+            SocialRelationDelta(
+              101L,
+              202L,
+              "常一起聊游戏",
+              scope = SocialKinds.ScopeChat,
+              sourceChat = chat.serialize,
+            ),
+          ),
         ),
         settings,
         now.plusMinutes(2),
       ),
     )
-    val twice = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2))
+    val twice = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
     twice.map(_.relation) shouldBe List("常一起聊游戏")
     twice.head.evidenceCount shouldBe 2
   }
@@ -294,12 +316,96 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     claimed shouldBe 1
     run(pool.listPending(chat)) shouldBe empty
     run(pool.getProfile(707L)).map(_.preferredName) shouldBe Some("阿明")
-    run(pool.listActiveFactsFor(707L)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
-    run(pool.listRelationsFor(707L)).map(_.relation) shouldBe List("画友")
+    run(pool.listActiveFactsFor(707L, chat)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
+    run(pool.listRelationsFor(707L, chat)).map(_.relation) shouldBe List("画友")
 
     // 过期清理
     run(pool.upsertPending(chat, SocialPendingDelta(name = "旧路人", facts = List("路过")), now.minusDays(40)))
     run(pool.expireOldPending(30, now)) shouldBe 1
     run(pool.listPending(chat)) shouldBe empty
+  }
+
+  it should "hide chat-scoped facts and relations from other chats and private" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 18, 0)
+    val groupA = ChatInfo("group", 11L)
+    val groupB = ChatInfo("group", 22L)
+    val dm = ChatInfo("private", 909L)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 909L,
+              facts = List(
+                SocialFactDraft(
+                  qqId = 909L,
+                  kind = SocialKinds.Impression,
+                  content = "小圈子里被吐槽",
+                  scope = SocialKinds.ScopeChat,
+                  sourceChat = groupA.serialize,
+                ),
+                SocialFactDraft(
+                  qqId = 909L,
+                  kind = SocialKinds.Address,
+                  content = "叫我九零九",
+                  scope = SocialKinds.ScopeGlobal,
+                ),
+              ),
+            ),
+          ),
+          relations = List(
+            SocialRelationDelta(
+              userA = 101L,
+              userB = 909L,
+              relation = "同班",
+              scope = SocialKinds.ScopeChat,
+              sourceChat = groupA.serialize,
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(pool.listActiveFactsFor(909L, groupA)).map(_.content) should contain allOf ("小圈子里被吐槽", "叫我九零九")
+    run(pool.listActiveFactsFor(909L, groupB)).map(_.content) shouldBe List("叫我九零九")
+    run(pool.listActiveFactsFor(909L, dm)).map(_.content) shouldBe List("叫我九零九")
+    run(pool.listRelationsAmong(List(101L, 909L), 1, groupA)).map(_.relation) shouldBe List("同班")
+    run(pool.listRelationsAmong(List(101L, 909L), 1, groupB)) shouldBe empty
+    run(pool.listRelationsAmong(List(101L, 909L), 1, dm)) shouldBe empty
+  }
+
+  it should "upgrade relation to global after two chats observe it" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 19, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(
+            SocialRelationDelta(201L, 202L, "室友", SocialKinds.SourceAuto, SocialKinds.ScopeChat, "group_1"),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          relations = List(
+            SocialRelationDelta(201L, 202L, "室友", SocialKinds.SourceAuto, SocialKinds.ScopeChat, "group_2"),
+          ),
+        ),
+        settings,
+        now.plusMinutes(1),
+      ),
+    )
+    val rel = run(pool.listRelationsAmong(List(201L, 202L), 1, ChatInfo("private", 201L))).head
+    rel.scope shouldBe SocialKinds.ScopeGlobal
+    rel.relation shouldBe "室友"
+
+    // 私聊对象是 999L 时，即使 201-202 是 global 关系也不应被带入 999L 的私聊
+    run(pool.listRelationsAmong(List(201L, 202L, 999L), 1, ChatInfo("private", 999L))) shouldBe empty
   }
 }

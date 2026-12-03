@@ -48,6 +48,17 @@ trait MemoryEngine {
 
   /** true 时 ChatFallback 不再读写旧 person_note，改用 bits.socialMemory */
   def handlesSocialMemory: Boolean = false
+
+  /**
+   * 开口裁判软信号（A 热度 + B 说话人好感 + C 喜好）；默认空。
+   * 仅普通群聊 / 静音补话使用，@ / 私聊不注入。
+   */
+  def buildJudgeHint(
+    chat: ChatInfo,
+    event: ChatMessage,
+    recentLines: Seq[String],
+    currentText: String,
+  ): Task[String] = ZIO.succeed("")
 }
 
 final case class MemoryPromptBits(
@@ -58,4 +69,6 @@ final case class MemoryPromptBits(
   recapMaxChars: Option[Int] = None,
   socialMemory: Option[String] = None,
   socialHeaderOverride: Option[String] = None,
+  preferenceMemory: Option[String] = None,
+  preferenceHeaderOverride: Option[String] = None,
 )
