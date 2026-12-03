@@ -110,6 +110,57 @@ class SocialParticipantResolverSpec extends AnyFlatSpec with Matchers {
     SocialParticipantResolver.aliasHitInText("好", "好") shouldBe true
   }
 
+  it should "extract mention-frame names including single-char" in {
+    SocialParticipantResolver.extractMentionQueryNames("认识习吗") shouldBe List("习")
+    SocialParticipantResolver.extractMentionQueryNames("习是谁") shouldBe List("习")
+    SocialParticipantResolver.extractMentionQueryNames("你知道神父吗") shouldBe List("神父")
+    SocialParticipantResolver.extractMentionQueryNames("今天天气不错") shouldBe Nil
+  }
+
+  it should "exact-match single-char alias from mention frame and seat that person first" in {
+    val profiles = Seq(
+      profile(814664044L, "神父", "习"),
+      profile(202L, "花匠"),
+    )
+    val event = msg(30L, "认识习吗", sender = 100L)
+    val resolved = SocialParticipantResolver.resolve(
+      event = event,
+      currentText = "认识习吗",
+      history = Seq(record(1L, "闲聊", 202L)),
+      profiles = profiles,
+      maxRelated = 3,
+    )
+    resolved.relatedIds.head shouldBe 814664044L
+    resolved.matchedAliasesByQq.get(814664044L) shouldBe Some(List("习"))
+    // 「大家好」仍不得靠子串误撞单字「好」
+    SocialParticipantResolver
+      .resolve(
+        event = msg(31L, "大家好", sender = 100L),
+        currentText = "大家好",
+        history = Nil,
+        profiles = Seq(profile(888L, "某人", "好")),
+        maxRelated = 3,
+      )
+      .relatedIds shouldBe empty
+  }
+
+  it should "skip ambiguous exact alias when two people share the same nickname" in {
+    val profiles = Seq(
+      profile(301L, "甲", "习"),
+      profile(302L, "乙", "习"),
+    )
+    val resolved = SocialParticipantResolver.resolve(
+      event = msg(32L, "认识习吗", sender = 100L),
+      currentText = "认识习吗",
+      history = Nil,
+      profiles = profiles,
+      maxRelated = 3,
+    )
+    resolved.relatedIds should not contain 301L
+    resolved.relatedIds should not contain 302L
+    resolved.matchedAliasesByQq shouldBe empty
+  }
+
   "SocialFastDetector" should "detect address preference and forget intents" in {
     SocialFastDetector.shouldFastLane("以后叫我葱葱") shouldBe true
     SocialFastDetector.shouldFastLane("我不吃香菜") shouldBe true

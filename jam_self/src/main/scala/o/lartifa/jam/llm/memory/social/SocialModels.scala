@@ -100,6 +100,8 @@ final case class SocialPersonSeat(
   profile: SocialProfileRecord,
   facts: List[SocialProfileFactRecord],
   isCurrentSpeaker: Boolean,
+  /** 本轮点名句式命中的外号，座位图优先写出「也叫」 */
+  highlightedAliases: List[String] = Nil,
 )
 
 final case class SocialSeatContext(

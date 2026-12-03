@@ -18,12 +18,12 @@ object SocialPromptFormatter {
     val parts = List.newBuilder[String]
 
     seat.speaker.foreach { s =>
-      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts)}"
+      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases)}"
     }
 
     if (seat.others.nonEmpty) {
       val lines = seat.others.map { o =>
-        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts)}"
+        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases)}"
       }
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
@@ -90,10 +90,26 @@ object SocialPromptFormatter {
     qqId: Long,
     profile: o.lartifa.jam.database.SocialProfileRecord,
     facts: List[SocialProfileFactRecord],
+    highlightedAliases: List[String] = Nil,
   ): String = {
     val name =
       Option(profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户$qqId")
     val tone = describeTone(profile.familiarity, profile.affinity, profile.stance)
+    val allAliases =
+      SocialAliasCodec.decode(profile.aliases).map(_.trim).filter(_.nonEmpty)
+    val hit =
+      highlightedAliases
+        .map(_.trim)
+        .filter(a => a.nonEmpty && !a.equalsIgnoreCase(name))
+    val rest =
+      allAliases
+        .filterNot(a => a.equalsIgnoreCase(name) || hit.exists(_.equalsIgnoreCase(a)))
+        .filter(_.length <= 12)
+        .take(2)
+    val extras = (hit ++ rest).distinct.take(3)
+    val aliasNote =
+      if (extras.isEmpty) ""
+      else s"也叫：${extras.mkString("/")}；"
     val factBits =
       facts
         .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster || f.content.trim.nonEmpty)
@@ -103,7 +119,7 @@ object SocialPromptFormatter {
     val factText =
       if (factBits.isEmpty) ""
       else "；" + factBits.mkString("；")
-    s"$name（$tone）$factText"
+    s"$name（$aliasNote$tone）$factText"
   }
 
   def describeTone(familiarity: Int, affinity: Int, stance: String): String = {
