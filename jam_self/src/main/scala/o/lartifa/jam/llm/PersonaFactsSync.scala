@@ -53,7 +53,9 @@ object PersonaFactsSync {
         } yield ()
       }
     for {
-      _ <- personaSync
+      _ <- personaSync.catchAll { err =>
+        ZIO.succeed(debug(s"persona_facts 同步失败（不影响先天喜好）：${err.getMessage}"))
+      }
       n <- preference.syncInnateFromPersona(cfg.personaFactsText)
       _ <- ZIO.succeed(if (n > 0) debug(s"bot_preferences：已同步 $n 条先天喜好") else ())
     } yield ()

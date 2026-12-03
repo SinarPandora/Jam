@@ -94,8 +94,13 @@ final class TopicCardMemoryEngine(
       social.buildSeatMap(chat, event, history, currentText)
     val prefEffect: Task[Option[String]] =
       ZIO.succeed {
-        val snap = Option(latestTopicByChat.get(chat.serialize))
-        preference.buildPromptBits(currentText, snap.flatMap(_.embedding))
+        val snap = freshSnapshot(chat, s)
+        val matchText =
+          (recentLines.takeRight(2) :+ Option(currentText).getOrElse(""))
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .mkString("\n")
+        preference.buildPromptBits(matchText, snap.flatMap(_.embedding))
       }
 
     for {
@@ -110,33 +115,47 @@ final class TopicCardMemoryEngine(
     )
   }
 
+  private def freshSnapshot(chat: ChatInfo, s: TopicCardSettings): Option[ActiveTopicSnapshot] = {
+    val maxAgeMs = math.min(math.max(s.mergeWindowMs, 60_000L), 30 * 60 * 1000L)
+    Option(latestTopicByChat.get(chat.serialize)).filter(snap => nowMs() - snap.lastActiveAtMs <= maxAgeMs)
+  }
+
   override def buildJudgeHint(
     chat: ChatInfo,
     event: ChatMessage,
     recentLines: Seq[String],
     currentText: String,
   ): Task[String] = {
-    val snap = Option(latestTopicByChat.get(chat.serialize))
-    val aLine = snap.map { s =>
+    val s = settings
+    val snap = freshSnapshot(chat, s)
+    val aLine = snap.map { st =>
       val hot =
-        if (s.messageCount >= 6) "刚才这个话题正聊得热"
-        else if (s.messageCount >= 3) "刚才这个话题还有人在接"
+        if (st.messageCount >= 6) "刚才这个话题正聊得热"
+        else if (st.messageCount >= 3) "刚才这个话题还有人在接"
         else "刚才刚起了个话头"
-      val title = Option(s.title).map(_.trim).filter(_.nonEmpty).getOrElse("这个话题")
-      s"$hot（$title）。"
+      val joined = if (st.botParticipated) "，你刚才已经接过话" else "，你还没插过话"
+      val title = Option(st.title).map(_.trim).filter(_.nonEmpty).getOrElse("这个话题")
+      s"$hot（$title）$joined。"
     }
-    val cLine = Option(preference.buildJudgeHint(currentText, snap.flatMap(_.embedding)))
+    val prefQuery =
+      (recentLines.takeRight(2) :+ Option(currentText).getOrElse(""))
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .mkString("\n")
+    val cLine = Option(preference.buildJudgeHint(prefQuery, snap.flatMap(_.embedding)))
       .map(_.trim)
       .filter(_.nonEmpty)
-    val bEffect =
-      socialPool.getProfile(event.senderId).map { opt =>
-        opt.map { p =>
-          val name =
-            Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
-          val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
-          s"当前说话的人是$name（$tone）。"
+    val bEffect: Task[Option[String]] =
+      if (!s.social.enabled || event.senderId <= 0) ZIO.succeed(None)
+      else
+        socialPool.getProfile(event.senderId).map { opt =>
+          opt.map { p =>
+            val name =
+              Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
+            val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
+            s"当前说话的人是$name（$tone）。"
+          }
         }
-      }
     bEffect
       .map { bLine =>
         Seq(aLine, bLine, cLine).flatten.map(_.trim).filter(_.nonEmpty).mkString("\n")
@@ -166,7 +185,7 @@ final class TopicCardMemoryEngine(
       if (!SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
       else
         social
-          .observeFastTurn(line)
+          .observeFastTurn(chat, line)
           .catchAll(err => ZIO.succeed(logDebug(s"社交快车道失败：${err.getMessage}")))
           .forkDaemon
           .unit
@@ -332,6 +351,7 @@ final class TopicCardMemoryEngine(
                 messageCount = messageCount,
                 lastActiveAtMs = t,
                 embedding = embVec,
+                botParticipated = batch.exists(_.isBot),
               ),
             )
           }
@@ -341,6 +361,7 @@ final class TopicCardMemoryEngine(
         val mergedPeople =
           (old.map(o => splitPeople(o.participants)).getOrElse(Nil) ++ participants).distinct
         val mc = old.map(_.messageCount).getOrElse(0) + math.max(1, messageCountDelta)
+        val prevBot = Option(latestTopicByChat.get(chat.serialize)).exists(_.botParticipated)
         for {
           embPair <- embedTextWithVector(s"$title\n$summary")
           (embLit, embVec) = embPair
@@ -366,6 +387,7 @@ final class TopicCardMemoryEngine(
                 messageCount = mc,
                 lastActiveAtMs = t,
                 embedding = embVec,
+                botParticipated = prevBot || batch.exists(_.isBot),
               ),
             )
           }
@@ -469,6 +491,7 @@ final case class ActiveTopicSnapshot(
   messageCount: Int,
   lastActiveAtMs: Long,
   embedding: Option[Array[Float]],
+  botParticipated: Boolean = false,
 )
 
 object TopicCardMemoryEngine {

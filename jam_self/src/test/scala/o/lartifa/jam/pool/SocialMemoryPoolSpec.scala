@@ -404,5 +404,8 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     val rel = run(pool.listRelationsAmong(List(201L, 202L), 1, ChatInfo("private", 201L))).head
     rel.scope shouldBe SocialKinds.ScopeGlobal
     rel.relation shouldBe "室友"
+
+    // 私聊对象是 999L 时，即使 201-202 是 global 关系也不应被带入 999L 的私聊
+    run(pool.listRelationsAmong(List(201L, 202L, 999L), 1, ChatInfo("private", 999L))) shouldBe empty
   }
 }

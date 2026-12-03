@@ -234,24 +234,37 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       val topicPool = new ChatTopicCardPool(xa)
       val socialPool = new SocialMemoryPool(xa)
       val appCfg = baseCfg(socialEnabled = true)
+      val noHttpClient = new OpenAiChatClient(() => appCfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] =
+          ZIO.fail(new IllegalStateException("测试禁止发起真实 HTTP 请求"))
+      }
       val social = new SocialMemoryService(
         pool = socialPool,
         topicPool = topicPool,
-        chatClient = new OpenAiChatClient(() => appCfg),
+        chatClient = noHttpClient,
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
         groupMembersLookup = _ => ZIO.succeed(Nil),
       )
       val preference = new PreferenceMemoryService(
-        chatClient = new OpenAiChatClient(() => appCfg),
+        chatClient = noHttpClient,
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
       )
       val engine = new TopicCardMemoryEngine(
         pool = topicPool,
-        chatClient = new OpenAiChatClient(() => appCfg),
+        chatClient = noHttpClient,
         social = social,
         preference = preference,
         cfg = () => appCfg,
@@ -580,6 +593,262 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       run(socialPool.listPending(chat)) shouldBe empty
       run(socialPool.listActiveFactsFor(4004L, chat)).map(_.content) shouldBe List("超会修电脑")
       run(socialPool.listRelationsFor(4004L, chat)).map(_.relation) shouldBe List("大学同学")
+    }
+  }
+
+  it should "scope fast-lane address as global and impression as chat using real chat context" in {
+    withSocialEngine { (_, socialPool, chat) =>
+      val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
+      val stubClient = new OpenAiChatClient(() => cfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int],
+          webSearch: Boolean,
+          images: List[String],
+          imageDetail: String,
+          reflect: Boolean,
+          deepThink: Boolean,
+        ): Task[String] =
+          ZIO.succeed(
+            """{
+              |  "profiles":[{
+              |    "qq_id":5005,
+              |    "facts":[
+              |      {"kind":"address","content":"以后叫我阿五"},
+              |      {"kind":"impression","content":"今天看起来很累"}
+              |    ]
+              |  }],
+              |  "relations":[]
+              |}""".stripMargin,
+          )
+      }
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null),
+        chatClient = stubClient,
+        cfg = () => cfg,
+      )
+      run(
+        svc.observeFastTurn(
+          chat,
+          IncomingLine(1L, 5005L, "五号", "以后叫我阿五吧，今天真累", 1000L),
+        ),
+      )
+      run(socialPool.listActiveFactsFor(5005L, chat)).map(_.content) should contain allOf (
+        "以后叫我阿五",
+        "今天看起来很累",
+      )
+      // 异群与私聊只能看到 global 的称呼，看不到 chat 级的主观印象
+      run(socialPool.listActiveFactsFor(5005L, ChatInfo("group", 999L))).map(_.content) shouldBe List("以后叫我阿五")
+      run(socialPool.listActiveFactsFor(5005L, ChatInfo("private", 5005L))).map(_.content) shouldBe List("以后叫我阿五")
+    }
+  }
+
+  "ChatFallbackService (judge soft hints)" should "attach buildJudgeHint only on non-immediate normal group chat" in {
+    val hintCalls = new AtomicInteger(0)
+    val seenHints = new CopyOnWriteArrayList[String]()
+    val sent = new CopyOnWriteArrayList[String]()
+
+    val engine: MemoryEngine = new MemoryEngine {
+      override def handlesSocialMemory: Boolean = true
+      def dialogueContextSize: Int = 6
+      def loadForPrompt(chat: ChatInfo, event: ChatMessage): Task[MemoryPromptBits] =
+        ZIO.succeed(MemoryPromptBits())
+      def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = ZIO.unit
+      override def buildJudgeHint(
+        chat: ChatInfo,
+        event: ChatMessage,
+        recentLines: Seq[String],
+        currentText: String,
+      ): Task[String] = {
+        hintCalls.incrementAndGet()
+        ZIO.succeed("你平时很喜欢「红茶」，看到大家聊这个会更有兴致接话。")
+      }
+    }
+
+    val alwaysOpenGate: ReplyGate = new ReplyGate {
+      def decide(event: ChatMessage, chat: ChatInfo, nowMs: Long): Task[GateDecision] = ZIO.succeed(Engage)
+      def recordSpoke(chat: ChatInfo, nowMs: Long, repliedTo: Long): Task[Unit] = ZIO.unit
+      def lastReplied(chat: ChatInfo): Task[(Long, Long)] = ZIO.succeed((0L, 0L))
+      def noteHumanMessage(chat: ChatInfo): Task[Unit] = ZIO.unit
+      def humanSilence(chat: ChatInfo): Task[(Int, Boolean)] = ZIO.succeed((0, false))
+      def lullAlreadySpoken(chat: ChatInfo): Task[Boolean] = ZIO.succeed(false)
+      def markLullSpoken(chat: ChatInfo): Task[Unit] = ZIO.unit
+    }
+
+    val out = new OutboundGateway {
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean): Long = {
+        sent.add(message)
+        2L
+      }
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String): Unit = ()
+      def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
+    }
+
+    val cfg = baseCfg(socialEnabled = true)
+    val client = new OpenAiChatClient(() => cfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = ZIO.succeed("红茶好喝")
+    }
+
+    val service = new ChatFallbackService(
+      client = client,
+      cfg = () => cfg,
+      debouncer = new ChatDebouncer(),
+      memoryEngine = () => engine,
+      replyGate = () => alwaysOpenGate,
+      replyJudge = { (_, _, silence, _, _) =>
+        seenHints.add(silence)
+        ZIO.succeed(Verdict.Short)
+      },
+      sessionAllowed = _ => true,
+      thinkEnabled = () => false,
+      characterName = () => "果酱",
+      recentHistory = (_, _) => ZIO.succeed(Seq.empty),
+      lookupMessageById = _ => ZIO.succeed(None),
+      recordBotReply = (_, _) => ZIO.succeed(true),
+      recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
+    )
+
+    // 1. @ 触发走立即路径：绝不调用 buildJudgeHint
+    run(service.maybeReply(groupMsg(81L, "[CQ:at,qq=9] 喝红茶吗", 1001L, 67L, out)))
+    run(awaitUntil(sent.size() >= 1))
+    hintCalls.get() shouldBe 0
+    seenHints.get(0) should not include "红茶"
+
+    // 2. 普通群聊走裁判路径：应注入 buildJudgeHint
+    run(service.maybeReply(groupMsg(82L, "今天泡了壶红茶", 1002L, 68L, out)))
+    run(awaitUntil(sent.size() >= 2))
+    hintCalls.get() shouldBe 1
+    seenHints.get(1) should include("你平时很喜欢「红茶」")
+  }
+
+  "TopicCardMemoryEngine.buildJudgeHint" should "combine A topic heat, B speaker tone, and C preference stance" in {
+    withSocialEngine { (_, socialPool, chat) =>
+      val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+      run(socialPool.touchSpeaker(1001L, "喵君", now))
+      val hCfg = new HikariConfig()
+      hCfg.setJdbcUrl(
+        s"jdbc:h2:mem:jam-pref-hint-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+      )
+      hCfg.setDriverClassName("org.h2.Driver")
+      val pds = new HikariDataSource(hCfg)
+      try {
+        val c = pds.getConnection
+        try {
+          val st = c.createStatement()
+          st.execute(
+            """CREATE TABLE bot_preferences (
+              |  id BIGSERIAL PRIMARY KEY,
+              |  topic VARCHAR(80) DEFAULT '' NOT NULL,
+              |  topic_key VARCHAR(80) DEFAULT '' NOT NULL,
+              |  keywords TEXT DEFAULT '' NOT NULL,
+              |  valence INT DEFAULT 0 NOT NULL,
+              |  engagement INT DEFAULT 0 NOT NULL,
+              |  reason VARCHAR(120) DEFAULT '' NOT NULL,
+              |  origin VARCHAR(16) DEFAULT 'learned' NOT NULL,
+              |  status VARCHAR(16) DEFAULT 'active' NOT NULL,
+              |  suppress_until TIMESTAMP,
+              |  mention_count INT DEFAULT 0 NOT NULL,
+              |  last_triggered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+              |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+              |  CONSTRAINT bot_preferences_topic_key_uid UNIQUE (topic_key)
+              |)""".stripMargin,
+          )
+          st.close()
+        } finally c.close()
+        val pxa = TransactorZIO.fromDataSource(pds, SqlDialect.PostgreSQL)
+        val prefPool = new o.lartifa.jam.pool.BotPreferencePool(pxa)
+        val appCfg = baseCfg(socialEnabled = true).copy(
+          topicCard = TopicCardSettings(
+            batchSize = 2,
+            batchIdleMs = 60_000L,
+            social = SocialSettings(enabled = true),
+            preference = PreferenceSettings(enabled = true),
+          ),
+        )
+        val stubChat = new OpenAiChatClient(() => appCfg) {
+          override def complete(
+            system: String,
+            user: String,
+            maxTokensOverride: Option[Int],
+            webSearch: Boolean,
+            images: List[String],
+            imageDetail: String,
+            reflect: Boolean,
+            deepThink: Boolean,
+          ): Task[String] =
+            ZIO.succeed(
+              """[{"op":"create","title":"下午喝红茶","summary":"大家在聊红茶","participants":["喵君","你"],"message_count":2}]""",
+            )
+        }
+        val prefSvc = new PreferenceMemoryService(
+          pool = prefPool,
+          socialPool = socialPool,
+          chatClient = stubChat,
+          cfg = () => appCfg,
+        )
+        run(prefSvc.syncInnateFromPersona("喜欢的食物：红茶"))
+        val tPool = new ChatTopicCardPool(pxa) {
+          override def listRecentForMerge(
+            chat: ChatInfo,
+            since: LocalDateTime,
+            limit: Int,
+          ): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+          override def insertCard(
+            chat: ChatInfo,
+            title: String,
+            summary: String,
+            participants: String,
+            messageCount: Int,
+            firstMsgId: Long,
+            lastMsgId: Long,
+            embeddingLiteral: Option[String],
+            startedAt: LocalDateTime,
+            lastActiveAt: LocalDateTime,
+          ): Task[Long] = ZIO.succeed(1L)
+        }
+        val engine = new TopicCardMemoryEngine(
+          pool = tPool,
+          chatClient = stubChat,
+          buffer = run(o.lartifa.jam.llm.memory.topic_card.TopicCardBuffer.make(new ChatDebouncer())),
+          social = new SocialMemoryService(
+            pool = socialPool,
+            topicPool = tPool,
+            chatClient = stubChat,
+            cfg = () => appCfg,
+            groupMembersLookup = _ => ZIO.succeed(Nil),
+          ),
+          preference = prefSvc,
+          socialPool = socialPool,
+          cfg = () => appCfg,
+        )
+        // 通过公开接口推入 1 条人类消息 + 1 条 Bot 回复（batchSize=2 自动触发 flush），建立 A 区内存快照
+        val m1 = groupMsg(1L, "今天下午来泡一壶红茶聊聊", 1001L, chat.chatId)
+        run(engine.observeIncoming(m1, m1.message))
+        run(engine.observeAfterReply(m1, m1.message, "好呀我也想喝红茶"))
+        val hint = run(
+          engine.buildJudgeHint(
+            chat,
+            groupMsg(3L, "红茶配点心真不错", 1001L, chat.chatId),
+            recentLines = Nil,
+            currentText = "红茶配点心真不错",
+          ),
+        )
+        hint should include("你刚才已经接过话")
+        hint should include("喵君")
+        hint should include("红茶")
+      } finally pds.close()
     }
   }
 }

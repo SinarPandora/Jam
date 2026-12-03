@@ -1,6 +1,11 @@
 package o.lartifa.jam.pool
 
-import o.lartifa.jam.database.{BlocksSql, BotPreferenceHit, BotPreferenceRecord}
+import o.lartifa.jam.database.{
+  BlocksSql,
+  BotPreferenceEmbeddingRow,
+  BotPreferenceHit,
+  BotPreferenceRecord,
+}
 import o.lartifa.jam.llm.memory.preference.{
   PreferenceAxes,
   PreferenceDelta,
@@ -41,6 +46,24 @@ class BotPreferencePool(
         }
         .map(_.toList)
     }
+  }
+
+  def listActiveEmbeddingLiterals(): Task[Map[String, String]] = {
+    val status = PreferenceOrigins.StatusActive
+    transactor
+      .connect {
+        sql"""
+          SELECT topic_key, embedding::text AS embedding_text
+          FROM bot_preferences
+          WHERE status = $status AND embedding IS NOT NULL
+        """.query[BotPreferenceEmbeddingRow]
+      }
+      .map { rows =>
+        rows.iterator
+          .filter(r => r.topicKey.nonEmpty && r.embeddingText.nonEmpty)
+          .map(r => r.topicKey -> r.embeddingText)
+          .toMap
+      }
   }
 
   def listAllGrouped(): Task[Map[String, List[BotPreferenceRecord]]] =
@@ -88,38 +111,83 @@ class BotPreferencePool(
       _ <- transactor.connect {
         sql"DELETE FROM bot_preferences WHERE origin = $origin".update
       }.unit
-      _ <- ZIO.foreachDiscard(drafts) { case (topic, topicKey, valence, engagement, reason, keywords, emb) =>
+      written <- ZIO.foldLeft(drafts)(0) { case (acc, (topic, topicKey, valence, engagement, reason, keywords, emb)) =>
         val v = PreferenceAxes.clampValence(valence)
         val e = PreferenceAxes.clampEngagement(engagement)
         val mentions = 0
-        emb match {
-          case Some(lit) if lit.nonEmpty =>
-            transactor.connect {
-              sql"""
-                INSERT INTO bot_preferences (
-                  topic, topic_key, keywords, valence, engagement, reason, origin, status,
-                  suppress_until, mention_count, embedding, last_triggered_at, updated_at
-                ) VALUES (
-                  $topic, $topicKey, $keywords, $v, $e, $reason, $origin, $status,
-                  NULL, $mentions, $lit::vector, $now, $now
-                )
-              """.update
-            }.unit
-          case _ =>
-            transactor.connect {
-              sql"""
-                INSERT INTO bot_preferences (
-                  topic, topic_key, keywords, valence, engagement, reason, origin, status,
-                  suppress_until, mention_count, last_triggered_at, updated_at
-                ) VALUES (
-                  $topic, $topicKey, $keywords, $v, $e, $reason, $origin, $status,
-                  NULL, $mentions, $now, $now
-                )
-              """.update
-            }.unit
+        findByTopicKey(topicKey).flatMap {
+          case Some(old) if PreferenceOrigins.normalizeOrigin(old.origin) == PreferenceOrigins.Master =>
+            // 主人已手动锁定同名主题时保留主人条目，不撞唯一键
+            ZIO.succeed(acc)
+          case Some(old) =>
+            val id = old.id
+            val updateEff = emb match {
+              case Some(lit) if lit.nonEmpty =>
+                transactor.connect {
+                  sql"""
+                    UPDATE bot_preferences
+                    SET topic = $topic,
+                        keywords = $keywords,
+                        valence = $v,
+                        engagement = $e,
+                        reason = $reason,
+                        origin = $origin,
+                        status = $status,
+                        suppress_until = NULL,
+                        embedding = $lit::vector,
+                        updated_at = $now
+                    WHERE id = $id
+                  """.update
+                }.unit
+              case _ =>
+                transactor.connect {
+                  sql"""
+                    UPDATE bot_preferences
+                    SET topic = $topic,
+                        keywords = $keywords,
+                        valence = $v,
+                        engagement = $e,
+                        reason = $reason,
+                        origin = $origin,
+                        status = $status,
+                        suppress_until = NULL,
+                        updated_at = $now
+                    WHERE id = $id
+                  """.update
+                }.unit
+            }
+            updateEff.as(acc + 1)
+          case None =>
+            val insertEff = emb match {
+              case Some(lit) if lit.nonEmpty =>
+                transactor.connect {
+                  sql"""
+                    INSERT INTO bot_preferences (
+                      topic, topic_key, keywords, valence, engagement, reason, origin, status,
+                      suppress_until, mention_count, embedding, last_triggered_at, updated_at
+                    ) VALUES (
+                      $topic, $topicKey, $keywords, $v, $e, $reason, $origin, $status,
+                      NULL, $mentions, $lit::vector, $now, $now
+                    )
+                  """.update
+                }.unit
+              case _ =>
+                transactor.connect {
+                  sql"""
+                    INSERT INTO bot_preferences (
+                      topic, topic_key, keywords, valence, engagement, reason, origin, status,
+                      suppress_until, mention_count, last_triggered_at, updated_at
+                    ) VALUES (
+                      $topic, $topicKey, $keywords, $v, $e, $reason, $origin, $status,
+                      NULL, $mentions, $now, $now
+                    )
+                  """.update
+                }.unit
+            }
+            insertEff.as(acc + 1)
         }
       }
-    } yield drafts.size
+    } yield written
   }
 
   def upsertMaster(
@@ -226,17 +294,20 @@ class BotPreferencePool(
       findByTopicKey(key).flatMap {
         case Some(old) if PreferenceOrigins.isLocked(old.origin) =>
           ZIO.succeed(false)
-        case Some(old) if PreferenceOrigins.normalizeOrigin(old.origin) == PreferenceOrigins.Learned &&
-          old.status == PreferenceOrigins.StatusSuppressed =>
+        case Some(old)
+            if old.status == PreferenceOrigins.StatusSuppressed &&
+              old.suppressUntil.forall(_.isAfter(now)) =>
           ZIO.succeed(false)
         case Some(old) =>
           if (delta.suppress) suppressById(old.id, settings.suppressTtlDays, now).as(true)
           else {
+            val baseV = if (old.status == PreferenceOrigins.StatusSuppressed) 0 else old.valence
+            val baseE = if (old.status == PreferenceOrigins.StatusSuppressed) 20 else old.engagement
             val v = PreferenceAxes.clampValence(
-              old.valence + PreferenceAxes.stepClamp(delta.valenceDelta, settings.maxValenceStep),
+              baseV + PreferenceAxes.stepClamp(delta.valenceDelta, settings.maxValenceStep),
             )
             val e = PreferenceAxes.clampEngagement(
-              old.engagement + PreferenceAxes.stepClamp(delta.engagementDelta, settings.maxEngagementStep),
+              baseE + PreferenceAxes.stepClamp(delta.engagementDelta, settings.maxEngagementStep),
             )
             val why =
               Option(delta.reason).map(_.trim.take(120)).filter(_.nonEmpty).getOrElse(old.reason)
@@ -260,6 +331,7 @@ class BotPreferencePool(
                           reason = $why,
                           origin = $origin,
                           status = $status,
+                          suppress_until = NULL,
                           mention_count = $mentions,
                           embedding = $lit::vector,
                           last_triggered_at = $now,
@@ -280,6 +352,7 @@ class BotPreferencePool(
                           reason = $why,
                           origin = $origin,
                           status = $status,
+                          suppress_until = NULL,
                           mention_count = $mentions,
                           last_triggered_at = $now,
                           updated_at = $now

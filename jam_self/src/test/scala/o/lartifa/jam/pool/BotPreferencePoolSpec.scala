@@ -120,8 +120,73 @@ class BotPreferencePoolSpec extends AnyFlatSpec with Matchers {
     )
     run(pool.suppressByTopic("炒股", 30, now)).map(_.topic) shouldBe Some("炒股")
     run(pool.suppressByTopic("红茶", 30, now)).map(_.origin) shouldBe Some(PreferenceOrigins.Innate)
+
+    // 抑制期内防回流
+    run(
+      pool.applyLearnedDelta(
+        PreferenceDelta("炒股", valenceDelta = 10, engagementDelta = 5, reason = "想写回"),
+        PreferenceSettings(),
+        now = now.plusDays(5),
+      ),
+    ) shouldBe false
+
+    // 过期墓碑清理后才允许重学
+    run(pool.expireOldSuppressions(now.plusDays(40))) shouldBe 1
+    run(
+      pool.applyLearnedDelta(
+        PreferenceDelta("炒股", valenceDelta = 10, engagementDelta = 5, reason = "过期后重新提起"),
+        PreferenceSettings(),
+        now = now.plusDays(41),
+      ),
+    ) shouldBe true
+
     run(pool.clearLearned()) should be >= 1
     run(pool.listActive()).map(_.topic) should contain allOf ("红茶", "抹茶")
     run(pool.listActive()).map(_.topic) should not contain "炒股"
+  }
+
+  it should "decay idle learned rows, retire weak ones, trim over max, and safely upgrade on replaceInnate" in withPool {
+    pool =>
+      val t0 = LocalDateTime.of(2026, 10, 1, 10, 0)
+      run(
+        pool.applyLearnedDelta(
+          PreferenceDelta("露营", valenceDelta = 6, engagementDelta = -10, reason = "轻度兴趣"),
+          PreferenceSettings(),
+          now = t0,
+        ),
+      )
+      run(
+        pool.applyLearnedDelta(
+          PreferenceDelta("手工", valenceDelta = 12, engagementDelta = 10, reason = "较感兴趣"),
+          PreferenceSettings(),
+          now = t0.plusDays(1),
+        ),
+      )
+      run(
+        pool.applyLearnedDelta(
+          PreferenceDelta("钓鱼", valenceDelta = 12, engagementDelta = 10, reason = "最近聊过"),
+          PreferenceSettings(),
+          now = t0.plusDays(45),
+        ),
+      )
+      // 闲置 50 天：「露营」衰减后跌破阈值软退役，「手工」部分衰减，「钓鱼」未满闲置期不动
+      val changed = run(pool.decayLearned(idleDays = 21, now = t0.plusDays(50)))
+      changed shouldBe 2
+      run(pool.findByTopicKey("露营")).get.status shouldBe PreferenceOrigins.StatusSuppressed
+      run(pool.findByTopicKey("手工")).get.status shouldBe PreferenceOrigins.StatusActive
+      run(pool.findByTopicKey("手工")).get.valence should be < 12
+
+      // 超上限裁剪最冷条目
+      run(pool.trimLearnedOverMax(maxLearned = 1)) shouldBe 1
+      run(pool.listActive()).map(_.topic) shouldBe List("钓鱼")
+
+      // replaceInnate 遇到已有同名 learned 行应升级而不撞唯一键
+      run(
+        pool.replaceInnate(
+          List(("钓鱼", PreferenceTopicKey.of("钓鱼"), 70, 65, "人设：喜欢的事", "钓鱼", None)),
+          t0.plusDays(51),
+        ),
+      ) shouldBe 1
+      run(pool.findByTopicKey("钓鱼")).get.origin shouldBe PreferenceOrigins.Innate
   }
 }

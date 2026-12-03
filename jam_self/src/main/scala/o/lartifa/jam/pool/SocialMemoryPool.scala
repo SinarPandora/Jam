@@ -182,7 +182,9 @@ class SocialMemoryPool(
     if (qqId <= 0) ZIO.succeed(Nil)
     else
       listRelationsTouching(qqId).map(
-        _.filter(r => SocialScopeGuard.relationVisibleTo(r.scope, r.sourceChat, viewerChat)),
+        _.filter(r =>
+          SocialScopeGuard.relationVisibleTo(r.scope, r.sourceChat, viewerChat, r.userA, r.userB),
+        ),
       )
 
   private def listRelationsTouching(qqId: Long): Task[List[SocialRelationRecord]] =

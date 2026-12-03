@@ -500,11 +500,16 @@ object LlmMasterCommands {
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
         val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
         val chatKey = ChatInfo(chat).serialize
+        val prefOn = c.memoryEngine == "topic_card" && c.topicCard.preference.enabled
+        val (innateCnt, masterCnt, learnedCnt) = PreferenceMemoryService.shared.cachedOriginCounts()
+        val prefLine =
+          if (prefOn) s"开（天生 $innateCnt / 主人 $masterCnt / 后天 $learnedCnt）"
+          else "关"
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |记忆引擎：${c.memoryEngine}
            |社交记忆：${if (c.memoryEngine == "topic_card" && c.topicCard.social.enabled) "开" else "关"}
-           |个人喜好：${if (c.memoryEngine == "topic_card" && c.topicCard.preference.enabled) "开" else "关"}
+           |个人喜好：$prefLine
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}

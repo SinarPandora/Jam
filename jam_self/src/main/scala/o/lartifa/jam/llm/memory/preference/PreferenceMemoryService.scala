@@ -9,10 +9,11 @@ import o.lartifa.jam.pool.{BotPreferencePool, JamContext, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * C 区喜好编排：先天同步、慢车道提炼、内存匹配、夜间衰减。
+ * C 区喜好编排：先天同步、慢车道提炼、内存向量缓存匹配、夜间衰减。
  */
 class PreferenceMemoryService(
   pool: BotPreferencePool = BotPreferencePool.shared,
@@ -28,49 +29,62 @@ class PreferenceMemoryService(
   private val cacheRef: AtomicReference[List[PreferenceMatcher.CachedPreference]] =
     new AtomicReference(Nil)
 
+  private val embeddingByTopicKey: ConcurrentHashMap[String, Array[Float]] =
+    new ConcurrentHashMap()
+
+  private val LockedSemanticGuardThreshold: Double = 0.80
+
   private def settings: PreferenceSettings = cfg().topicCard.preference
 
   private def now: LocalDateTime =
     LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
 
-  def refreshCache(): Task[Unit] =
-    pool
-      .listActive()
-      .map { rows =>
+  def refreshCache(): Task[Unit] = {
+    for {
+      rows <- pool.listActive()
+      dbEmbeddings <- pool.listActiveEmbeddingLiterals().catchAll(_ => ZIO.succeed(Map.empty[String, String]))
+      _ <- ZIO.succeed {
+        dbEmbeddings.foreach { case (k, raw) =>
+          PgVectorLiteral.parseFloatsOpt(raw).foreach(vec => embeddingByTopicKey.put(k, vec))
+        }
         cacheRef.set(
           rows.map { r =>
             PreferenceMatcher.CachedPreference(
               record = r,
               keywords = PreferenceTopicKey.decodeKeywords(r.keywords),
-              embedding = None, // 向量走 A 区话题卡现成快照；库内向量仅供夜间/同步
+              embedding = Option(embeddingByTopicKey.get(r.topicKey)),
             )
           },
         )
       }
-      .unit
-      .catchAll { err =>
-        ZIO.succeed(logger.debug(s"喜好缓存刷新失败：${err.getMessage}"))
-      }
+    } yield ()
+  }.catchAll { err =>
+    ZIO.succeed(logger.debug(s"喜好缓存刷新失败：${err.getMessage}"))
+  }
 
   def snapshotCache(): List[PreferenceMatcher.CachedPreference] =
     Option(cacheRef.get()).getOrElse(Nil)
+
+  /** 从内存缓存统计 (先天, 主人, 后天) 条数。 */
+  def cachedOriginCounts(): (Int, Int, Int) = {
+    val items = snapshotCache()
+    val innate = items.count(c => PreferenceOrigins.normalizeOrigin(c.record.origin) == PreferenceOrigins.Innate)
+    val master = items.count(c => PreferenceOrigins.normalizeOrigin(c.record.origin) == PreferenceOrigins.Master)
+    val learned = items.count(c => PreferenceOrigins.normalizeOrigin(c.record.origin) == PreferenceOrigins.Learned)
+    (innate, master, learned)
+  }
 
   def syncInnateFromPersona(personaFactsText: String): Task[Int] = {
     if (!settings.enabled) ZIO.succeed(0)
     else {
       val drafts = InnatePreferenceExtractor.extract(personaFactsText)
-      val c = cfg()
       for {
-        pairs <-
-          if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank)
-            ZIO.succeed(drafts.map(d => (d, Option.empty[String])))
-          else
-            ZIO.foreach(drafts) { d =>
-              embedder
-                .embed(d.topic.take(80))
-                .map(arr => d -> (if (arr.isEmpty) None else Some(PgVectorLiteral.fromFloats(arr))))
-                .catchAll(_ => ZIO.succeed(d -> None))
-            }
+        pairs <- ZIO.foreach(drafts) { d =>
+          embedTopic(d.topic).map { case (lit, vec) =>
+            vec.foreach(v => embeddingByTopicKey.put(d.topicKey, v))
+            d -> lit
+          }
+        }
         rows = pairs.map { case (d, emb) =>
           (
             d.topic,
@@ -102,7 +116,7 @@ class PreferenceMemoryService(
         for {
           existing <- pool.listActive()
           speakerIds = usable.filterNot(_.isBot).map(_.senderId).filter(_ > 0).distinct
-          profiles <- socialPool.getProfiles(speakerIds)
+          profiles <- socialPool.getProfiles(speakerIds).catchAll(_ => ZIO.succeed(Map.empty))
           tones = profiles.values.toList.take(6).map { p =>
             val name =
               Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
@@ -131,28 +145,47 @@ class PreferenceMemoryService(
     s: PreferenceSettings,
   ): Task[Unit] = {
     val key = PreferenceTopicKey.of(item.topic)
-    val lockedHit =
+    val lockedByText =
       existing.exists { r =>
         PreferenceOrigins.isLocked(r.origin) &&
         (PreferenceTopicKey.of(r.topic) == key ||
-          PreferenceTopicKey.decodeKeywords(r.keywords).exists(k => k.equalsIgnoreCase(item.topic)))
+          PreferenceTopicKey.decodeKeywords(r.keywords).exists { k =>
+            k.equalsIgnoreCase(item.topic) ||
+            (k.length >= 2 && item.topic.toLowerCase.contains(k.toLowerCase))
+          })
       }
-    if (lockedHit) ZIO.unit
+    if (lockedByText) ZIO.unit
     else {
-      val embEffect: Task[Option[String]] = {
-        val c = cfg()
-        if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank) ZIO.succeed(None)
-        else
-          embedder
-            .embed(item.topic.take(80))
-            .map(arr => if (arr.isEmpty) None else Some(PgVectorLiteral.fromFloats(arr)))
-            .catchAll(_ => ZIO.succeed(None))
-      }
       for {
-        emb <- embEffect
-        _ <- pool.applyLearnedDelta(item, s, emb, now).unit
+        embPair <- embedTopic(item.topic)
+        (embLit, embVec) = embPair
+        lockedByVector = embVec.exists { vec =>
+          snapshotCache().exists { c =>
+            PreferenceOrigins.isLocked(c.record.origin) &&
+            c.embedding.exists(PreferenceMatcher.cosine(vec, _) >= LockedSemanticGuardThreshold)
+          }
+        }
+        _ <-
+          if (lockedByVector) ZIO.unit
+          else {
+            embVec.foreach(v => embeddingByTopicKey.put(key, v))
+            pool.applyLearnedDelta(item, s, embLit, now).unit
+          }
       } yield ()
     }
+  }
+
+  private def embedTopic(topic: String): Task[(Option[String], Option[Array[Float]])] = {
+    val c = cfg()
+    if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank) ZIO.succeed((None, None))
+    else
+      embedder
+        .embed(topic.take(80))
+        .map { arr =>
+          if (arr.isEmpty) (None, None)
+          else (Some(PgVectorLiteral.fromFloats(arr)), Some(arr))
+        }
+        .catchAll(_ => ZIO.succeed((None, None)))
   }
 
   def matchForText(
@@ -205,18 +238,11 @@ class PreferenceMemoryService(
           case Some(old) if PreferenceOrigins.normalizeOrigin(old.origin) == PreferenceOrigins.Innate =>
             ZIO.succeed(s"「$name」是天生底盘，请改「2. 详细设定.txt」后执行 !R")
           case _ =>
-            val embEffect: Task[Option[String]] = {
-              val c = cfg()
-              if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank) ZIO.succeed(None)
-              else
-                embedder
-                  .embed(name)
-                  .map(arr => if (arr.isEmpty) None else Some(PgVectorLiteral.fromFloats(arr)))
-                  .catchAll(_ => ZIO.succeed(None))
-            }
             for {
-              emb <- embEffect
-              _ <- pool.upsertMaster(name, v, e, why, List(name), emb, now)
+              embPair <- embedTopic(name)
+              (embLit, embVec) = embPair
+              _ = embVec.foreach(vec => embeddingByTopicKey.put(PreferenceTopicKey.of(name), vec))
+              _ <- pool.upsertMaster(name, v, e, why, List(name), embLit, now)
               _ <- refreshCache()
             } yield s"已记下喜好「$name」：${PreferenceStance.label(PreferenceStance.fromAxes(v, e))}"
         }

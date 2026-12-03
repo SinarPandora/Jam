@@ -78,7 +78,10 @@ class SocialMemoryService(
     }
   }
 
-  def observeFastTurn(line: IncomingLine): Task[Unit] = {
+  def observeFastTurn(line: IncomingLine): Task[Unit] =
+    observeFastTurn(ChatInfo.None, line)
+
+  def observeFastTurn(chat: ChatInfo, line: IncomingLine): Task[Unit] = {
     if (!settings.enabled || !SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
     else if (cfg().resolvedReflectApiKey.isBlank) ZIO.unit
     else {
@@ -91,7 +94,7 @@ class SocialMemoryService(
             case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
             case Some(delta) =>
               val guarded =
-                SocialScopeGuard.enforce(delta, ChatInfo.None, presentSpeakers = Set(line.senderId))
+                SocialScopeGuard.enforce(delta, chat, presentSpeakers = Set(line.senderId))
               pool.applyDelta(guarded, settings, now)
           }
         }

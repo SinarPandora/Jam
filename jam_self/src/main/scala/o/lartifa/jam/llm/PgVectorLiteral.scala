@@ -24,4 +24,15 @@ object PgVectorLiteral {
       .map(_.toFloat)
       .toArray
   }
+
+  /** 安全解析 pgvector `[0.1,0.2,...]` 文本为浮点数组；格式不合法或为空返回 None。 */
+  def parseFloatsOpt(raw: String): Option[Array[Float]] =
+    Option(raw).map(_.trim).filter(s => s.startsWith("[") && s.endsWith("]") && s.length > 2).flatMap { s =>
+      try {
+        val arr = parseJsonArray(s)
+        if (arr.isEmpty) None else Some(arr)
+      } catch {
+        case _: Throwable => None
+      }
+    }
 }

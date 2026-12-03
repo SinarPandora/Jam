@@ -111,16 +111,24 @@ object SocialScopeGuard {
 
   /**
    * 查询：关系是否应对当前查看会话可见。
-   * 私聊只看全局；群聊看全局或本群。
+   * 私聊只看全局且必须包含当前私聊对象；群聊看全局或本群。
    */
   def relationVisibleTo(
     scope: String,
     sourceChat: String,
     viewerChat: ChatInfo,
+    userA: Long = 0L,
+    userB: Long = 0L,
   ): Boolean = {
     val key = chatKey(viewerChat)
-    if (isPrivateChat(viewerChat)) SocialKinds.normalizeScope(scope) == SocialKinds.ScopeGlobal
-    else
+    if (isPrivateChat(viewerChat)) {
+      val isGlobal = SocialKinds.normalizeScope(scope) == SocialKinds.ScopeGlobal
+      val involvesPartner =
+        (userA <= 0L && userB <= 0L) ||
+          userA == viewerChat.chatId ||
+          userB == viewerChat.chatId
+      isGlobal && involvesPartner
+    } else
       SocialKinds.normalizeScope(scope) match {
         case SocialKinds.ScopeGlobal => true
         case _ =>

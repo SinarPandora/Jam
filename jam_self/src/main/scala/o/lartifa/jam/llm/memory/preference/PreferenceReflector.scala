@@ -55,7 +55,7 @@ object PreferenceReflector {
           .map { p =>
             val stance = PreferenceStance.label(PreferenceStance.fromAxes(p.valence, p.engagement))
             val reason = Option(p.reason).map(_.trim).filter(_.nonEmpty).map(r => s"；$r").getOrElse("")
-            s"${p.topic}[$stance/$p.origin]$reason"
+            s"${p.topic}[$stance/${p.origin}]$reason"
           }
           .mkString("\n")
     val tones =
