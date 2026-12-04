@@ -13,7 +13,19 @@ final case class NetSenseSettings(
   manualConfidence: Int = 4,
   nightlyCardLimit: Int = 20,
   nightlyMinRepeat: Int = 2,
+  /** 主人删词条后抑制自动写回的天数 */
+  suppressTtlDays: Int = 30,
 )
+
+/** 释义是否值得入库 / 注入近景。 */
+object NetSenseMeaning {
+  val PendingPlaceholder: String = "群里反复提到，释义待补"
+
+  def isUsable(meaning: String): Boolean = {
+    val m = Option(meaning).map(_.trim).getOrElse("")
+    m.nonEmpty && m != PendingPlaceholder && !m.contains("释义待补")
+  }
+}
 
 object NetSenseSources {
   val TaughtByUser: String = "taught_by_user"

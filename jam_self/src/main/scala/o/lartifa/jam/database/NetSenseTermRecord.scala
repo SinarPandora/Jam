@@ -19,6 +19,8 @@ final case class NetSenseTermRecord(
   source: String = "manual",
   confidence: Int = 3,
   hitCount: Int = 0,
+  /** 抑制到期前不进近景、不被夜间自动重生；主人改词条会清掉 */
+  suppressUntil: Option[LocalDateTime] = None,
   createdAt: LocalDateTime,
   updatedAt: LocalDateTime,
 )

@@ -449,6 +449,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
   "LlmDreamService" should "run social nightly maintenance and skip old person_note in topic_card mode" in {
     val oldNoteCalls = new AtomicInteger(0)
     val socialMaintenanceCalls = new AtomicInteger(0)
+    val netSenseMaintenanceCalls = new AtomicInteger(0)
     val cfg = baseCfg(socialEnabled = true).copy(
       autoDream = true,
       reflectApiKey = "sk-reflect",
@@ -482,7 +483,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       chatClient = new OpenAiChatClient(() => cfg),
       cfg = () => cfg,
     ) {
-      override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
+      override def runNightlyMaintenance(): Task[Unit] =
+        ZIO.succeed(netSenseMaintenanceCalls.incrementAndGet()).unit
     }
     val dream = new LlmDreamService(
       client = new OpenAiChatClient(() => cfg),
@@ -495,7 +497,39 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     )
     run(dream.runNightly())
     socialMaintenanceCalls.get() shouldBe 1
+    netSenseMaintenanceCalls.get() shouldBe 1
     oldNoteCalls.get() shouldBe 0
+
+    // 无密钥时仍跑 D 规则夜间，不跑 B 区
+    val cfgNoKey = cfg.copy(reflectApiKey = "", autoDream = false)
+    val socialNoKey = new AtomicInteger(0)
+    val netSenseNoKey = new AtomicInteger(0)
+    val dreamNoKey = new LlmDreamService(
+      client = new OpenAiChatClient(() => cfgNoKey),
+      eventPool = new ChatEventSummaryPool(null),
+      notes = spyNotes,
+      social = new SocialMemoryService(
+        pool = new SocialMemoryPool(null),
+        topicPool = new ChatTopicCardPool(null),
+        chatClient = new OpenAiChatClient(() => cfgNoKey),
+        cfg = () => cfgNoKey,
+      ) {
+        override def runNightlyMaintenance(): Task[Unit] =
+          ZIO.succeed(socialNoKey.incrementAndGet()).unit
+      },
+      preference = spyPreference,
+      netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+        chatClient = new OpenAiChatClient(() => cfgNoKey),
+        cfg = () => cfgNoKey,
+      ) {
+        override def runNightlyMaintenance(): Task[Unit] =
+          ZIO.succeed(netSenseNoKey.incrementAndGet()).unit
+      },
+      cfg = () => cfgNoKey,
+    )
+    run(dreamNoKey.runNightly())
+    socialNoKey.get() shouldBe 0
+    netSenseNoKey.get() shouldBe 1
   }
 
   "SocialMemoryService (non-at introduction)" should "write to silent known friend via alias match and silent group member via unique card match" in {

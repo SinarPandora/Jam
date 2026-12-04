@@ -603,6 +603,7 @@ object LlmChatConfig extends Reloadable {
         math.max(1, math.min(5, n.getIntOrElse("manual_confidence", d.manualConfidence))),
       nightlyCardLimit = math.max(1, n.getIntOrElse("nightly_card_limit", d.nightlyCardLimit)),
       nightlyMinRepeat = math.max(2, n.getIntOrElse("nightly_min_repeat", d.nightlyMinRepeat)),
+      suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
     )
   }
 

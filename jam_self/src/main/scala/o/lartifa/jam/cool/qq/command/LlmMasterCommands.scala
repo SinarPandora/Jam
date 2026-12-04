@@ -472,7 +472,7 @@ object LlmMasterCommands {
       else {
         val term = args.mkString(" ").trim
         NetSenseMemoryService.shared.forget(ChatInfo(chat), term).map {
-          case true  => s"已删词条「$term」"
+          case true  => s"已删词条「$term」，一段时间内不会自动记回"
           case false => s"本会话没有词条「$term」"
         }
       }

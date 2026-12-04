@@ -24,15 +24,16 @@ class NetSenseNightlyExtractorSpec extends AnyFlatSpec with Matchers {
       updatedAt = t0,
     )
 
-  "NetSenseNightlyExtractor.extractRules" should "pick taught lines and repeated short words" in {
+  "NetSenseNightlyExtractor.extractRules" should "only keep taught lines with usable meanings" in {
     val cards = List(
-      card("晚上唠嗑", "有人说 绝绝子就是特别好，大家跟着喊绝绝子"),
+      card("晚上唠嗑", "绝绝子就是特别好"),
       card("又聊梗", "绝绝子 绝绝子，还有人提 yyds"),
       card("继续", "yyds yyds 又出现了"),
     )
     val drafts = NetSenseNightlyExtractor.extractRules(cards, minRepeat = 2, maxTerms = 8)
-    drafts.map(_.term.toLowerCase) should contain("绝绝子")
-    drafts.exists(_.meaning.contains("特别好")) shouldBe true
+    drafts.map(_.term) shouldBe List("绝绝子")
+    drafts.head.meaning shouldBe "特别好"
+    drafts.forall(d => NetSenseMeaning.isUsable(d.meaning)) shouldBe true
     drafts.forall(_.source == NetSenseSources.NightlyExtract) shouldBe true
   }
 
