@@ -1,6 +1,6 @@
 package o.lartifa.jam.llm.memory.net_sense
 
-import o.lartifa.jam.database.ChatTopicCardRecord
+import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -24,6 +24,21 @@ class NetSenseNightlyExtractorSpec extends AnyFlatSpec with Matchers {
       updatedAt = t0,
     )
 
+  private def msg(id: Long, sender: Long, name: String, text: String, postType: String = "message"): MessageRecord =
+    MessageRecord(
+      id = id,
+      message = text,
+      messageId = if (postType == "placeholder") -1L else id,
+      messageType = "group",
+      postType = postType,
+      rawMessage = text,
+      selfId = 100L,
+      senderId = sender,
+      groupId = 1L,
+      senderName = name,
+      timestamp = t0.plusMinutes(id),
+    )
+
   "NetSenseNightlyExtractor.extractRules" should "only keep taught lines with usable meanings" in {
     val cards = List(
       card("晚上唠嗑", "绝绝子就是特别好"),
@@ -37,14 +52,53 @@ class NetSenseNightlyExtractorSpec extends AnyFlatSpec with Matchers {
     drafts.forall(_.source == NetSenseSources.NightlyExtract) shouldBe true
   }
 
-  "NetSenseNightlyExtractor.parseDrafts" should "parse json array of terms" in {
+  "NetSenseNightlyExtractor.extractRulesFromMessages" should "keep taught lines and skip placeholders" in {
+    val msgs = List(
+      msg(1L, 7L, "甲", "草就是好笑的意思"),
+      msg(2L, 100L, "bot", "草就是占位", postType = "placeholder"),
+      msg(3L, 8L, "乙", "今天下雨了"),
+    )
+    val drafts = NetSenseNightlyExtractor.extractRulesFromMessages(msgs)
+    drafts.map(_.term) shouldBe List("草")
+    drafts.head.meaning shouldBe "好笑的意思"
+  }
+
+  "NetSenseNightlyExtractor.parseDraftsStrict" should "parse rich json array with usage_hint and related_terms" in {
     val raw =
-      """杂音
-        |[{"term":"NSFW","meaning":"不宜工作时打开","aliases":["开车"]},{"term":"yyds","meaning":"永远的神","aliases":[]}]
-        |尾巴""".stripMargin
-    val drafts = NetSenseNightlyExtractor.parseDrafts(raw, confidence = 2)
-    drafts.map(_.term) should contain allOf ("NSFW", "yyds")
-    drafts.find(_.term == "NSFW").map(_.aliases) shouldBe Some(List("开车"))
-    drafts.forall(_.confidence == 2) shouldBe true
+      """```json
+        |[
+        |  {
+        |    "term": "极速暗器",
+        |    "meaning": "九姐姐打计算器 jisuanqi 拆成 ji su an qi 打出的错字梗",
+        |    "aliases": [],
+        |    "usage_hint": "笔误时用，例如：在内部火影通道使用极速暗器",
+        |    "related_terms": ["内部火影通道", "计算器"]
+        |  }
+        |]
+        |```""".stripMargin
+    val parsed = NetSenseNightlyExtractor.parseDraftsStrict(raw, confidence = 3, NetSenseSources.TaughtByUser)
+    val drafts = parsed.get
+    drafts should have size 1
+    drafts.head.term shouldBe "极速暗器"
+    drafts.head.meaning should include("ji su an qi")
+    drafts.head.usageHint should include("内部火影通道")
+    drafts.head.relatedTerms shouldBe List("内部火影通道", "计算器")
+    drafts.head.source shouldBe NetSenseSources.TaughtByUser
+    drafts.head.confidence shouldBe 3
+  }
+
+  it should "distinguish explicit empty array from invalid output" in {
+    NetSenseNightlyExtractor.parseDraftsStrict("[]", confidence = 3) shouldBe Some(Nil)
+    NetSenseNightlyExtractor.parseDraftsStrict("这不是 JSON", confidence = 3) shouldBe None
+  }
+
+  "NetSenseNightlyExtractor.buildFastPrompt" should "include neighbor lines before current text" in {
+    val prompt = NetSenseNightlyExtractor.buildFastPrompt(
+      "喵君",
+      Seq("先说背景：九姐姐打字老手滑"),
+      "极速暗器这个梗就是 jisuanqi 打错了",
+    )
+    prompt.user should include("喵君：先说背景：九姐姐打字老手滑")
+    prompt.user should include("喵君：极速暗器这个梗就是 jisuanqi 打错了")
   }
 }

@@ -6,15 +6,22 @@ import o.lartifa.jam.llm.memory.social.SocialAliasCodec
 final case class NetSenseSettings(
   enabled: Boolean = true,
   maxPromptTerms: Int = 6,
-  maxPromptChars: Int = 240,
+  maxPromptChars: Int = 360,
   taughtConfidence: Int = 3,
   nightlyConfidence: Int = 2,
   legacyConfidence: Int = 3,
   manualConfidence: Int = 4,
   nightlyCardLimit: Int = 20,
+  nightlyMessageLimit: Int = 120,
   nightlyMinRepeat: Int = 2,
   /** 主人删词条后抑制自动写回的天数 */
   suppressTtlDays: Int = 30,
+  /** 长段自然语言命中教梗信号词时，是否异步调一次 reflect 抽词 */
+  fastReflectEnabled: Boolean = true,
+  fastNeighborLimit: Int = 3,
+  fastNeighborWindowMs: Long = 90_000L,
+  /** 追加的教梗信号词（会与默认信号词合并） */
+  fastReflectSignals: List[String] = Nil,
 )
 
 /** 释义是否值得入库 / 注入近景。 */
@@ -45,11 +52,11 @@ object NetSenseSources {
 
   def label(source: String): String =
     normalize(source) match {
-      case TaughtByUser    => "群友教的"
-      case NightlyExtract  => "夜间提炼"
-      case Legacy          => "遗留"
-      case WebSearch       => "联网搜索"
-      case _               => "主人录入"
+      case TaughtByUser   => "群友教的"
+      case NightlyExtract => "夜间提炼"
+      case Legacy         => "遗留"
+      case WebSearch      => "联网搜索"
+      case _              => "主人录入"
     }
 }
 
@@ -91,6 +98,8 @@ final case class NetSenseDraft(
   term: String,
   meaning: String,
   aliases: List[String] = Nil,
+  usageHint: String = "",
+  relatedTerms: List[String] = Nil,
   source: String = NetSenseSources.TaughtByUser,
   confidence: Int = 3,
 )

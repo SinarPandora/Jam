@@ -1,9 +1,9 @@
 package o.lartifa.jam.llm.memory.net_sense
 
 import cc.moecraft.logger.HyLogger
-import o.lartifa.jam.database.NetSenseTermRecord
+import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord, NetSenseTermRecord}
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
-import o.lartifa.jam.llm.{LlmChatConfig, LlmChatSessionGate, OpenAiChatClient}
+import o.lartifa.jam.llm.{ChatPromptBuilder, LlmChatConfig, LlmChatSessionGate, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, NetSensePool}
 import _root_.zio.{Task, ZIO}
@@ -11,7 +11,7 @@ import _root_.zio.{Task, ZIO}
 import java.time.{Instant, LocalDateTime, ZoneId}
 
 /**
- * D 区网感编排：规则快车道、近景命中、夜间低可信度提炼。
+ * D 区网感编排：规则/信号快车道、近景命中、夜间读对话原文低可信度提炼。
  */
 class NetSenseMemoryService(
   pool: NetSensePool = NetSensePool.shared,
@@ -19,6 +19,10 @@ class NetSenseMemoryService(
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
+  recentMessages: (ChatInfo, Int) => Task[Seq[MessageRecord]] =
+    (chat, limit) => JamContext.messagePool.lastsForChat(chat, limit, 1),
+  activeChats: () => List[ChatInfo] =
+    () => LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey),
 ) {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[NetSenseMemoryService])
@@ -29,18 +33,73 @@ class NetSenseMemoryService(
     LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
 
   def observeFastTurn(chat: ChatInfo, line: IncomingLine): Task[Unit] = {
-    if (!settings.enabled) ZIO.unit
+    val s = settings
+    if (!s.enabled) ZIO.unit
     else
       NetSenseFastDetector.extract(line.text) match {
-        case None => ZIO.unit
         case Some(draft0) =>
-          val draft = draft0.copy(confidence = settings.taughtConfidence)
+          val draft = draft0.copy(confidence = s.taughtConfidence)
           pool
             .upsert(chat, draft, now)
             .catchAll { err =>
               ZIO.succeed(logger.debug(s"网感快车道失败：${err.getMessage}"))
             }
+        case None =>
+          if (
+            !s.fastReflectEnabled ||
+            !NetSenseFastDetector.shouldReflectFastLane(line.text, s.fastReflectSignals) ||
+            cfg().resolvedReflectApiKey.isBlank
+          ) ZIO.unit
+          else reflectFastTurn(chat, line, s)
       }
+  }
+
+  private def reflectFastTurn(
+    chat: ChatInfo,
+    line: IncomingLine,
+    s: NetSenseSettings,
+  ): Task[Unit] = {
+    val fetchCount = math.max(4, s.fastNeighborLimit * 4)
+    val cutoff =
+      LocalDateTime.ofInstant(
+        Instant.ofEpochMilli(line.atMs - math.max(0L, s.fastNeighborWindowMs)),
+        ZoneId.systemDefault(),
+      )
+    val trimmedCurrent = Option(line.text).map(_.trim).getOrElse("")
+    for {
+      recent <- recentMessages(chat, fetchCount).catchAll(_ => ZIO.succeed(Nil))
+      neighbors =
+        if (s.fastNeighborLimit <= 0) Nil
+        else
+          ChatPromptBuilder
+            .forPrompt(recent)
+            .filter { r =>
+              r.senderId == line.senderId &&
+              (line.messageId <= 0 || r.messageId != line.messageId) &&
+              !r.timestamp.isBefore(cutoff) &&
+              Option(r.message).map(_.trim).exists(t => t.nonEmpty && t != trimmedCurrent)
+            }
+            .reverse
+            .takeRight(s.fastNeighborLimit)
+            .map(r => Option(r.message).getOrElse("").trim)
+            .toList
+      prompt = NetSenseNightlyExtractor.buildFastPrompt(line.senderName, neighbors, trimmedCurrent)
+      raw <- chatClient
+        .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
+        .catchAll { err =>
+          ZIO.succeed(logger.debug(s"网感长段快车道模型失败：${err.getMessage}")).as("")
+        }
+      drafts =
+        NetSenseNightlyExtractor
+          .parseDraftsStrict(raw, s.taughtConfidence, source = NetSenseSources.TaughtByUser)
+          .getOrElse(Nil)
+      _ <- ZIO.foreachDiscard(drafts) { d =>
+        pool.upsert(chat, d.copy(confidence = s.taughtConfidence), now).ignore
+      }
+      _ <-
+        if (drafts.isEmpty) ZIO.unit
+        else ZIO.succeed(logger.debug(s"网感长段快车道入库 ${chat.serialize}：${drafts.size} 条"))
+    } yield ()
   }
 
   def buildPromptBits(
@@ -75,7 +134,7 @@ class NetSenseMemoryService(
   def runNightlyMaintenance(): Task[Unit] = {
     if (!settings.enabled) ZIO.unit
     else {
-      val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
+      val chats = activeChats()
       if (chats.isEmpty)
         ZIO.succeed(logger.debug("网感夜间：无开闲聊会话"))
       else
@@ -92,15 +151,24 @@ class NetSenseMemoryService(
     val s = settings
     for {
       cards <- topicPool.listLatest(chat, s.nightlyCardLimit).catchAll(_ => ZIO.succeed(Nil))
+      rawMsgs <- recentMessages(chat, math.max(20, s.nightlyMessageLimit)).catchAll(_ => ZIO.succeed(Nil))
+      windowStart =
+        if (cards.nonEmpty) cards.iterator.map(_.startedAt).min.minusMinutes(5)
+        else now.minusHours(24)
+      windowMsgs =
+        ChatPromptBuilder
+          .forPrompt(rawMsgs)
+          .reverseIterator
+          .filter(r => !r.timestamp.isBefore(windowStart) && Option(r.message).exists(_.trim.nonEmpty))
+          .toList
       drafts <-
-        if (cards.isEmpty) ZIO.succeed(Nil: List[NetSenseDraft])
+        if (windowMsgs.isEmpty && cards.isEmpty) ZIO.succeed(Nil: List[NetSenseDraft])
         else if (cfg().resolvedReflectApiKey.isBlank)
-          ZIO.succeed(
-            NetSenseNightlyExtractor
-              .extractRules(cards, s.nightlyMinRepeat)
-              .map(_.copy(confidence = s.nightlyConfidence)),
-          )
-        else extractWithModel(cards, s)
+          ZIO.succeed(ruleFallback(windowMsgs, cards, s))
+        else if (windowMsgs.nonEmpty)
+          extractFromConversation(windowMsgs, cards, s)
+        else
+          extractWithModel(cards, s)
       _ <- ZIO.foreachDiscard(drafts) { d =>
         pool.upsert(chat, d.copy(confidence = s.nightlyConfidence), now).ignore
       }
@@ -110,20 +178,82 @@ class NetSenseMemoryService(
     } yield ()
   }
 
+  private def ruleFallback(
+    windowMsgs: List[MessageRecord],
+    cards: Seq[ChatTopicCardRecord],
+    s: NetSenseSettings,
+  ): List[NetSenseDraft] = {
+    val fromMsgs = NetSenseNightlyExtractor.extractRulesFromMessages(windowMsgs)
+    val fromCards = NetSenseNightlyExtractor.extractRules(cards, s.nightlyMinRepeat)
+    (fromMsgs ++ fromCards)
+      .groupBy(_.term.trim.toLowerCase)
+      .values
+      .iterator
+      .map(_.head.copy(confidence = s.nightlyConfidence))
+      .take(8)
+      .toList
+  }
+
+  private def extractFromConversation(
+    windowMsgs: List[MessageRecord],
+    cards: Seq[ChatTopicCardRecord],
+    s: NetSenseSettings,
+  ): Task[List[NetSenseDraft]] = {
+    val dialogueLines = formatDialogueWindow(windowMsgs, maxLines = 80, maxTotalChars = 3600)
+    if (dialogueLines.isEmpty) ZIO.succeed(Nil)
+    else {
+      val prompt = NetSenseNightlyExtractor.buildConversationPrompt(dialogueLines, cards)
+      chatClient
+        .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
+        .map { raw =>
+          NetSenseNightlyExtractor
+            .parseDraftsStrict(raw, s.nightlyConfidence)
+            .getOrElse(ruleFallback(windowMsgs, cards, s))
+        }
+        .catchAll { err =>
+          ZIO
+            .succeed(logger.debug(s"网感夜间原文提炼失败，改用规则：${err.getMessage}"))
+            .as(ruleFallback(windowMsgs, cards, s))
+        }
+    }
+  }
+
+  private def formatDialogueWindow(
+    msgs: List[MessageRecord],
+    maxLines: Int,
+    maxTotalChars: Int,
+  ): List[String] = {
+    val lines = msgs.takeRight(maxLines).map { r =>
+      val hhmm = r.timestamp.toLocalTime.toString.take(5)
+      val body = ChatPromptBuilder.formatRecord(r, r.selfId, redactImages = true)
+      s"$hhmm $body"
+    }
+    var used = 0
+    val kept = scala.collection.mutable.ListBuffer.empty[String]
+    lines.reverseIterator.foreach { line =>
+      if (used + line.length + 1 <= maxTotalChars || kept.isEmpty) {
+        kept.prepend(line.take(maxTotalChars))
+        used += line.length + 1
+      }
+    }
+    kept.toList
+  }
+
   private def extractWithModel(
-    cards: Seq[o.lartifa.jam.database.ChatTopicCardRecord],
+    cards: Seq[ChatTopicCardRecord],
     s: NetSenseSettings,
   ): Task[List[NetSenseDraft]] = {
     val prompt = NetSenseNightlyExtractor.buildPrompt(cards)
     chatClient
       .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
       .map { raw =>
-        val parsed = NetSenseNightlyExtractor.parseDrafts(raw, s.nightlyConfidence)
-        if (parsed.nonEmpty) parsed
-        else
-          NetSenseNightlyExtractor
-            .extractRules(cards, s.nightlyMinRepeat)
-            .map(_.copy(confidence = s.nightlyConfidence))
+        NetSenseNightlyExtractor
+          .parseDraftsStrict(raw, s.nightlyConfidence)
+          .getOrElse(
+            NetSenseNightlyExtractor
+              .extractRules(cards, s.nightlyMinRepeat)
+              .map(_.copy(confidence = s.nightlyConfidence)),
+          )
       }
       .catchAll { err =>
         ZIO

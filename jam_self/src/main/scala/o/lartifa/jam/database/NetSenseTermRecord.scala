@@ -16,6 +16,8 @@ final case class NetSenseTermRecord(
   term: String = "",
   aliases: String = "",
   meaning: String = "",
+  usageHint: String = "",
+  relatedTerms: String = "",
   source: String = "manual",
   confidence: Int = 3,
   hitCount: Int = 0,
@@ -26,5 +28,6 @@ final case class NetSenseTermRecord(
 )
 
 object NetSenseTermRecord {
+  // jam_self 仍开 3.0-migration，用 implicit 而非 given
   implicit val schema: Schema[NetSenseTermRecord] = Schema.derived
 }

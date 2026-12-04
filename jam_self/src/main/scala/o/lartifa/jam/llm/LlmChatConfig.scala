@@ -602,8 +602,15 @@ object LlmChatConfig extends Reloadable {
       manualConfidence =
         math.max(1, math.min(5, n.getIntOrElse("manual_confidence", d.manualConfidence))),
       nightlyCardLimit = math.max(1, n.getIntOrElse("nightly_card_limit", d.nightlyCardLimit)),
+      nightlyMessageLimit =
+        math.max(10, n.getIntOrElse("nightly_message_limit", d.nightlyMessageLimit)),
       nightlyMinRepeat = math.max(2, n.getIntOrElse("nightly_min_repeat", d.nightlyMinRepeat)),
       suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
+      fastReflectEnabled = n.getBooleanOrElse("fast_reflect_enabled", d.fastReflectEnabled),
+      fastNeighborLimit = math.max(0, n.getIntOrElse("fast_neighbor_limit", d.fastNeighborLimit)),
+      fastNeighborWindowMs =
+        math.max(0L, n.getLongOrElse("fast_neighbor_window_ms", d.fastNeighborWindowMs)),
+      fastReflectSignals = n.getStringListOrElse("fast_reflect_signals", d.fastReflectSignals),
     )
   }
 

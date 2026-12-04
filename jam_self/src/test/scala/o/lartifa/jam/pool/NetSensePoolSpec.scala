@@ -40,7 +40,9 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
             |  chat_id BIGINT DEFAULT -1 NOT NULL,
             |  term VARCHAR(80) DEFAULT '' NOT NULL,
             |  aliases TEXT DEFAULT '' NOT NULL,
-            |  meaning VARCHAR(200) DEFAULT '' NOT NULL,
+            |  meaning TEXT DEFAULT '' NOT NULL,
+            |  usage_hint TEXT DEFAULT '' NOT NULL,
+            |  related_terms TEXT DEFAULT '' NOT NULL,
             |  source VARCHAR(32) DEFAULT 'manual' NOT NULL,
             |  confidence INT DEFAULT 3 NOT NULL,
             |  hit_count INT DEFAULT 0 NOT NULL,
@@ -56,33 +58,60 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
     } finally ds.close()
   }
 
-  "NetSensePool" should "upsert taught terms and match by term or alias" in withPool { pool =>
-    val chat = ChatInfo(MessageType.GROUP, 42L)
-    val now = LocalDateTime.of(2026, 12, 4, 22, 0)
-    run(
-      pool.upsert(
-        chat,
-        NetSenseDraft(
-          term = "绝绝子",
-          meaning = "特别好",
-          aliases = List("绝了"),
-          source = NetSenseSources.TaughtByUser,
-          confidence = 3,
+  "NetSensePool" should "upsert taught terms and match by term, alias, or related term in priority order" in withPool {
+    pool =>
+      val chat = ChatInfo(MessageType.GROUP, 42L)
+      val now = LocalDateTime.of(2026, 12, 4, 22, 0)
+      run(
+        pool.upsert(
+          chat,
+          NetSenseDraft(
+            term = "极速暗器",
+            meaning = "九姐姐用 mac 打计算器 jisuanqi 被拆成 ji su an qi 打出的错字梗，" +
+              "后来全群都用这个词指代拼音离谱拆字打出来的错词，长度超过两百字也不会被截断掉的完整典故说明。",
+            aliases = List("急诉暗器"),
+            usageHint = "笔误时自嘲，如：在内部火影通道使用极速暗器",
+            relatedTerms = List("内部火影通道", "jisuanqi"),
+            source = NetSenseSources.TaughtByUser,
+            confidence = 3,
+          ),
+          now,
         ),
-        now,
-      ),
-    )
-    val found = run(pool.findByTerm(chat, "绝绝子")).get
-    found.meaning shouldBe "特别好"
-    found.source shouldBe NetSenseSources.TaughtByUser
+      )
+      run(
+        pool.upsert(
+          chat,
+          NetSenseDraft(
+            term = "内部火影通道",
+            meaning = "群里的老接头黑话",
+            source = NetSenseSources.Manual,
+            confidence = 4,
+          ),
+          now.plusSeconds(1),
+        ),
+      )
 
-    val byAlias = run(pool.matchHints(chat, Seq("今天绝了"), maxTerms = 4, now = now))
-    byAlias.map(_.term) should contain("绝绝子")
+      val found = run(pool.findByTerm(chat, "极速暗器")).get
+      found.meaning should include("ji su an qi")
+      found.usageHint should include("内部火影通道")
+      found.relatedTerms should include("内部火影通道")
 
-    run(pool.updateMeaning(chat, "绝绝子", "超级好", Some(5), now.plusMinutes(1))) shouldBe true
-    run(pool.findByTerm(chat, "绝绝子")).get.meaning shouldBe "超级好"
-    run(pool.findByTerm(chat, "绝绝子")).get.confidence shouldBe 5
-    run(pool.findByTerm(chat, "绝绝子")).get.source shouldBe NetSenseSources.Manual
+      val byAlias = run(pool.matchHints(chat, Seq("刚才打出急诉暗器"), maxTerms = 4, now = now))
+      byAlias.map(_.term) should contain("极速暗器")
+
+      val prioritized =
+        run(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 1, now = now))
+      prioritized.map(_.term) shouldBe List("内部火影通道")
+
+      val withRelated =
+        run(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 4, now = now))
+      withRelated.map(_.term) shouldBe List("内部火影通道", "极速暗器")
+
+      run(pool.updateMeaning(chat, "极速暗器", "超级暗器", Some(5), now.plusMinutes(1))) shouldBe true
+      val updated = run(pool.findByTerm(chat, "极速暗器")).get
+      updated.meaning shouldBe "超级暗器"
+      updated.confidence shouldBe 5
+      updated.source shouldBe NetSenseSources.Manual
   }
 
   it should "keep higher confidence on low-confidence nightly upsert" in withPool { pool =>
@@ -91,19 +120,33 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
     run(
       pool.upsert(
         chat,
-        NetSenseDraft("yyds", "永远的神", source = NetSenseSources.Manual, confidence = 4),
+        NetSenseDraft(
+          "yyds",
+          "永远的神",
+          usageHint = "夸人厉害时用",
+          source = NetSenseSources.Manual,
+          confidence = 4,
+        ),
         now,
       ),
     )
     run(
       pool.upsert(
         chat,
-        NetSenseDraft("yyds", "乱猜的释义", source = NetSenseSources.NightlyExtract, confidence = 2),
+        NetSenseDraft(
+          "yyds",
+          "乱猜的释义",
+          relatedTerms = List("神操作"),
+          source = NetSenseSources.NightlyExtract,
+          confidence = 2,
+        ),
         now.plusHours(1),
       ),
     )
     val row = run(pool.findByTerm(chat, "yyds")).get
     row.meaning shouldBe "永远的神"
+    row.usageHint shouldBe "夸人厉害时用"
+    row.relatedTerms should include("神操作")
     row.confidence shouldBe 4
     row.source shouldBe NetSenseSources.Manual
   }
