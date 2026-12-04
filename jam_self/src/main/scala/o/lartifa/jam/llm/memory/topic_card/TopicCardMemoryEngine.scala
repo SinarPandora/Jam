@@ -3,6 +3,7 @@ package o.lartifa.jam.llm.memory.topic_card
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.llm.memory.net_sense.{NetSenseFastDetector, NetSenseMemoryService, NetSensePromptFormatter}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter}
 import o.lartifa.jam.llm.memory.social.{SocialFastDetector, SocialMemoryService, SocialPromptFormatter}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
@@ -17,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 单表滚动群话题卡引擎：旁听攒批 + reflect 切题 + 混合召回 / 时间段直查。
- * 第三期同时编排 B 区社交与 C 区喜好，并向裁判提供 A/B/C 软信号。
+ * 第三期同时编排 B 区社交与 C 区喜好；第四期挂 D 区网感近景与快车道。
  */
 final class TopicCardMemoryEngine(
   pool: ChatTopicCardPool = ChatTopicCardPool.shared,
@@ -26,6 +27,7 @@ final class TopicCardMemoryEngine(
   buffer: TopicCardBuffer = TopicCardBuffer.shared,
   social: SocialMemoryService = SocialMemoryService.shared,
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
+  netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
   socialPool: SocialMemoryPool = SocialMemoryPool.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
@@ -102,16 +104,20 @@ final class TopicCardMemoryEngine(
             .mkString("\n")
         preference.buildPromptBits(matchText, snap.flatMap(_.embedding))
       }
+    val netSenseEffect: Task[Option[String]] =
+      netSense.buildPromptBits(chat, recentLines, currentText)
 
     for {
       _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
-      packed <- topicEffect.zipPar(socialEffect.zipPar(prefEffect))
-      (topicBits, (socialBody, prefBody)) = packed
+      packed <- topicEffect.zipPar(socialEffect.zipPar(prefEffect.zipPar(netSenseEffect)))
+      (topicBits, (socialBody, (prefBody, netSenseBody))) = packed
     } yield topicBits.copy(
       socialMemory = socialBody,
       socialHeaderOverride = socialBody.map(_ => SocialPromptFormatter.DefaultHeader),
       preferenceMemory = prefBody,
       preferenceHeaderOverride = prefBody.map(_ => PreferencePromptFormatter.DefaultHeader),
+      netSenseMemory = netSenseBody,
+      netSenseHeaderOverride = netSenseBody.map(_ => NetSensePromptFormatter.DefaultHeader),
     )
   }
 
@@ -197,6 +203,14 @@ final class TopicCardMemoryEngine(
           .catchAll(err => ZIO.succeed(logDebug(s"社交快车道失败：${err.getMessage}")))
           .forkDaemon
           .unit
+    val netSenseFast =
+      if (!NetSenseFastDetector.shouldFastLane(line.text)) ZIO.unit
+      else
+        netSense
+          .observeFastTurn(chat, line)
+          .catchAll(err => ZIO.succeed(logDebug(s"网感快车道失败：${err.getMessage}")))
+          .forkDaemon
+          .unit
     val topic =
       buffer
         .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
@@ -204,7 +218,7 @@ final class TopicCardMemoryEngine(
           if (flushed.isEmpty) ZIO.unit
           else flushBatch(chat, flushed).ignore
         }
-    touch *> fast *> topic
+    touch *> fast *> netSenseFast *> topic
   }
 
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {

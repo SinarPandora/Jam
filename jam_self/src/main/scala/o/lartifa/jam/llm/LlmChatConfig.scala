@@ -6,6 +6,7 @@ import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
 import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
+import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
@@ -581,6 +582,27 @@ object LlmChatConfig extends Reloadable {
       drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
       social = readSocialSettings(n),
       preference = readPreferenceSettings(n),
+      netSense = readNetSenseSettings(n),
+    )
+  }
+
+  private def readNetSenseSettings(topicCardConf: Config): NetSenseSettings = {
+    val d = NetSenseSettings()
+    val n = sub(topicCardConf, "net_sense")
+    NetSenseSettings(
+      enabled = n.getBooleanOrElse("enabled", d.enabled),
+      maxPromptTerms = math.max(0, n.getIntOrElse("max_prompt_terms", d.maxPromptTerms)),
+      maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
+      taughtConfidence =
+        math.max(1, math.min(5, n.getIntOrElse("taught_confidence", d.taughtConfidence))),
+      nightlyConfidence =
+        math.max(1, math.min(5, n.getIntOrElse("nightly_confidence", d.nightlyConfidence))),
+      legacyConfidence =
+        math.max(1, math.min(5, n.getIntOrElse("legacy_confidence", d.legacyConfidence))),
+      manualConfidence =
+        math.max(1, math.min(5, n.getIntOrElse("manual_confidence", d.manualConfidence))),
+      nightlyCardLimit = math.max(1, n.getIntOrElse("nightly_card_limit", d.nightlyCardLimit)),
+      nightlyMinRepeat = math.max(2, n.getIntOrElse("nightly_min_repeat", d.nightlyMinRepeat)),
     )
   }
 

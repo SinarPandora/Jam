@@ -12,6 +12,7 @@ import o.lartifa.jam.llm.{
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.llm.memory.net_sense.{NetSenseConfidence, NetSenseMemoryService}
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.social.{
   FamiliarityTier,
@@ -33,7 +34,7 @@ import java.time.format.DateTimeFormatter
 import scala.util.matching.Regex
 
 /**
- * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 社交 / 说法 / 黑话 / 表情 / 提醒 / 状态。
+ * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 社交 / 喜好 / 网感词条 / 说法 / 黑话 / 表情 / 提醒 / 状态。
  */
 object LlmMasterCommands {
 
@@ -65,6 +66,9 @@ object LlmMasterCommands {
     AddPreference,
     ForgetPreference,
     ClearPreferences,
+    ListNetSense,
+    ReviseNetSense,
+    DeleteNetSense,
     AddExpression,
     AddJargon,
     AddEmoji,
@@ -422,6 +426,58 @@ object LlmMasterCommands {
         }
   }
 
+  private def usesComNetSense: Boolean = {
+    val c = LlmChatConfig.config
+    c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
+  }
+
+  private object ListNetSense extends MasterEverywhereCommand("看词条") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (!usesComNetSense)
+        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+      else
+        NetSenseMemoryService.shared.listForMaster(ChatInfo(chat))
+  }
+
+  private object ReviseNetSense extends MasterEverywhereCommand("改词条") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (!usesComNetSense)
+        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+      else if (args.sizeIs < 2)
+        ZIO.succeed("请这样写：改词条 词 新释义；或 改词条 词 可信度 中|高|低|1-5 新释义")
+      else {
+        val term = args.head
+        val rest = args.tail
+        val (confidence, meaningParts) =
+          rest.headOption.flatMap(NetSenseConfidence.parse) match {
+            case Some(n) => (Some(n), rest.drop(1))
+            case None    => (None, rest)
+          }
+        val meaning = meaningParts.mkString(" ").trim
+        if (meaning.isEmpty)
+          ZIO.succeed("请写上新释义")
+        else
+          NetSenseMemoryService.shared.revise(ChatInfo(chat), term, meaning, confidence).map {
+            case true  => s"已改「$term」→ $meaning"
+            case false => s"本会话没有词条「$term」"
+          }
+      }
+  }
+
+  private object DeleteNetSense extends MasterEverywhereCommand("删词条") {
+    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
+      if (!usesComNetSense)
+        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+      else if (args.isEmpty) ZIO.succeed("请这样写：删词条 词")
+      else {
+        val term = args.mkString(" ").trim
+        NetSenseMemoryService.shared.forget(ChatInfo(chat), term).map {
+          case true  => s"已删词条「$term」"
+          case false => s"本会话没有词条「$term」"
+        }
+      }
+  }
+
   private object AddExpression extends MasterEverywhereCommand("记说法") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 2) ZIO.succeed("请这样写：记说法 情境 说法")
@@ -441,9 +497,15 @@ object LlmMasterCommands {
       else {
         val term = args.head
         val meaning = args.tail.mkString(" ").trim
-        ExpressionJargonPool.shared
-          .addJargon(ChatInfo(chat), term, meaning)
-          .as(s"已记下黑话：「$term」→ $meaning")
+        val scope = ChatInfo(chat)
+        if (usesComNetSense)
+          NetSenseMemoryService.shared
+            .rememberManual(scope, term, meaning)
+            .as(s"已记下黑话：「$term」→ $meaning")
+        else
+          ExpressionJargonPool.shared
+            .addJargon(scope, term, meaning)
+            .as(s"已记下黑话：「$term」→ $meaning")
       }
   }
 
@@ -516,11 +578,13 @@ object LlmMasterCommands {
         val prefLine =
           if (prefOn) s"开（天生 $innateCnt / 主人 $masterCnt / 后天 $learnedCnt）"
           else "关"
+        val netSenseOn = c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
            |记忆引擎：${c.memoryEngine}
            |社交记忆：${if (c.memoryEngine == "topic_card" && c.topicCard.social.enabled) "开" else "关"}
            |个人喜好：$prefLine
+           |网感词条：${if (netSenseOn) "开" else "关"}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
            |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
            |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}

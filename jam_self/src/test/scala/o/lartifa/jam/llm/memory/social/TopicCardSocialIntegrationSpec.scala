@@ -112,6 +112,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         batchIdleMs = 60_000L,
         social = SocialSettings(enabled = socialEnabled, maxPromptChars = 400),
         preference = PreferenceSettings(enabled = false),
+        netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
       ),
     )
 
@@ -265,11 +266,18 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
       )
+      val netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+        chatClient = noHttpClient,
+        cfg = () => appCfg,
+        nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
+          .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
+      )
       val engine = new TopicCardMemoryEngine(
         pool = topicPool,
         chatClient = noHttpClient,
         social = social,
         preference = preference,
+        netSense = netSense,
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
@@ -470,12 +478,19 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     ) {
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
+    val spyNetSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+      chatClient = new OpenAiChatClient(() => cfg),
+      cfg = () => cfg,
+    ) {
+      override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
+    }
     val dream = new LlmDreamService(
       client = new OpenAiChatClient(() => cfg),
       eventPool = new ChatEventSummaryPool(null),
       notes = spyNotes,
       social = spySocial,
       preference = spyPreference,
+      netSense = spyNetSense,
       cfg = () => cfg,
     )
     run(dream.runNightly())
@@ -778,6 +793,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             batchIdleMs = 60_000L,
             social = SocialSettings(enabled = true),
             preference = PreferenceSettings(enabled = true),
+            netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
           ),
         )
         val stubChat = new OpenAiChatClient(() => appCfg) {
@@ -833,6 +849,10 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             groupMembersLookup = _ => ZIO.succeed(Nil),
           ),
           preference = prefSvc,
+          netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+            chatClient = stubChat,
+            cfg = () => appCfg,
+          ),
           socialPool = socialPool,
           cfg = () => appCfg,
         )

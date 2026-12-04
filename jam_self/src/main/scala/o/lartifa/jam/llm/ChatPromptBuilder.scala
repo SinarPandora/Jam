@@ -71,6 +71,8 @@ object ChatPromptBuilder {
     personaFacts: String = "",
     preferenceMemory: Option[String] = None,
     preferenceHeaderOverride: Option[String] = None,
+    netSenseMemory: Option[String] = None,
+    netSenseHeaderOverride: Option[String] = None,
     webSearch: Boolean = false,
     vision: Boolean = false,
     currentTextOverride: Option[String] = None,
@@ -102,7 +104,13 @@ object ChatPromptBuilder {
       .getOrElse("你对当前话题的个人偏好（仅作静默背景参考，没聊到不要主动提）：")
     val preferenceBlock = optionalBlock(preferenceHeader, preferenceMemory.getOrElse(""))
     val exprBlock = optionalBlock("你可以参考这些说话习惯：", expressionHabits)
-    val jargonBlock = optionalBlock("聊天里可能用到的黑话：", jargonHints)
+    val netSenseHeader = netSenseHeaderOverride
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .getOrElse("聊天里可能用到的黑话：")
+    val jargonBody =
+      netSenseMemory.map(_.trim).filter(_.nonEmpty).getOrElse(jargonHints)
+    val jargonBlock = optionalBlock(netSenseHeader, jargonBody)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
     val refBlock = optionalBlock("脚本参考（请改写成你的口吻，不要照抄）：", sxdlReference)
     val rulesBody = Option(replyRules).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultRules)

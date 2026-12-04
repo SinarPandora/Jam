@@ -71,4 +71,6 @@ final case class MemoryPromptBits(
   socialHeaderOverride: Option[String] = None,
   preferenceMemory: Option[String] = None,
   preferenceHeaderOverride: Option[String] = None,
+  netSenseMemory: Option[String] = None,
+  netSenseHeaderOverride: Option[String] = None,
 )
