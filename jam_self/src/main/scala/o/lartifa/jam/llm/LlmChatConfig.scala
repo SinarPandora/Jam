@@ -45,6 +45,14 @@ case class LlmChatConfig(
   maxTokensRich: Int = 320,
   /** 无人说话后再判要不要补一句；0=关闭 */
   lullMs: Long = 180_000L,
+  /** 群复读可跟一句：≥2 不同人类连续同文时问模型跟不跟；false=关闭 */
+  echoFollowEnabled: Boolean = true,
+  /** 跟读硬过滤：正文最长字数；超长不问模型 */
+  echoFollowMaxChars: Int = 40,
+  /** 跟读最少不同人类数 */
+  echoFollowMinHumans: Int = 2,
+  /** 跟/不跟小判定提示；`!R` 时随 echo_follow_file 重读 */
+  echoFollowPrompt: String = GroupEchoFollow.DefaultPrompt,
   /** 接话裁判系统提示；`!R` 时随 reply_judge_file 重读 */
   replyJudgePrompt: String = ReplyJudge.DefaultPrompt,
   /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
@@ -386,6 +394,17 @@ object LlmChatConfig extends Reloadable {
         scopePrefix = "llm_chat.reply",
       ),
       lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 180_000L)),
+      echoFollowEnabled = reply.getBooleanOrElse("echo_follow_enabled", default = true),
+      echoFollowMaxChars = math.max(1, reply.getIntOrElse("echo_follow_max_chars", 40)),
+      echoFollowMinHumans = math.max(2, reply.getIntOrElse("echo_follow_min_humans", 2)),
+      echoFollowPrompt = resolveTextFile(
+        reply,
+        fileKey = "echo_follow_file",
+        inlineKey = "echo_follow",
+        defaultText = GroupEchoFollow.DefaultPrompt,
+        jamConfigPath = jamConfigPath,
+        scopePrefix = "llm_chat.reply",
+      ),
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
       waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),

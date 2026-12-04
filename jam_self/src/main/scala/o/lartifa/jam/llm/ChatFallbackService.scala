@@ -31,6 +31,8 @@ class ChatFallbackService(
         currentText = Option(turn).filter(_.nonEmpty),
         excludeMessageIds = exclude,
       ),
+  echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict] =
+    (event, hit, exclude) => GroupEchoFollow.decide(event, hit, excludeMessageIds = exclude),
   sessionAllowed: ChatInfo => Boolean = chat => LlmChatSessionGate.isAllowed(chat),
   thinkEnabled: () => Boolean = () => LlmThinkGate.isEnabled,
   characterName: () => String = () => JamConfig.config.name,
@@ -345,54 +347,140 @@ class ChatFallbackService(
           case true =>
             ZIO.succeed(logDebug("当前已有回复在生成或待发，跳过这句"))
           case false =>
-            (if (skipGate) ZIO.succeed(Engage)
-             else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
-              case Skip(reason) =>
-                ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
-              case Engage =>
-                asideHint(event, chat, c).flatMap { hint =>
-                  judged(
-                    event,
-                    chat,
-                    lull = false,
-                    turnText,
-                    excludeIds,
-                    hint,
-                    attachMemoryHint = true,
-                  ).flatMap {
-                    case Verdict.Skip =>
-                      ZIO.succeed(logDebug("接话裁判：不回"))
-                    case verdict =>
-                      val deep = useDeepThink(verdict, chatKey, immediate = false, c)
-                      coordinator
-                        .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = deep, waitForThink = c.waitForThink)
-                        .flatMap {
-                          case None =>
-                            (if (c.waitForThink)
-                               coordinator.deferDuringThink(chatKey, event, immediate = false)
-                             else ZIO.succeed(false)).flatMap {
-                              case true =>
-                                ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
-                              case false =>
-                                ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
+            // 群复读跟读与接话裁判互斥：同文路径只走跟/不跟，不回落闲聊
+            maybeEchoFollow(event, chat, c, excludeIds, skipGate).flatMap {
+              case true  => ZIO.unit
+              case false =>
+                (if (skipGate) ZIO.succeed(Engage)
+                 else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
+                  case Skip(reason) =>
+                    ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
+                  case Engage =>
+                    asideHint(event, chat, c).flatMap { hint =>
+                      judged(
+                        event,
+                        chat,
+                        lull = false,
+                        turnText,
+                        excludeIds,
+                        hint,
+                        attachMemoryHint = true,
+                      ).flatMap {
+                        case Verdict.Skip =>
+                          ZIO.succeed(logDebug("接话裁判：不回"))
+                        case verdict =>
+                          val deep = useDeepThink(verdict, chatKey, immediate = false, c)
+                          coordinator
+                            .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = deep, waitForThink = c.waitForThink)
+                            .flatMap {
+                              case None =>
+                                (if (c.waitForThink)
+                                   coordinator.deferDuringThink(chatKey, event, immediate = false)
+                                 else ZIO.succeed(false)).flatMap {
+                                  case true =>
+                                    ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
+                                  case false =>
+                                    ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
+                                }
+                              case Some(token) =>
+                                forkReply(
+                                  event,
+                                  chat,
+                                  c,
+                                  turnText,
+                                  excludeIds,
+                                  pace = true,
+                                  token = token,
+                                  deepThink = deep,
+                                )
                             }
-                          case Some(token) =>
-                            forkReply(
-                              event,
-                              chat,
-                              c,
-                              turnText,
-                              excludeIds,
-                              pace = true,
-                              token = token,
-                              deepThink = deep,
-                            )
-                        }
-                  }
+                      }
+                    }
                 }
             }
         }
     }
+  }
+
+  /**
+   * 尝试走群复读跟读支路。
+   * @return true 表示本条已由跟读路径处理完毕（含静默），调用方勿再跑接话裁判。
+   */
+  private def maybeEchoFollow(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    excludeIds: Set[Long],
+    skipGate: Boolean,
+  ): Task[Boolean] = {
+    if (!c.echoFollowEnabled || !event.isInstanceOf[GroupMessage]) ZIO.succeed(false)
+    else {
+      val raw = Option(event.message).getOrElse("")
+      recentHistory(event, math.max(8, c.echoFollowMinHumans + 4)).flatMap { hist =>
+        GroupEchoFollow.classify(event, hist, raw, c) match {
+          case None =>
+            ZIO.succeed(false)
+          case Some(Left(())) =>
+            ZIO.succeed(logDebug("群复读硬过滤未过，静默")).as(true)
+          case Some(Right(hit)) =>
+            (if (skipGate) ZIO.succeed(Engage)
+             else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
+              case Skip(reason) =>
+                ZIO.succeed(logDebug(s"群复读门禁跳过：$reason")).as(true)
+              case Engage =>
+                echoFollowJudge(event, hit, excludeIds).flatMap {
+                  case GroupEchoFollow.Verdict.Skip =>
+                    ZIO.succeed(logDebug("群复读判定：不跟")).as(true)
+                  case GroupEchoFollow.Verdict.Follow =>
+                    sendEchoFollow(event, chat, c, hit.text).as(true)
+                }
+            }
+        }
+      }
+    }
+  }
+
+  /** 原样旁路发出跟读文案：不过 ReplyEcho、不经闲聊生成；成功记开口。 */
+  private def sendEchoFollow(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    text: String,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    coordinator
+      .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = false, waitForThink = c.waitForThink)
+      .flatMap {
+        case None =>
+          ZIO.succeed(logDebug("已有回复在生成或待发，跳过跟读"))
+        case Some(token) =>
+          val delay = TypingDelay.millis(text, c.typingCharsPerSec, c.typingMaxMs)
+          coordinator
+            .runWithRelease(chatKey, Some(token)) { handoff =>
+              scheduleSend(chat, delay, Some(handoff)) {
+                if (!coordinator.stillCurrent(chatKey, Some(token)))
+                  ZIO.succeed(logDebug("已有更新的回复，丢掉这次跟读"))
+                else
+                  ZIO.attempt(event.respond(text)).unit *>
+                    recordBotReply(event, text)
+                      .catchAll { err =>
+                        ZIO.succeed(logDebug(s"记下跟读失败：${err.getMessage}")).as(false)
+                      }
+                      .unit *>
+                    recordReplyPlaceholder(event, "群复读跟一句")
+                      .catchAll { err =>
+                        ZIO.succeed(logDebug(s"写入跟读占位失败：${err.getMessage}")).as(false)
+                      }
+                      .unit *>
+                    replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                    ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
+                    ZIO.succeed(logDebug(s"群复读已跟：${text.take(40)}"))
+              }
+            }
+            .catchAllCause { cause =>
+              ZIO.succeed(logWarning(s"群复读跟发失败：${cause.prettyPrint.take(800)}"))
+            }
+      }
   }
 
   private def asideHint(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[String] =
