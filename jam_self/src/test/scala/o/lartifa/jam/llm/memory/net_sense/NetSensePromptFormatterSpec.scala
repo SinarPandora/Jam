@@ -31,4 +31,19 @@ class NetSensePromptFormatterSpec extends AnyFlatSpec with Matchers {
     list should include("可信度中")
     list should include("别名 绝了")
   }
+
+  it should "omit placeholder meanings from prompt body" in {
+    val rows = List(
+      NetSenseTermRecord(
+        id = 2L,
+        term = "yyds",
+        meaning = NetSenseMeaning.PendingPlaceholder,
+        source = NetSenseSources.NightlyExtract,
+        confidence = 2,
+        createdAt = t0,
+        updatedAt = t0,
+      ),
+    )
+    NetSensePromptFormatter.formatForPrompt(rows) shouldBe ""
+  }
 }

@@ -57,7 +57,7 @@ class NetSenseMemoryService(
       if (texts.isEmpty) ZIO.succeed(None)
       else
         pool
-          .matchHints(chat, texts, settings.maxPromptTerms)
+          .matchHints(chat, texts, settings.maxPromptTerms, now)
           .flatMap { hits =>
             val body = NetSensePromptFormatter.formatForPrompt(hits, settings.maxPromptChars)
             if (body.isEmpty) ZIO.succeed(None)
@@ -137,7 +137,7 @@ class NetSenseMemoryService(
   }
 
   def listForMaster(chat: ChatInfo): Task[String] =
-    pool.listScopedOnly(chat).map(NetSensePromptFormatter.formatList)
+    pool.listScopedOnly(chat, now = now).map(NetSensePromptFormatter.formatList)
 
   def rememberManual(chat: ChatInfo, term: String, meaning: String): Task[Unit] =
     pool.upsert(
@@ -160,7 +160,7 @@ class NetSenseMemoryService(
     pool.updateMeaning(chat, term, meaning, confidence, now)
 
   def forget(chat: ChatInfo, term: String): Task[Boolean] =
-    pool.deleteByTerm(chat, term)
+    pool.deleteByTerm(chat, term, settings.suppressTtlDays, now)
 
   def find(chat: ChatInfo, term: String): Task[Option[NetSenseTermRecord]] =
     pool.findByTerm(chat, term)

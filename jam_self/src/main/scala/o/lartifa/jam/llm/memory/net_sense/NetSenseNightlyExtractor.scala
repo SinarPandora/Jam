@@ -3,15 +3,11 @@ package o.lartifa.jam.llm.memory.net_sense
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.llm.JargonAutoLearn
 
-import scala.util.matching.Regex
-
 /**
- * 夜间低可信度提炼：从近期话题卡文本捞反复出现的短黑话。
- * 先规则扫「X就是Y」；再按短词出现次数达阈值收候选（释义暂空，落库时用占位）。
+ * 夜间低可信度提炼：从近期话题卡文本捞有明确释义的黑话。
+ * 规则兜底只收「X就是Y」类教梗句，不写「释义待补」占位词。
  */
 object NetSenseNightlyExtractor {
-
-  private val WordLike: Regex = """[\u4e00-\u9fffA-Za-z0-9_]{2,12}""".r
 
   final case class PromptPair(system: String, user: String)
 
@@ -37,38 +33,21 @@ object NetSenseNightlyExtractor {
     )
   }
 
-  /** 无模型时的规则兜底：教梗句 + 反复出现的短词。 */
+  /**
+   * 无模型时的规则兜底：只收明确教梗句。
+   * `minRepeat` 保留入参以兼容调用方，规则路径不再按词频写占位释义。
+   */
   def extractRules(
     cards: Seq[ChatTopicCardRecord],
     minRepeat: Int,
     maxTerms: Int = 8,
   ): List[NetSenseDraft] = {
+    val _ = minRepeat
     val texts = cards.iterator.flatMap(c => List(c.title, c.summary)).map(Option(_).getOrElse("")).toList
-    val taught =
-      texts.flatMap(NetSenseFastDetector.extract).map { d =>
-        d.copy(source = NetSenseSources.NightlyExtract)
-      }
-    val blob = texts.mkString("\n")
-    val counts = scala.collection.mutable.Map.empty[String, Int]
-    WordLike.findAllIn(blob).foreach { w =>
-      val key = w.toLowerCase
-      counts.update(key, counts.getOrElse(key, 0) + 1)
-    }
-    val stop = StopWords
-    val repeated =
-      counts.toList
-        .filter { case (w, n) => n >= math.max(2, minRepeat) && !stop.contains(w) && w.length >= 2 }
-        .sortBy { case (_, n) => -n }
-        .take(math.max(0, maxTerms))
-        .map { case (w, _) =>
-          val original = WordLike.findAllIn(blob).find(_.equalsIgnoreCase(w)).getOrElse(w)
-          NetSenseDraft(
-            term = original,
-            meaning = "群里反复提到，释义待补",
-            source = NetSenseSources.NightlyExtract,
-          )
-        }
-    (taught ++ repeated)
+    texts
+      .flatMap(NetSenseFastDetector.extract)
+      .map(_.copy(source = NetSenseSources.NightlyExtract))
+      .filter(d => NetSenseMeaning.isUsable(d.meaning))
       .groupBy(_.term.trim.toLowerCase)
       .values
       .iterator
@@ -84,7 +63,7 @@ object NetSenseNightlyExtractor {
     val fromJson = parseJsonArray(text).flatMap { obj =>
       val term = field(obj, "term").orElse(field(obj, "词")).getOrElse("").trim.take(80)
       val meaning = field(obj, "meaning").orElse(field(obj, "释义")).getOrElse("").trim.take(200)
-      if (term.isEmpty || meaning.isEmpty) None
+      if (term.isEmpty || !NetSenseMeaning.isUsable(meaning)) None
       else {
         val aliases = fieldArray(obj, "aliases").getOrElse(Nil)
         Some(
@@ -102,13 +81,14 @@ object NetSenseNightlyExtractor {
     else
       text.linesIterator.toList
         .flatMap(line => JargonAutoLearn.extract(line))
-        .map { learned =>
-          NetSenseDraft(
-            term = learned.term,
-            meaning = learned.meaning,
-            source = NetSenseSources.NightlyExtract,
-            confidence = conf,
-          )
+        .collect {
+          case learned if NetSenseMeaning.isUsable(learned.meaning) =>
+            NetSenseDraft(
+              term = learned.term,
+              meaning = learned.meaning,
+              source = NetSenseSources.NightlyExtract,
+              confidence = conf,
+            )
         }
   }
 
@@ -152,10 +132,4 @@ object NetSenseNightlyExtractor {
     }
   }
 
-  private val StopWords: Set[String] = Set(
-    "今天", "昨天", "明天", "大家", "我们", "你们", "他们", "这个", "那个", "什么",
-    "怎么", "为什么", "可以", "不是", "就是", "还是", "然后", "因为", "所以", "一个",
-    "没有", "已经", "真的", "感觉", "知道", "觉得", "一下", "时候", "东西", "问题",
-    "the", "and", "for", "you", "are", "this", "that", "with", "have", "from",
-  )
 }

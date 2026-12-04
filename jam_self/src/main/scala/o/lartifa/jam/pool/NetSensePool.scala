@@ -5,6 +5,7 @@ import o.lartifa.jam.llm.memory.net_sense.{
   NetSenseAliasCodec,
   NetSenseConfidence,
   NetSenseDraft,
+  NetSenseMeaning,
   NetSenseSources,
 }
 import o.lartifa.jam.model.ChatInfo
@@ -29,7 +30,7 @@ class NetSensePool(
   ): Task[Unit] = {
     val term = Option(draft.term).map(_.trim.take(80)).getOrElse("")
     val meaning = Option(draft.meaning).map(_.trim.take(200)).getOrElse("")
-    if (term.isEmpty || meaning.isEmpty) ZIO.unit
+    if (term.isEmpty || !NetSenseMeaning.isUsable(meaning)) ZIO.unit
     else {
       val aliases = NetSenseAliasCodec.encode(draft.aliases)
       val source = NetSenseSources.normalize(draft.source)
@@ -46,6 +47,9 @@ class NetSensePool(
               """.update
             }
             .unit
+        case Some(old) if isSuppressed(old, now) && source != NetSenseSources.Manual =>
+          // 抑制期内跳过自动写回；主人改词条另走 updateMeaning / Manual upsert
+          ZIO.unit
         case Some(old) =>
           val mergedAliases = NetSenseAliasCodec.merge(old.aliases, draft.aliases)
           val keepSource =
@@ -60,19 +64,36 @@ class NetSensePool(
             if (source == NetSenseSources.Manual || confidence >= old.confidence) meaning
             else old.meaning
           val id = old.id
-          transactor
-            .connect {
-              sql"""
-                UPDATE net_sense_terms
-                SET aliases = $mergedAliases,
-                    meaning = $keepMeaning,
-                    source = $keepSource,
-                    confidence = $keepConfidence,
-                    updated_at = $now
-                WHERE id = $id
-              """.update
-            }
-            .unit
+          val clearSuppress = source == NetSenseSources.Manual
+          if (clearSuppress)
+            transactor
+              .connect {
+                sql"""
+                  UPDATE net_sense_terms
+                  SET aliases = $mergedAliases,
+                      meaning = $keepMeaning,
+                      source = $keepSource,
+                      confidence = $keepConfidence,
+                      suppress_until = NULL,
+                      updated_at = $now
+                  WHERE id = $id
+                """.update
+              }
+              .unit
+          else
+            transactor
+              .connect {
+                sql"""
+                  UPDATE net_sense_terms
+                  SET aliases = $mergedAliases,
+                      meaning = $keepMeaning,
+                      source = $keepSource,
+                      confidence = $keepConfidence,
+                      updated_at = $now
+                  WHERE id = $id
+                """.update
+              }
+              .unit
       }
     }
   }
@@ -85,7 +106,7 @@ class NetSensePool(
         .connect {
           sql"""
             SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, created_at, updated_at
+                   hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE chat_type = ${chat.chatType}
               AND chat_id = ${chat.chatId}
@@ -96,7 +117,11 @@ class NetSensePool(
         .map(_.headOption)
   }
 
-  def listForChat(chat: ChatInfo, limit: Int = 200): Task[List[NetSenseTermRecord]] = {
+  def listForChat(
+    chat: ChatInfo,
+    limit: Int = 200,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[List[NetSenseTermRecord]] = {
     val n = math.max(0, limit)
     if (n == 0) ZIO.succeed(Nil)
     else {
@@ -105,7 +130,7 @@ class NetSensePool(
         .connect {
           sql"""
             SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, created_at, updated_at
+                   hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE (chat_type = ${chat.chatType} AND chat_id = ${chat.chatId})
                OR (chat_type = ${""} AND chat_id = ${-1L})
@@ -113,11 +138,15 @@ class NetSensePool(
             LIMIT $lim
           """.query[NetSenseTermRecord]
         }
-        .map(_.toList)
+        .map(_.toList.filter(r => isActive(r, now) && NetSenseMeaning.isUsable(r.meaning)))
     }
   }
 
-  def listScopedOnly(chat: ChatInfo, limit: Int = 200): Task[List[NetSenseTermRecord]] = {
+  def listScopedOnly(
+    chat: ChatInfo,
+    limit: Int = 200,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[List[NetSenseTermRecord]] = {
     val n = math.max(0, limit)
     if (n == 0) ZIO.succeed(Nil)
     else {
@@ -126,14 +155,14 @@ class NetSensePool(
         .connect {
           sql"""
             SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, created_at, updated_at
+                   hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE chat_type = ${chat.chatType} AND chat_id = ${chat.chatId}
             ORDER BY updated_at DESC, id DESC
             LIMIT $lim
           """.query[NetSenseTermRecord]
         }
-        .map(_.toList)
+        .map(_.toList.filter(r => isActive(r, now)))
     }
   }
 
@@ -146,7 +175,7 @@ class NetSensePool(
   ): Task[Boolean] = {
     val t = Option(term).map(_.trim.take(80)).getOrElse("")
     val m = Option(meaning).map(_.trim.take(200)).getOrElse("")
-    if (t.isEmpty || m.isEmpty) ZIO.succeed(false)
+    if (t.isEmpty || !NetSenseMeaning.isUsable(m)) ZIO.succeed(false)
     else
       findByTerm(chat, t).flatMap {
         case None => ZIO.succeed(false)
@@ -161,6 +190,7 @@ class NetSensePool(
                 SET meaning = $m,
                     confidence = $conf,
                     source = $source,
+                    suppress_until = NULL,
                     updated_at = $now
                 WHERE id = $id
               """.update
@@ -169,7 +199,15 @@ class NetSensePool(
       }
   }
 
-  def deleteByTerm(chat: ChatInfo, term: String): Task[Boolean] = {
+  /**
+   * 主人删词条：写入抑制窗，不硬删，避免夜间再抽回同词。
+   */
+  def deleteByTerm(
+    chat: ChatInfo,
+    term: String,
+    suppressTtlDays: Int = 30,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Boolean] = {
     val t = Option(term).map(_.trim.take(80)).getOrElse("")
     if (t.isEmpty) ZIO.succeed(false)
     else
@@ -177,9 +215,15 @@ class NetSensePool(
         case None => ZIO.succeed(false)
         case Some(old) =>
           val id = old.id
+          val until = now.plusDays(math.max(1, suppressTtlDays).toLong)
           transactor
             .connect {
-              sql"""DELETE FROM net_sense_terms WHERE id = $id""".update
+              sql"""
+                UPDATE net_sense_terms
+                SET suppress_until = $until,
+                    updated_at = $now
+                WHERE id = $id
+              """.update
             }
             .as(true)
       }
@@ -206,11 +250,12 @@ class NetSensePool(
     chat: ChatInfo,
     texts: Seq[String],
     maxTerms: Int,
+    now: LocalDateTime = LocalDateTime.now(),
   ): Task[List[NetSenseTermRecord]] = {
     val blob = texts.iterator.map(Option(_).getOrElse("")).mkString("\n")
     if (blob.isBlank || maxTerms <= 0) ZIO.succeed(Nil)
     else
-      listForChat(chat, limit = 500).map { rows =>
+      listForChat(chat, limit = 500, now = now).map { rows =>
         rows
           .filter { r =>
             val keys = r.term :: NetSenseAliasCodec.decode(r.aliases)
@@ -220,6 +265,12 @@ class NetSensePool(
           .take(math.max(0, maxTerms))
       }
   }
+
+  private def isSuppressed(row: NetSenseTermRecord, now: LocalDateTime): Boolean =
+    row.suppressUntil.exists(_.isAfter(now))
+
+  private def isActive(row: NetSenseTermRecord, now: LocalDateTime): Boolean =
+    !isSuppressed(row, now)
 }
 
 object NetSensePool {

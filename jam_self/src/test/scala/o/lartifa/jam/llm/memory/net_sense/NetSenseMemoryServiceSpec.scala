@@ -91,6 +91,7 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
             |  source VARCHAR(32) DEFAULT 'manual' NOT NULL,
             |  confidence INT DEFAULT 3 NOT NULL,
             |  hit_count INT DEFAULT 0 NOT NULL,
+            |  suppress_until TIMESTAMP,
             |  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
             |  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL
             |)""".stripMargin,

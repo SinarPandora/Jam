@@ -32,28 +32,34 @@ class LlmDreamService(
 
   def runNightly(): Task[Unit] = {
     val c = cfg()
-    if (!c.enabled || !c.autoDream || c.resolvedReflectApiKey.isBlank) {
-      ZIO.succeed(logger.debug("夜间做梦跳过：未启用或无密钥"))
+    if (!c.enabled) {
+      ZIO.succeed(logger.debug("夜间做梦跳过：未启用"))
     } else {
       val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
       val topicCardMode = c.memoryEngine == "topic_card"
+      // 推梦 / B·C 区整理仍要 autoDream + reflect 密钥；D 区规则兜底不依赖密钥
+      val dreamReady = c.autoDream && !c.resolvedReflectApiKey.isBlank
       for {
         _ <-
-          if (topicCardMode)
-            social.runNightlyMaintenance() *>
-              preference.runNightlyMaintenance() *>
-              netSense.runNightlyMaintenance()
-          else collapsePersonNotesCheap(c)
+          if (topicCardMode) {
+            val d = netSense.runNightlyMaintenance()
+            if (dreamReady)
+              social.runNightlyMaintenance() *> preference.runNightlyMaintenance() *> d
+            else d
+          } else if (dreamReady) collapsePersonNotesCheap(c)
+          else ZIO.unit
         logs <-
-          if (chats.isEmpty)
+          if (!dreamReady)
+            ZIO.succeed(logger.debug("夜间做梦跳过推送：未开做梦或无密钥")).as(Nil: List[String])
+          else if (chats.isEmpty)
             ZIO.succeed(logger.debug("夜间做梦：无开闲聊会话")).as(Nil: List[String])
           else if (topicCardMode)
             // topic_card 会话事件摘要已由话题卡旁听接管；夜间只保留推送壳
             ZIO.succeed(Nil: List[String])
           else
             ZIO.foreach(chats)(maintainChat(_, c)).map(_.flatten)
-        _ <- if (topicCardMode) ZIO.unit else consolidatePersonNotes(c)
-        _ <- pushDream(logs, c)
+        _ <- if (dreamReady && !topicCardMode) consolidatePersonNotes(c) else ZIO.unit
+        _ <- if (dreamReady) pushDream(logs, c) else ZIO.unit
       } yield ()
     }
   }

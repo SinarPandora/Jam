@@ -14,9 +14,10 @@ object NetSensePromptFormatter {
     rows: Seq[NetSenseTermRecord],
     maxChars: Int = 240,
   ): String = {
-    if (rows.isEmpty) ""
+    val usable = rows.filter(r => NetSenseMeaning.isUsable(r.meaning))
+    if (usable.isEmpty) ""
     else {
-      val lines = rows.map(r => s"${r.term}：${r.meaning}")
+      val lines = usable.map(r => s"${r.term}：${r.meaning}")
       clip(lines.mkString("\n"), math.max(40, maxChars))
     }
   }
