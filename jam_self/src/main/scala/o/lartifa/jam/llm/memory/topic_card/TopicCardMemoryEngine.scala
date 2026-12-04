@@ -204,7 +204,8 @@ final class TopicCardMemoryEngine(
           .forkDaemon
           .unit
     val netSenseFast =
-      if (!NetSenseFastDetector.shouldFastLane(line.text)) ZIO.unit
+      if (!NetSenseFastDetector.shouldFastLane(line.text, settings.netSense.fastReflectSignals))
+        ZIO.unit
       else
         netSense
           .observeFastTurn(chat, line)

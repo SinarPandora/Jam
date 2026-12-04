@@ -6,20 +6,22 @@ package o.lartifa.jam.llm
  */
 object JargonAutoLearn {
 
+  private val CqPattern = """\[CQ:[^\]]*\]""".r
+
   private val Pattern =
     """^\s*(.{1,20}?)\s*(?:就是|是指|＝|=)\s*(.{1,40}?)\s*$""".r
 
   final case class Learned(term: String, meaning: String)
 
   def extract(text: String): Option[Learned] = {
-    val line = Option(text).map(_.trim).getOrElse("")
-    if (line.isEmpty || line.contains('\n') || line.length > 80) None
+    val clean = CqPattern.replaceAllIn(Option(text).getOrElse(""), " ").replaceAll("""\s+""", " ").trim
+    if (clean.isEmpty || clean.contains('\n') || clean.length > 80) None
     else
-      line match {
+      clean match {
         case Pattern(term, meaning) =>
           val t = term.trim
           val m = meaning.trim
-          if (t.isEmpty || m.isEmpty || t == m) None
+          if (t.isEmpty || m.isEmpty || t == m || t.contains('[') || t.contains(']')) None
           else Some(Learned(t, m))
         case _ => None
       }

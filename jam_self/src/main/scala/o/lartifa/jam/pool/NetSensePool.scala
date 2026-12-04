@@ -12,11 +12,11 @@ import o.lartifa.jam.model.ChatInfo
 import zio.blocks.sql.zio.TransactorZIO
 import _root_.zio.{Task, ZIO}
 
-import java.time.LocalDateTime
+import java.time.{LocalDateTime, ZoneOffset}
 import zio.blocks.sql.*
 
 /**
- * D 区网感词条持久层：按会话作用域存词/别名/释义/来源/可信度。
+ * D 区网感词条持久层：按会话作用域存词/别名/释义/用法/关联词/来源/可信度。
  * chat_type='' 且 chat_id=-1 表示全局热梗。
  */
 class NetSensePool(
@@ -29,10 +29,15 @@ class NetSensePool(
     now: LocalDateTime = LocalDateTime.now(),
   ): Task[Unit] = {
     val term = Option(draft.term).map(_.trim.take(80)).getOrElse("")
-    val meaning = Option(draft.meaning).map(_.trim.take(200)).getOrElse("")
+    val meaning = Option(draft.meaning).map(_.trim.take(600)).getOrElse("")
+    val usageHint = Option(draft.usageHint).map(_.trim.take(240)).getOrElse("")
     if (term.isEmpty || !NetSenseMeaning.isUsable(meaning)) ZIO.unit
     else {
-      val aliases = NetSenseAliasCodec.encode(draft.aliases)
+      val cleanAliases = sanitizeTerms(draft.aliases, exclude = Set(term.toLowerCase), minLen = 1)
+      val excludeForRelated = cleanAliases.map(_.toLowerCase).toSet + term.toLowerCase
+      val cleanRelated = sanitizeTerms(draft.relatedTerms, exclude = excludeForRelated, minLen = 2)
+      val aliases = NetSenseAliasCodec.encode(cleanAliases)
+      val relatedTerms = NetSenseAliasCodec.encode(cleanRelated)
       val source = NetSenseSources.normalize(draft.source)
       val confidence = NetSenseConfidence.clamp(draft.confidence)
       findByTerm(chat, term).flatMap {
@@ -41,9 +46,11 @@ class NetSensePool(
             .connect {
               sql"""
                 INSERT INTO net_sense_terms
-                  (chat_type, chat_id, term, aliases, meaning, source, confidence, hit_count, created_at, updated_at)
+                  (chat_type, chat_id, term, aliases, meaning, usage_hint, related_terms,
+                   source, confidence, hit_count, created_at, updated_at)
                 VALUES
-                  (${chat.chatType}, ${chat.chatId}, $term, $aliases, $meaning, $source, $confidence, 0, $now, $now)
+                  (${chat.chatType}, ${chat.chatId}, $term, $aliases, $meaning, $usageHint, $relatedTerms,
+                   $source, $confidence, 0, $now, $now)
               """.update
             }
             .unit
@@ -51,7 +58,8 @@ class NetSensePool(
           // 抑制期内跳过自动写回；主人改词条另走 updateMeaning / Manual upsert
           ZIO.unit
         case Some(old) =>
-          val mergedAliases = NetSenseAliasCodec.merge(old.aliases, draft.aliases)
+          val mergedAliases = NetSenseAliasCodec.merge(old.aliases, cleanAliases)
+          val mergedRelated = NetSenseAliasCodec.merge(old.relatedTerms, cleanRelated)
           val keepSource =
             if (NetSenseSources.normalize(old.source) == NetSenseSources.Manual) old.source
             else if (source == NetSenseSources.Manual) source
@@ -63,6 +71,11 @@ class NetSensePool(
           val keepMeaning =
             if (source == NetSenseSources.Manual || confidence >= old.confidence) meaning
             else old.meaning
+          val keepUsage =
+            if (source == NetSenseSources.Manual || confidence >= old.confidence) {
+              if (usageHint.nonEmpty) usageHint else old.usageHint
+            } else if (old.usageHint.trim.nonEmpty) old.usageHint
+            else usageHint
           val id = old.id
           val clearSuppress = source == NetSenseSources.Manual
           if (clearSuppress)
@@ -72,6 +85,8 @@ class NetSensePool(
                   UPDATE net_sense_terms
                   SET aliases = $mergedAliases,
                       meaning = $keepMeaning,
+                      usage_hint = $keepUsage,
+                      related_terms = $mergedRelated,
                       source = $keepSource,
                       confidence = $keepConfidence,
                       suppress_until = NULL,
@@ -87,6 +102,8 @@ class NetSensePool(
                   UPDATE net_sense_terms
                   SET aliases = $mergedAliases,
                       meaning = $keepMeaning,
+                      usage_hint = $keepUsage,
+                      related_terms = $mergedRelated,
                       source = $keepSource,
                       confidence = $keepConfidence,
                       updated_at = $now
@@ -105,8 +122,8 @@ class NetSensePool(
       transactor
         .connect {
           sql"""
-            SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, suppress_until, created_at, updated_at
+            SELECT id, chat_type, chat_id, term, aliases, meaning, usage_hint, related_terms,
+                   source, confidence, hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE chat_type = ${chat.chatType}
               AND chat_id = ${chat.chatId}
@@ -129,8 +146,8 @@ class NetSensePool(
       transactor
         .connect {
           sql"""
-            SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, suppress_until, created_at, updated_at
+            SELECT id, chat_type, chat_id, term, aliases, meaning, usage_hint, related_terms,
+                   source, confidence, hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE (chat_type = ${chat.chatType} AND chat_id = ${chat.chatId})
                OR (chat_type = ${""} AND chat_id = ${-1L})
@@ -154,8 +171,8 @@ class NetSensePool(
       transactor
         .connect {
           sql"""
-            SELECT id, chat_type, chat_id, term, aliases, meaning, source, confidence,
-                   hit_count, suppress_until, created_at, updated_at
+            SELECT id, chat_type, chat_id, term, aliases, meaning, usage_hint, related_terms,
+                   source, confidence, hit_count, suppress_until, created_at, updated_at
             FROM net_sense_terms
             WHERE chat_type = ${chat.chatType} AND chat_id = ${chat.chatId}
             ORDER BY updated_at DESC, id DESC
@@ -174,7 +191,7 @@ class NetSensePool(
     now: LocalDateTime = LocalDateTime.now(),
   ): Task[Boolean] = {
     val t = Option(term).map(_.trim.take(80)).getOrElse("")
-    val m = Option(meaning).map(_.trim.take(200)).getOrElse("")
+    val m = Option(meaning).map(_.trim.take(600)).getOrElse("")
     if (t.isEmpty || !NetSenseMeaning.isUsable(m)) ZIO.succeed(false)
     else
       findByTerm(chat, t).flatMap {
@@ -244,7 +261,7 @@ class NetSensePool(
         .unit
 
   /**
-   * 精确词 + 别名子串命中；按可信度与命中次数排序，受条数上限。
+   * 命中优先级：精确词(0) > 别名(1) > 关联触发词(2)，同级内再按可信度与命中次数排序。
    */
   def matchHints(
     chat: ChatInfo,
@@ -252,19 +269,44 @@ class NetSensePool(
     maxTerms: Int,
     now: LocalDateTime = LocalDateTime.now(),
   ): Task[List[NetSenseTermRecord]] = {
-    val blob = texts.iterator.map(Option(_).getOrElse("")).mkString("\n")
-    if (blob.isBlank || maxTerms <= 0) ZIO.succeed(Nil)
+    val blobLower = texts.iterator.map(Option(_).getOrElse("")).mkString("\n").toLowerCase
+    if (blobLower.isBlank || maxTerms <= 0) ZIO.succeed(Nil)
     else
       listForChat(chat, limit = 500, now = now).map { rows =>
-        rows
-          .filter { r =>
-            val keys = r.term :: NetSenseAliasCodec.decode(r.aliases)
-            keys.exists(k => k.nonEmpty && blob.contains(k))
-          }
-          .sortBy(r => (-r.confidence, -r.hitCount, -r.updatedAt.toString.hashCode))
+        rows.flatMap { r =>
+          matchTier(r, blobLower).map(tier => (tier, r))
+        }.sortBy { case (tier, r) =>
+          (tier, -r.confidence, -r.hitCount, -r.updatedAt.toEpochSecond(ZoneOffset.UTC), -r.id)
+        }.map(_._2)
           .take(math.max(0, maxTerms))
       }
   }
+
+  private def matchTier(row: NetSenseTermRecord, blobLower: String): Option[Int] = {
+    val termKey = row.term.trim.toLowerCase
+    if (termKey.nonEmpty && blobLower.contains(termKey)) Some(0)
+    else {
+      val aliasKeys = NetSenseAliasCodec.decode(row.aliases).map(_.trim.toLowerCase).filter(_.nonEmpty)
+      if (aliasKeys.exists(blobLower.contains)) Some(1)
+      else {
+        val relatedKeys =
+          NetSenseAliasCodec.decode(row.relatedTerms).map(_.trim.toLowerCase).filter(_.length >= 2)
+        if (relatedKeys.exists(blobLower.contains)) Some(2) else None
+      }
+    }
+  }
+
+  private def sanitizeTerms(
+    items: Iterable[String],
+    exclude: Set[String],
+    minLen: Int,
+  ): List[String] =
+    items.iterator
+      .map(s => Option(s).map(_.trim.take(40)).getOrElse(""))
+      .filter(s => s.length >= minLen && !exclude.contains(s.toLowerCase))
+      .distinct
+      .take(12)
+      .toList
 
   private def isSuppressed(row: NetSenseTermRecord, now: LocalDateTime): Boolean =
     row.suppressUntil.exists(_.isAfter(now))

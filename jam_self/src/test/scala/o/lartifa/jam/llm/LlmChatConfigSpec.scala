@@ -157,6 +157,16 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        suppress_ttl_days = 45
         |        max_prompt_chars = 160
         |      }
+        |      net_sense {
+        |        enabled = true
+        |        max_prompt_terms = 5
+        |        max_prompt_chars = 400
+        |        nightly_message_limit = 80
+        |        fast_reflect_enabled = false
+        |        fast_neighbor_limit = 2
+        |        fast_neighbor_window_ms = 60000
+        |        fast_reflect_signals = ["科普一下"]
+        |      }
         |    }
         |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
         |    event { enabled = false, batch_size = 12, batch_ms = 120000, inject_limit = 2, prompt = "记事" }
@@ -265,6 +275,14 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.preference.decayIdleDays shouldBe 14
     cfg.topicCard.preference.suppressTtlDays shouldBe 45
     cfg.topicCard.preference.maxPromptChars shouldBe 160
+    cfg.topicCard.netSense.enabled shouldBe true
+    cfg.topicCard.netSense.maxPromptTerms shouldBe 5
+    cfg.topicCard.netSense.maxPromptChars shouldBe 400
+    cfg.topicCard.netSense.nightlyMessageLimit shouldBe 80
+    cfg.topicCard.netSense.fastReflectEnabled shouldBe false
+    cfg.topicCard.netSense.fastNeighborLimit shouldBe 2
+    cfg.topicCard.netSense.fastNeighborWindowMs shouldBe 60000L
+    cfg.topicCard.netSense.fastReflectSignals shouldBe List("科普一下")
     cfg.autoPersonMemory shouldBe false
     cfg.personMemoryBatchSize shouldBe 10
     cfg.personMemoryBatchMs shouldBe 60000
