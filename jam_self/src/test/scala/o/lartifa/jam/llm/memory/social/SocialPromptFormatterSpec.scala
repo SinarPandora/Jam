@@ -17,11 +17,18 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
   private val now = LocalDateTime.of(2026, 12, 3, 12, 0)
   private val settings = SocialSettings(maxPromptChars = 120, maxRelations = 2, topicFallbackCards = 1)
 
-  private def profile(qq: Long, name: String, fam: Int, aff: Int, stance: String = ""): SocialProfileRecord =
+  private def profile(
+    qq: Long,
+    name: String,
+    fam: Int,
+    aff: Int,
+    stance: String = "",
+    aliases: String = "",
+  ): SocialProfileRecord =
     SocialProfileRecord(
       qqId = qq,
       preferredName = name,
-      aliases = "",
+      aliases = aliases,
       familiarity = fam,
       affinity = aff,
       stance = stance,
@@ -106,6 +113,32 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
 
     val clipped = SocialPromptFormatter.format(seat, settings)
     clipped.length should be <= settings.maxPromptChars + 1 // may append …
+  }
+
+  it should "surface aliases and highlight the mentioned nickname" in {
+    val priest = profile(814664044L, "神父", 40, 0, aliases = SocialAliasCodec.encode(List("习", "神父大人")))
+    val line = SocialPromptFormatter.formatPerson(
+      qqId = priest.qqId,
+      profile = priest,
+      facts = Nil,
+      highlightedAliases = List("习"),
+    )
+    line should include("神父")
+    line should include("也叫：习")
+    line should include("神父大人")
+
+    val seat = SocialSeatContext(
+      others = List(
+        SocialPersonSeat(
+          profile = priest,
+          facts = Nil,
+          isCurrentSpeaker = false,
+          highlightedAliases = List("习"),
+        ),
+      ),
+    )
+    val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
+    out should include("也叫：习")
   }
 
   it should "format pending mentions with introducer name" in {

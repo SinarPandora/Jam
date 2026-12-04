@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
@@ -20,7 +22,7 @@ object ReplyJudge {
   val DefaultPrompt: String =
     """你在决定要不要接话。把自己当成群里的真人，不是客服。
       |只输出一个词：不回、回 或 想。
-      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断。
+      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回。
       |回：短接、附和、吐槽、冷场后补一句很自然。
       |想：在问事实或立场，短接容易答歪。想不是多说话的理由。
       |不要为了接话而接话。短反应不是开口的理由。
@@ -113,12 +115,17 @@ object ReplyJudge {
       .lasts(event, 8, 1)
       .catchAll(_ => ZIO.succeed(Seq.empty))
       .flatMap { history =>
-        val lines = ChatPromptBuilder
-          .forPrompt(history.filterNot(record => drop.contains(record.messageId)))
-          .reverseIterator
-          .map(r => ChatPromptBuilder.formatRecord(r, event.selfId))
+        val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
+        val nameOf =
+          ChatFallbackService.senderNameResolver(usable, event.selfId, JamConfig.config.name)
+        val shownCurrent = ReplyExpand.expandMentions(current, nameOf)
+        val lines = usable.reverseIterator
+          .map { r =>
+            val shown = r.copy(message = ReplyExpand.expandMentions(Option(r.message).getOrElse(""), nameOf))
+            ChatPromptBuilder.formatRecord(shown, event.selfId)
+          }
           .toList
-        val user = buildUser(lines, current, lull, silenceHint, speaker = ChatPromptBuilder.speakerOf(event))
+        val user = buildUser(lines, shownCurrent, lull, silenceHint, speaker = ChatPromptBuilder.speakerOf(event))
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))

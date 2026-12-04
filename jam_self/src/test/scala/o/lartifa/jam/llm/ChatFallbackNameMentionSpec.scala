@@ -36,6 +36,49 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe false
   }
 
+  "ChatFallbackService.startsWithCharacterName" should "trim leading spaces and require name at start" in {
+    ChatFallbackService.startsWithCharacterName("艾尔菲斯，我的主人是谁", "艾尔菲斯") shouldBe true
+    ChatFallbackService.startsWithCharacterName("  艾尔菲斯在吗", "艾尔菲斯") shouldBe true
+    ChatFallbackService.startsWithCharacterName("你说艾尔菲斯会不会", "艾尔菲斯") shouldBe false
+    ChatFallbackService.startsWithCharacterName("今天吃啥", "艾尔菲斯") shouldBe false
+  }
+
+  "ChatFallbackService.classifyImmediateTrigger" should "mark name-at-start as Direct" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("艾尔菲斯，我的主人是谁", selfId = 90001L)
+    ChatFallbackService.classifyImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe
+      ChatFallbackService.ImmediateKind.Direct
+  }
+
+  it should "mark mid-sentence bare name as NameOnly" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("你们觉得艾尔菲斯会做游戏吗", selfId = 90001L)
+    ChatFallbackService.classifyImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe
+      ChatFallbackService.ImmediateKind.NameOnly
+  }
+
+  it should "not treat @someone else + mid name as immediate" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("[CQ:at,qq=596973462] 你说艾尔菲斯会不会给你记小本本", selfId = 90001L)
+    ChatFallbackService.classifyImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe
+      ChatFallbackService.ImmediateKind.None
+    ChatFallbackService.isImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe false
+  }
+
+  it should "keep Direct when both @bot and @someone else" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("[CQ:at,qq=90001][CQ:at,qq=596] 你看", selfId = 90001L)
+    ChatFallbackService.classifyImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe
+      ChatFallbackService.ImmediateKind.Direct
+  }
+
+  it should "mark @bot as Direct" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val ev = stubPrivate("[CQ:at,qq=90001] 在吗", selfId = 90001L)
+    ChatFallbackService.classifyImmediateTrigger(ev, cfg, "艾尔菲斯") shouldBe
+      ChatFallbackService.ImmediateKind.Direct
+  }
+
   "ChatFallbackService.visionImageTexts" should "keep history images when there is no reply quote" in {
     ChatFallbackService.visionImageTexts(
       visionOn = true,
