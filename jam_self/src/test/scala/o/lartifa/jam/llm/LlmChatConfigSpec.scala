@@ -34,6 +34,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.replyRulesPrompt should include("静默背景")
     cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
     cfg.visionMaxBytes shouldBe 4 * 1024 * 1024
+    cfg.visionDownloadMaxBytes shouldBe 20 * 1024 * 1024
+    cfg.visionMozJpegPath shouldBe ""
     cfg.visionDetail shouldBe "low"
     cfg.memoryEngine shouldBe "mai_bot"
     cfg.autoPersonMemory shouldBe true
@@ -106,6 +108,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    max_side = 1024
         |    max_count = 2
         |    detail = "high"
+        |    download_max_bytes = 10485760
+        |    mozjpeg_path = "/opt/homebrew/opt/mozjpeg/bin/cjpeg"
         |  }
         |  memory {
         |    engine = "topic_card"
@@ -223,6 +227,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionMaxSide shouldBe 1024
     cfg.visionMaxCount shouldBe 2
     cfg.visionDetail shouldBe "high"
+    cfg.visionDownloadMaxBytes shouldBe 10485760
+    cfg.visionMozJpegPath shouldBe "/opt/homebrew/opt/mozjpeg/bin/cjpeg"
 
     cfg.memoryEngine shouldBe "topic_card"
     cfg.maiBotGate.cooldownMs shouldBe 5000L

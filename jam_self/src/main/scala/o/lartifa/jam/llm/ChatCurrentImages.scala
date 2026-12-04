@@ -11,10 +11,10 @@ import scala.util.matching.Regex
 import scala.util.{Failure, Try}
 
 /**
- * 从消息里抽出可送给 vision 的图：CQ:image → 下载 → 体积/边长超限则跳过。
+ * 从消息里抽出可送给 vision 的图：CQ:image → 下载 → 超体积/边长则用 MozJPEG 压到预算内。
  * 最近几条历史里的图也算，不只有当前这一句。
  * 表情 / 动画表情（sub_type≠0 或 summary 含「动画表情」）不送看图，只留正常发的图。
- * CQ 里已有 file_size 且超过体积上限的，不下载。
+ * CQ 里已有 file_size 且超过「下载硬顶」的，不下载；超过送给模型的体积上限仍会下载再压。
  * `summary=[动画表情]` 解码后括号里还有 `]`，不能用「遇到第一个 ] 就截断」。
  */
 object ChatCurrentImages {
@@ -23,6 +23,9 @@ object ChatCurrentImages {
 
   /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None。 */
   private[llm] final case class ImageRef(url: String, fileSize: Option[Long])
+
+  /** 默认下载硬顶 20MiB，防止巨图拖垮闲聊线程。 */
+  val DefaultDownloadMaxBytes: Int = 20 * 1024 * 1024
 
   private val Tag = "[CQ:image"
   // 下一个参数从逗号后的已知键开始，值里的 ] 或逗号不会被当成结束
@@ -41,18 +44,22 @@ object ChatCurrentImages {
     JamContext.loggerFactory.get().getLogger(ChatCurrentImages.getClass)
 
   /**
-   * @param message  本条消息原文
-   * @param maxBytes 单图体积上限（字节）；0=不限
-   * @param maxSide  长边像素上限；0=不限
-   * @param maxCount 最多带几张；超出截断
+   * @param message           本条消息原文
+   * @param maxBytes          送给模型的单图体积上限（字节）；0=不限；超了用 MozJPEG 压
+   * @param maxSide           长边像素上限；0=不限；超了先缩边再压
+   * @param maxCount          最多带几张；超出截断
+   * @param downloadMaxBytes  下载硬顶（字节）；0=不限；CQ 已写明更大则不下载
+   * @param mozJpegPath       MozJPEG `cjpeg` 路径；空则自动查找
    */
   def extract(
     message: String,
     maxBytes: Int,
     maxSide: Int,
     maxCount: Int,
+    downloadMaxBytes: Int = DefaultDownloadMaxBytes,
+    mozJpegPath: String = "",
   ): List[VisionImage] =
-    extractAll(List(message), maxBytes, maxSide, maxCount)
+    extractAll(List(message), maxBytes, maxSide, maxCount, downloadMaxBytes, mozJpegPath)
 
   /**
    * 按给出的顺序抽图。前面的优先（通常是当前这句，然后是更新的历史）。
@@ -63,14 +70,18 @@ object ChatCurrentImages {
     maxBytes: Int,
     maxSide: Int,
     maxCount: Int,
+    downloadMaxBytes: Int = DefaultDownloadMaxBytes,
+    mozJpegPath: String = "",
   ): List[VisionImage] = {
     if (maxCount <= 0) Nil
-    else
+    else {
+      val cjpeg = VisionMozJpeg.resolveCjpeg(mozJpegPath)
       orderedImages(messages).iterator
-        .filter(ref => acceptsReportedSize(ref.fileSize, maxBytes))
-        .flatMap(ref => downloadAsVision(ref.url, maxBytes, maxSide))
+        .filter(ref => acceptsDownloadSize(ref.fileSize, downloadMaxBytes))
+        .flatMap(ref => downloadAsVision(ref.url, maxBytes, maxSide, downloadMaxBytes, cjpeg))
         .take(maxCount)
         .toList
+    }
   }
 
   /** 多条消息里的图链，前面的优先，重复链接只留第一次 */
@@ -105,11 +116,16 @@ object ChatCurrentImages {
   }
 
   /**
-   * CQ 已经写了大小、并且超过上限时，直接不下载。
-   * 没写大小，或上限是 0，先放行，下载后再按真实字节挡。
+   * CQ 已经写了大小、并且超过「下载硬顶」时，直接不下载。
+   * 没写大小，或硬顶是 0，先放行；下载后再按真实字节挡。
+   * 送给模型的体积上限（max_bytes）不再挡下载，超了会压。
    */
+  private[llm] def acceptsDownloadSize(fileSize: Option[Long], downloadMaxBytes: Int): Boolean =
+    downloadMaxBytes <= 0 || fileSize.forall(size => size >= 0 && size <= downloadMaxBytes.toLong)
+
+  /** @deprecated 语义已拆成「下载硬顶」；保留别名给旧测试过渡 */
   private[llm] def acceptsReportedSize(fileSize: Option[Long], maxBytes: Int): Boolean =
-    maxBytes <= 0 || fileSize.forall(size => size >= 0 && size <= maxBytes.toLong)
+    acceptsDownloadSize(fileSize, maxBytes)
 
   /** 按出现顺序抽出图片链接。没有 url 时，file 本身是 http(s) 也算。 */
   private[llm] def imageUrls(message: String): List[String] =
@@ -217,7 +233,13 @@ object ChatCurrentImages {
         .filter(file => file.startsWith("http://") || file.startsWith("https://"))
     }
 
-  private def downloadAsVision(url: String, maxBytes: Int, maxSide: Int): Option[VisionImage] = {
+  private def downloadAsVision(
+    url: String,
+    maxBytes: Int,
+    maxSide: Int,
+    downloadMaxBytes: Int,
+    cjpeg: Option[String],
+  ): Option[VisionImage] = {
     val resp = Try(requests.get(url, readTimeout = 15000, connectTimeout = 8000)).recoverWith { err =>
       logger.warning(s"看图下载失败：$url — ${err.getMessage}")
       Failure(err)
@@ -228,8 +250,8 @@ object ChatCurrentImages {
     }
     val bytes = resp.bytes
     if (bytes == null || bytes.isEmpty) return None
-    if (maxBytes > 0 && bytes.length > maxBytes) {
-      logger.debug(s"看图跳过（体积 ${bytes.length} > $maxBytes）：$url")
+    if (downloadMaxBytes > 0 && bytes.length > downloadMaxBytes) {
+      logger.debug(s"看图跳过（下载体积 ${bytes.length} > 硬顶 $downloadMaxBytes）：$url")
       return None
     }
     val mime = detectMime(resp.contentType, bytes)
@@ -237,20 +259,38 @@ object ChatCurrentImages {
       logger.debug(s"看图跳过（格式不支持）：$url")
       return None
     }
-    val side = Try {
-      val img = ImmutableImage.loader().fromBytes(bytes)
-      math.max(img.width, img.height)
-    }.getOrElse(-1)
-    if (side < 0) {
-      logger.debug(s"看图跳过（无法解码尺寸）：$url")
+    val img = Try(ImmutableImage.loader().fromBytes(bytes)).getOrElse {
+      logger.debug(s"看图跳过（无法解码）：$url")
       return None
     }
-    if (maxSide > 0 && side > maxSide) {
-      logger.debug(s"看图跳过（边长 $side > $maxSide）：$url")
+    val side = math.max(img.width, img.height)
+    val withinBytes = maxBytes <= 0 || bytes.length <= maxBytes
+    val withinSide = maxSide <= 0 || side <= maxSide
+    if (withinBytes && withinSide) {
+      val b64 = Base64.getEncoder.encodeToString(bytes)
+      return Some(VisionImage(s"data:$mime;base64,$b64", mime, bytes.length, side))
+    }
+    val encoder = cjpeg.getOrElse {
+      logger.warning(
+        s"看图需压缩但未找到 MozJPEG cjpeg（体积=${bytes.length}, 边长=$side），已跳过：$url",
+      )
       return None
     }
-    val b64 = Base64.getEncoder.encodeToString(bytes)
-    Some(VisionImage(s"data:$mime;base64,$b64", mime, bytes.length, side))
+    VisionMozJpeg.compressToBudget(img, maxBytes, maxSide, encoder) match {
+      case None =>
+        logger.debug(s"看图跳过（MozJPEG 仍压不进预算 maxBytes=$maxBytes maxSide=$maxSide）：$url")
+        None
+      case Some(compressed) =>
+        val outSide = Try {
+          val out = ImmutableImage.loader().fromBytes(compressed)
+          math.max(out.width, out.height)
+        }.getOrElse(side)
+        logger.debug(
+          s"看图已压：${bytes.length}→${compressed.length} bytes，边长 $side→$outSide：$url",
+        )
+        val b64 = Base64.getEncoder.encodeToString(compressed)
+        Some(VisionImage(s"data:image/jpeg;base64,$b64", "image/jpeg", compressed.length, outSide))
+    }
   }
 
   private[llm] def detectMime(contentType: Option[String], bytes: Array[Byte]): String = {
