@@ -46,6 +46,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       batchIdleMs = batchIdleMs,
       social = SocialSettings(enabled = false),
       preference = PreferenceSettings(enabled = false),
+      netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
     )
 
   private def baseCfg(
@@ -161,6 +162,11 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
+      val netSenseSvc = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+        chatClient = stubChat,
+        cfg = () => appCfg,
+        nowMs = () => clock.get(),
+      )
       val engine = new TopicCardMemoryEngine(
         pool = pool,
         embedder = embedderOverride.getOrElse(new OpenAiEmbeddingClient(() => appCfg)),
@@ -168,6 +174,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         buffer = buffer,
         social = socialSvc,
         preference = preferenceSvc,
+        netSense = netSenseSvc,
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
