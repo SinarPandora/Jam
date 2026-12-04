@@ -22,6 +22,8 @@ final case class SocialSettings(
   topicFallbackCards: Int = 2,
   pendingTtlDays: Int = 30,
   groupMemberCacheTtlMs: Long = 600_000L,
+  /** 夜间按桶调模型精简记忆的最低自动条数阈值 */
+  consolidateMinFacts: Int = 4,
 )
 
 sealed trait FamiliarityTier

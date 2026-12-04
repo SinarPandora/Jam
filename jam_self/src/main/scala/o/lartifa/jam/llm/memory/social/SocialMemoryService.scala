@@ -466,14 +466,141 @@ class SocialMemoryService(
     else {
       for {
         collapsed <- pool.collapseAllNearDuplicateAutoFacts()
+        consolidated <- consolidateAllProfiles(now)
         expired <- pool.expireOldSuppressions(now)
         expiredPending <- pool.expireOldPending(settings.pendingTtlDays, now).catchAll(_ => ZIO.succeed(0))
         _ <- ZIO.succeed(
-          logger.debug(s"社交夜间整理：折叠 $collapsed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条"),
+          logger.debug(
+            s"社交夜间整理：规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
+          ),
         )
       } yield ()
     }.catchAll { err =>
       ZIO.succeed(logger.debug(s"社交夜间整理失败：${err.getMessage}"))
+    }
+
+  private[social] def consolidateAllProfiles(tNow: LocalDateTime): Task[Int] =
+    if (cfg().resolvedReflectApiKey.isBlank) ZIO.succeed(0)
+    else {
+      pool
+        .listRecentProfilesForAliasMatch(5000)
+        .flatMap { profiles =>
+          ZIO.foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
+            consolidateProfileBuckets(qqId, tNow)
+              .catchAll { err =>
+                ZIO.succeed(logger.debug(s"社交夜间分桶整理 qq=$qqId 失败：${err.getMessage}")).as(0)
+              }
+              .map(acc + _)
+          }
+        }
+    }
+
+  private[social] def consolidateProfileBuckets(
+    qqId: Long,
+    tNow: LocalDateTime = now,
+  ): Task[Int] =
+    if (qqId <= 0 || !settings.enabled || cfg().resolvedReflectApiKey.isBlank) ZIO.succeed(0)
+    else {
+      val minFacts = settings.consolidateMinFacts
+      pool.listActiveFactsForConsolidation(qqId).flatMap { facts =>
+        val byBucket = SocialFactConsolidator.partitionByBucket(facts)
+        val globalBucket = SocialFactConsolidator.BucketKey(SocialKinds.ScopeGlobal, "")
+        val globalPart =
+          byBucket.getOrElse(
+            globalBucket,
+            SocialFactConsolidator.BucketPartition(Nil, Nil),
+          )
+
+        val stepGlobal: Task[(Int, List[o.lartifa.jam.database.SocialProfileFactRecord])] =
+          if (!SocialFactConsolidator.shouldConsolidateGlobal(globalPart.autoFacts, minFacts)) {
+            ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
+          } else {
+            val prompt =
+              SocialFactConsolidator.buildGlobalPrompt(globalPart.autoFacts, globalPart.masterFacts)
+            chatClient
+              .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
+              .flatMap { raw =>
+                SocialFactConsolidator.parseAndValidateGlobal(
+                  qqId = qqId,
+                  raw = raw,
+                  beforeAuto = globalPart.autoFacts,
+                  masterReadOnly = globalPart.masterFacts,
+                ) match {
+                  case None =>
+                    ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
+                  case Some(newDrafts) =>
+                    pool
+                      .replaceBucketAutoFacts(
+                        qqId = qqId,
+                        bucket = globalBucket,
+                        expectedReplacedIds = globalPart.autoFacts.map(_.id),
+                        newDrafts = newDrafts,
+                        now = tNow,
+                      )
+                      .as(1)
+                      .flatMap { changed =>
+                        pool.listActiveFactsForConsolidation(qqId).map { updated =>
+                          val updatedGlobals =
+                            SocialFactConsolidator
+                              .partitionByBucket(updated)
+                              .get(globalBucket)
+                              .map(p => p.masterFacts ++ p.autoFacts)
+                              .getOrElse(Nil)
+                          (changed, updatedGlobals)
+                        }
+                      }
+                }
+              }
+              .catchAll(_ => ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts)))
+          }
+
+        stepGlobal.flatMap { case (globalChanged, globalReadOnly) =>
+          val chatBuckets =
+            byBucket.toList
+              .filter { case (k, _) => k.scope == SocialKinds.ScopeChat }
+              .sortBy { case (k, _) => k.sourceChat }
+
+          ZIO
+            .foldLeft(chatBuckets)(globalChanged) { case (acc, (bucket, part)) =>
+              if (!SocialFactConsolidator.shouldConsolidateChat(part.autoFacts, globalReadOnly, minFacts)) {
+                ZIO.succeed(acc)
+              } else {
+                val prompt =
+                  SocialFactConsolidator.buildChatPrompt(
+                    sourceChat = bucket.sourceChat,
+                    chatAuto = part.autoFacts,
+                    chatMaster = part.masterFacts,
+                    globalReadOnly = globalReadOnly,
+                  )
+                chatClient
+                  .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
+                  .flatMap { raw =>
+                    SocialFactConsolidator.parseAndValidateChat(
+                      qqId = qqId,
+                      bucket = bucket,
+                      raw = raw,
+                      beforeAuto = part.autoFacts,
+                      masterReadOnly = part.masterFacts,
+                      globalReadOnly = globalReadOnly,
+                    ) match {
+                      case None => ZIO.succeed(acc)
+                      case Some(newDrafts) =>
+                        pool
+                          .replaceBucketAutoFacts(
+                            qqId = qqId,
+                            bucket = bucket,
+                            expectedReplacedIds = part.autoFacts.map(_.id),
+                            newDrafts = newDrafts,
+                            now = tNow,
+                          )
+                          .as(acc + 1)
+                    }
+                  }
+                  .catchAll(_ => ZIO.succeed(acc))
+              }
+            }
+        }
+      }
     }
 }
 

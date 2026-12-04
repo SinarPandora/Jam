@@ -530,4 +530,108 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     run(pool.listActiveFactsFor(527L)).exists(_.content.contains("色魔")) shouldBe false
     run(pool.listActiveFactsFor(527L)).exists(_.content.contains("三国杀")) shouldBe true
   }
+
+  it should "collapse chat preference covered by global, keep chat impressions isolated, and never pollute suppression blocklist" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 22, 10)
+    val groupA = ChatInfo("group", 111L)
+    val groupB = ChatInfo("group", 222L)
+    val settings = SocialSettings()
+    run(pool.setPreferredName(3985L, "马雅茹"))
+    // 先写入本群 preference，后写入包含它的 global preference
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 3985L,
+              facts = List(
+                SocialFactDraft(3985L, SocialKinds.Preference, "喜欢窝在被炉里", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+                SocialFactDraft(3985L, SocialKinds.Impression, "喜欢自称邪恶的快乐触手", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+                SocialFactDraft(3985L, SocialKinds.Impression, "群B评价：专业靠谱", scope = SocialKinds.ScopeChat, sourceChat = groupB.serialize),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 3985L,
+              facts = List(
+                SocialFactDraft(3985L, SocialKinds.Preference, "喜欢窝在被炉里，但一陷进去五分钟就犯困", scope = SocialKinds.ScopeGlobal),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(1),
+      ),
+    )
+
+    val dropped = run(pool.collapseNearDuplicateAutoFacts(3985L))
+    dropped shouldBe 1
+
+    // global 留着；groupA 冗余 preference 被收起；groupA/groupB 各自 impression 仍在；主锁仍在
+    run(pool.listActiveFactsFor(3985L, groupB)).map(_.content) should contain theSameElementsAs List(
+      "喜欢窝在被炉里，但一陷进去五分钟就犯困",
+      "群B评价：专业靠谱",
+    )
+    run(pool.listActiveFactsFor(3985L, groupA)).map(_.content) should contain theSameElementsAs List(
+      "喜欢窝在被炉里，但一陷进去五分钟就犯困",
+      "喜欢自称邪恶的快乐触手",
+    )
+    run(pool.hasMasterLockedName(3985L)) shouldBe true
+    // 淘汰的短句不得写入 suppressed 黑名单，后续仍可写入含该词的新事实
+    run(pool.listActiveSuppressionTerms(List(3985L), now.plusMinutes(2))).getOrElse(3985L, Nil) shouldBe empty
+  }
+
+  it should "not downgrade an existing global fact when later observed in chat, nor cross-overwrite different chats" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 3, 22, 15)
+    val groupA = ChatInfo("group", 101L)
+    val groupB = ChatInfo("group", 202L)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 4001L,
+              facts = List(
+                SocialFactDraft(4001L, SocialKinds.Preference, "平常说中文", scope = SocialKinds.ScopeGlobal),
+                SocialFactDraft(4001L, SocialKinds.Impression, "发言有梗", scope = SocialKinds.ScopeChat, sourceChat = groupA.serialize),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 4001L,
+              facts = List(
+                SocialFactDraft(4001L, SocialKinds.Preference, "平常说中文", scope = SocialKinds.ScopeChat, sourceChat = groupB.serialize),
+                SocialFactDraft(4001L, SocialKinds.Impression, "发言有梗", scope = SocialKinds.ScopeChat, sourceChat = groupB.serialize),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(1),
+      ),
+    )
+    run(pool.listActiveFactsFor(4001L, groupA)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
+    run(pool.listActiveFactsFor(4001L, groupB)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
+    // 各自群仍保留自己的 impression（无来源会话）
+    run(pool.listActiveFactsFor(4001L, ChatInfo("private", 4001L))).map(_.content) shouldBe List("平常说中文")
+  }
 }
