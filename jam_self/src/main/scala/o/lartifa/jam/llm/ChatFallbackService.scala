@@ -600,6 +600,8 @@ class ChatFallbackService(
             c.visionMaxBytes,
             c.visionMaxSide,
             c.visionMaxCount,
+            c.visionDownloadMaxBytes,
+            c.visionMozJpegPath,
           )
         else Nil
       tokens =
@@ -731,6 +733,8 @@ class ChatFallbackService(
           c.visionMaxBytes,
           c.visionMaxSide,
           c.visionMaxCount,
+          c.visionDownloadMaxBytes,
+          c.visionMozJpegPath,
         )
       hasVision = images.nonEmpty
       prompt = ChatPromptBuilder.build(

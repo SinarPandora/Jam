@@ -55,14 +55,17 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     ChatCurrentImages.orderedImages(List(raw)).head.fileSize shouldBe None
   }
 
-  "ChatCurrentImages.acceptsReportedSize" should "skip a reported size over the cap without needing a download" in {
-    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024 + 1), 4 * 1024 * 1024) shouldBe false
-    ChatCurrentImages.acceptsReportedSize(Some(4L * 1024 * 1024), 4 * 1024 * 1024) shouldBe true
+  "ChatCurrentImages.acceptsDownloadSize" should "skip only when reported size exceeds the download hard cap" in {
+    val hard = 20 * 1024 * 1024
+    ChatCurrentImages.acceptsDownloadSize(Some(hard.toLong + 1L), hard) shouldBe false
+    ChatCurrentImages.acceptsDownloadSize(Some(hard.toLong), hard) shouldBe true
+    // 超过送给模型的 4MiB 仍应下载（后面再压），所以对下载硬顶放行
+    ChatCurrentImages.acceptsDownloadSize(Some(5L * 1024 * 1024), hard) shouldBe true
   }
 
   it should "still allow a picture when size was not recorded" in {
-    ChatCurrentImages.acceptsReportedSize(None, 4 * 1024 * 1024) shouldBe true
-    ChatCurrentImages.acceptsReportedSize(Some(9_000_000L), 0) shouldBe true
+    ChatCurrentImages.acceptsDownloadSize(None, 20 * 1024 * 1024) shouldBe true
+    ChatCurrentImages.acceptsDownloadSize(Some(50_000_000L), 0) shouldBe true
   }
 
   "ChatCurrentImages.orderedImageUrls" should "prefer earlier messages, drop duplicates, and skip stickers" in {
