@@ -521,45 +521,59 @@ class ChatFallbackService(
             case true =>
               ZIO.succeed(logDebug("静音补话已用过"))
             case false =>
-              replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
-                case Skip(reason) =>
-                  ZIO.succeed(logDebug(s"静音补话门禁跳过：$reason"))
-                case Engage =>
-                  coordinator.snapshotForLull(chatKey).flatMap { case (seenGen, seenHuman) =>
-                    expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
-                      judged(
-                        event,
-                        chat,
-                        lull = true,
-                        text,
-                        Set(event.messageId),
-                        "",
-                        attachMemoryHint = true,
-                      ).flatMap {
-                        case Verdict.Skip =>
-                          ZIO.succeed(logDebug("静音裁判：不回"))
-                        case verdict =>
-                          val deep = useDeepThink(verdict, chatKey, immediate = false, c)
-                          coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
-                            case None =>
-                              ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
-                            case Some(token) =>
-                              coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
-                                runReply(
-                                  event,
-                                  c,
-                                  sxdlReference = "",
-                                  turnText = Some(text),
-                                  pace = true,
-                                  replyToken = Some(token),
-                                  handoff = Some(handoff),
-                                  markLull = true,
-                                  deepThink = deep,
-                                )
+              // 到期时最近一条必须是人类；若已是自己说过的话，本轮机会作废并占名额
+              recentHistory(event, math.max(1, c.contextSize)).flatMap { hist =>
+                if (ChatFallbackService.latestIsBotSelf(hist, event.selfId))
+                  replyGate().markLullSpoken(chat) *>
+                    ZIO.succeed(logDebug("静音到期时最近一条是自己，机会作废"))
+                else
+                  replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
+                    case Skip(reason) =>
+                      // 门禁结论也算本轮用过，占名额不重开
+                      replyGate().markLullSpoken(chat) *>
+                        ZIO.succeed(logDebug(s"静音补话门禁跳过：$reason"))
+                    case Engage =>
+                      coordinator.snapshotForLull(chatKey).flatMap { case (seenGen, seenHuman) =>
+                        expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
+                          judged(
+                            event,
+                            chat,
+                            lull = true,
+                            text,
+                            Set(event.messageId),
+                            "",
+                            attachMemoryHint = true,
+                          ).flatMap { verdict =>
+                            // 裁判跑完（含 Skip）即占名额；本轮不再补判
+                            replyGate().markLullSpoken(chat) *> {
+                              verdict match {
+                                case Verdict.Skip =>
+                                  ZIO.succeed(logDebug("静音裁判：不回"))
+                                case _ =>
+                                  val deep = useDeepThink(verdict, chatKey, immediate = false, c)
+                                  coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
+                                    case None =>
+                                      ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
+                                    case Some(token) =>
+                                      coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
+                                        runReply(
+                                          event,
+                                          c,
+                                          sxdlReference = "",
+                                          turnText = Some(text),
+                                          pace = true,
+                                          replyToken = Some(token),
+                                          handoff = Some(handoff),
+                                          markLull = true,
+                                          deepThink = deep,
+                                        )
+                                      }
+                                  }
                               }
+                            }
                           }
+                        }
                       }
-                    }
                   }
               }
           }
@@ -1080,6 +1094,16 @@ object ChatFallbackService {
     case object NameOnly extends ImmediateKind
     case object None extends ImmediateKind
   }
+
+  /**
+   * 静音到期时看最近一条可进上下文的消息是不是自己：
+   * 是 → 本轮冷场机会作废；跳过占位行。
+   */
+  def latestIsBotSelf(history: Seq[MessageRecord], selfId: Long): Boolean =
+    ChatPromptBuilder
+      .forPrompt(history)
+      .headOption
+      .exists(r => selfId > 0 && r.senderId == selfId)
 
   /**
    * 从近期消息记录拼 QQ→称呼；机器人自己用角色名。

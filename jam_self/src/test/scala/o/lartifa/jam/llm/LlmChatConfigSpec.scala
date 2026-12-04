@@ -51,6 +51,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.maxChars shouldBe 60
     cfg.maxCharsRich shouldBe 160
     cfg.thinkCooldownMs shouldBe 120_000L
+    cfg.lullMs shouldBe 180_000L
     cfg.waitForThink shouldBe true
     cfg.splitReplyInTwo shouldBe true
     cfg.softJunkGuard shouldBe true

@@ -30,6 +30,8 @@ final class SessionGateState(ref: Ref[Map[String, GateSlot]]) {
         lastSpokeMs = nowMs,
         spokeTimesMs = pruned,
         humanSinceSpoke = 0,
+        // 开口不清掉冷场名额；是否已补过只由 markLullSpoken / 下一条人类消息决定
+        lullSpoken = s.lullSpoken,
         lastRepliedSenderId = repliedTo,
       )
     }
