@@ -24,5 +24,6 @@
 - H2 + `variables` 表：❌ 列名 `value`/`type` 在 MODE=PostgreSQL 下是关键字，且 `sql"""..."type"..."""` 会变成 `""type""` → ✅ JDBC 直跑 DDL；URL 加 `NON_KEYWORDS=VALUE,TYPE`；业务 SQL 与 Flyway 一样不写引号
 - 生产 SXDL：❌ 只改 `arfies_bot/conf/sxdl` 后重启会被启动拉仓冲掉 → ✅ 先提交推送 `arfies-sxdl`，再 `git pull` 到 `conf/sxdl` 后重启
 - 生产换 jar：❌ 只拷 `lartifa.o.jam_self-*.jar` → 新代码引用 `one_bot_runtime` 新类时 `NoClassDefFoundError`，旧 `catchAll` 吞掉 Die 会导致 LLM 整段静默 → ✅ 按 `installDist/lib` 同步全部有变更的 `lartifa.o.*.jar`（至少 jam_self + one_bot_runtime）
+- 看图超限压图：❌ 指望 PATH 里有 `cjpeg`（Homebrew 的 mozjpeg 是 keg-only 不进 PATH）→ ✅ `brew install mozjpeg`，代码会找 `/opt/homebrew/opt/mozjpeg/bin/cjpeg`（也可用 `llm_chat.vision.mozjpeg_path` / `JAM_MOZJPEG_CJPEG`）
 - 生产 launchd 重启：❌ `bootout` 后再 `bootstrap` 可能报 `Input/output error` 且服务消失 → ✅ 日常只用 `launchctl kickstart -k gui/$(id -u)/com.sinar.arfiesbot`；若服务已卸掉，先 `launchctl enable` 再 `bootstrap`
 - LLM 单测传 `OpenAiChatClient`：❌ 直接传未覆写 `complete` 的 `new OpenAiChatClient(() => cfg)` 且配了 `http://localhost` + 假 `apiKey` → 触发反思时真实发 HTTP，`requests-scala` 会卡死在 `PipedInputStream.awaitSpace` 并拖死 forked test worker → ✅ 单测里一律覆写 `complete` 返回固定结果或快速失败
