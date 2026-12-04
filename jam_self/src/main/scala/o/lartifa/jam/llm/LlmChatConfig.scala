@@ -94,14 +94,18 @@ case class LlmChatConfig(
   vectorMinScore: Double,
   /** 从短定义句自动写入黑话（如「xx就是yy」） */
   autoLearnJargon: Boolean,
-  /** 看图：单图体积上限（字节）；0=不限。超限跳过该图 */
+  /** 看图：送给模型的单图体积上限（字节）；0=不限。超限用 MozJPEG 压到上限内 */
   visionMaxBytes: Int,
-  /** 看图：长边像素上限；0=不限。超限跳过该图，省 token */
+  /** 看图：长边像素上限；0=不限。超限先缩边再压，省 token */
   visionMaxSide: Int,
   /** 看图：本条最多带几张 */
   visionMaxCount: Int,
   /** 看图：DeepSeek image_url.detail（low 更省） */
   visionDetail: String,
+  /** 看图：下载硬顶（字节）；0=不限。CQ 已写明更大或下载后更大则丢弃，默认 20MiB */
+  visionDownloadMaxBytes: Int = 20 * 1024 * 1024,
+  /** MozJPEG `cjpeg` 路径；空则自动在 Homebrew keg / PATH 查找 */
+  visionMozJpegPath: String = "",
   /** 闲聊后自动攒批更新人物笔记 */
   autoPersonMemory: Boolean,
   /** 同发送者攒满几条再合并写回 */
@@ -415,6 +419,9 @@ object LlmChatConfig extends Reloadable {
         val d = vision.getStringOrElse("detail", "low").trim.toLowerCase
         if (Set("low", "high", "original", "auto").contains(d)) d else "low"
       },
+      visionDownloadMaxBytes =
+        math.max(0, vision.getIntOrElse("download_max_bytes", 20 * 1024 * 1024)),
+      visionMozJpegPath = vision.getStringOrElse("mozjpeg_path", "").trim,
       memoryEngine = readMemoryEngine(conf),
       neuron = readNeuronSettings(conf),
       topicCard = readTopicCardSettings(conf),
