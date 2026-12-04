@@ -44,7 +44,7 @@ case class LlmChatConfig(
   /** 点名 / 私聊 / @ / 带图 时的回复上限 */
   maxTokensRich: Int = 320,
   /** 无人说话后再判要不要补一句；0=关闭 */
-  lullMs: Long = 90_000L,
+  lullMs: Long = 180_000L,
   /** 接话裁判系统提示；`!R` 时随 reply_judge_file 重读 */
   replyJudgePrompt: String = ReplyJudge.DefaultPrompt,
   /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
@@ -385,7 +385,7 @@ object LlmChatConfig extends Reloadable {
         jamConfigPath = jamConfigPath,
         scopePrefix = "llm_chat.reply",
       ),
-      lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 90_000L)),
+      lullMs = math.max(0L, reply.getLongOrElse("lull_ms", 180_000L)),
       thinkCooldownMs = math.max(0L, reply.getLongOrElse("think_cooldown_ms", 120_000L)),
       waitForThink = reply.getBooleanOrElse("wait_for_think", default = true),
       splitReplyInTwo = reply.getBooleanOrElse("split_in_two", default = true),

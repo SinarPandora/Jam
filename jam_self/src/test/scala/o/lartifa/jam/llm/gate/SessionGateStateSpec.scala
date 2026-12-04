@@ -32,4 +32,14 @@ class SessionGateStateSpec extends AnyFlatSpec with Matchers {
     run(st.noteHuman("g1"))
     run(st.get("g1")).lullSpoken shouldBe false
   }
+
+  it should "keep lullSpoken across recordSpoke so Bot opening does not free the slot" in {
+    val st = run(SessionGateState.make)
+    run(st.markLullSpoken("g1"))
+    run(st.recordSpoke("g1", 2000L, repliedTo = 7L))
+    val after = run(st.get("g1"))
+    after.lullSpoken shouldBe true
+    after.lastSpokeMs shouldBe 2000L
+    after.lastRepliedSenderId shouldBe 7L
+  }
 }
