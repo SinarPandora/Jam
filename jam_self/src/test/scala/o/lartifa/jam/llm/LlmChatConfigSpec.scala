@@ -30,7 +30,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.personaFactsText should include("酱香饼")
     cfg.personaFactsTopK shouldBe 2
     cfg.personaFactsMinScore shouldBe 0.55 +- 0.001
-    cfg.personaFactsInlineMaxChars shouldBe 0
+    cfg.personaFactsInlineMaxChars shouldBe 1200
     cfg.topicCard.contextSize shouldBe 20
     cfg.replyJudgePrompt should include("接话")
     cfg.replyRulesPrompt should include("静默背景")
@@ -50,7 +50,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.reflectReasoningEffort shouldBe "high"
     cfg.reflectMaxTokens shouldBe 4096
     cfg.reflectTimeoutMs shouldBe 90000
-    cfg.maxChars shouldBe 100
+    cfg.maxChars shouldBe 60
     cfg.maxCharsRich shouldBe 160
     cfg.thinkCooldownMs shouldBe 120_000L
     cfg.lullMs shouldBe 180_000L

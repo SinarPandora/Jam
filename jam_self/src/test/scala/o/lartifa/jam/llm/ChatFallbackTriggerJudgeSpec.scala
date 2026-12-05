@@ -301,7 +301,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
     sent.asScala.toList shouldBe Nil
   }
 
-  "ChatFallbackService" should "record outbound messageId, expand history replies, and inject banter hint" in {
+  "ChatFallbackService" should "record outbound messageId and expand history replies without injecting hostile banter hint" in {
     val sent = new CopyOnWriteArrayList[String]()
     val recordedIds = new CopyOnWriteArrayList[(String, Long)]()
     val capturedUsers = new CopyOnWriteArrayList[String]()
@@ -380,6 +380,6 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
     sent.asScala.toList shouldBe List("看穿你们啦")
     recordedIds.asScala.toList shouldBe List(("看穿你们啦", 778899L))
     capturedUsers.asScala.head should include("[引用]艾尔菲斯：断两个月了那还能补上吗")
-    capturedUsers.asScala.head should include("最近两分钟你已经在这个群连回了好几轮")
+    capturedUsers.asScala.head should not include "看穿敷衍过去"
   }
 }

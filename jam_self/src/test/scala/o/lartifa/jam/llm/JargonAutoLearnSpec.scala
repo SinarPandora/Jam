@@ -23,4 +23,12 @@ class JargonAutoLearnSpec extends AnyFlatSpec with Matchers {
     JargonAutoLearn.extract("玛雅茹：也不冷啊，就是耳朵不见了.jpg") shouldBe None
     JargonAutoLearn.extract("[CQ:at,qq=1615171198] 帮我看看今天中午吃什么比较合适呀") shouldBe None
   }
+
+  it should "reject conversational pronoun or sentence fragments with 就是" in {
+    JargonAutoLearn.extract("这就是我们这个群的特点") shouldBe None
+    JargonAutoLearn.extract("我觉得就是普通的花香！") shouldBe None
+    JargonAutoLearn.extract("我的第一盆植物其实就是球兰") shouldBe None
+    JargonAutoLearn.extract("那最适合的就是虎皮兰，球兰，还有zz plant了（") shouldBe None
+    JargonAutoLearn.extract("养植物就是会先死几盆当经验包（") shouldBe None
+  }
 }
