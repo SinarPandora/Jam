@@ -923,15 +923,11 @@ class ChatFallbackService(
         replyRules = c.replyRulesPrompt,
       )
       stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
-      banterHint =
-        if (event.isInstanceOf[GroupMessage])
-          ChatFallbackService.banterCooldownHint(collapsedHistory, event.selfId)
-        else ""
       user = {
         val base =
           if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
           else prompt.user
-        Seq(base, banterHint, stallHard).filter(_.nonEmpty).mkString("\n\n")
+        if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
       }
       richReply = shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
@@ -1206,25 +1202,6 @@ object ChatFallbackService {
               }
               .catchAll(_ => ZIO.succeed(None))
         }
-
-  /** 最近 2 分钟内在同一群里已经连续接过 >= 3 轮时，提醒模型别被群友起哄逗着打转。 */
-  private[llm] def banterCooldownHint(
-    collapsedHistory: Seq[MessageRecord],
-    botSelfId: Long,
-    now: java.time.LocalDateTime = java.time.LocalDateTime.now(),
-  ): String = {
-    if (botSelfId <= 0L) ""
-    else {
-      val cutoff = now.minusSeconds(120L)
-      val recentBotTurns =
-        collapsedHistory
-          .takeWhile(r => Option(r.timestamp).exists(!_.isBefore(cutoff)))
-          .count(r => r.senderId == botSelfId && !ChatPromptBuilder.isPlaceholder(r))
-      if (recentBotTurns >= 3)
-        "（提示：最近两分钟你已经在这个群连回了好几轮。如果群友只是反复起哄、互相甩锅逗你玩，别老实顺着字面认账，可以一句话看穿敷衍过去或直接收尾。）"
-      else ""
-    }
-  }
 
   val shared: ChatFallbackService = new ChatFallbackService(
     personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),

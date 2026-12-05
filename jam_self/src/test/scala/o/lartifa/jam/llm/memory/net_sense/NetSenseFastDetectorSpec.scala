@@ -26,10 +26,13 @@ class NetSenseFastDetectorSpec extends AnyFlatSpec with Matchers {
     NetSenseFastDetector.shouldReflectFastLane(withoutAt) shouldBe true
   }
 
-  it should "ignore ordinary @ chats and short queries" in {
+  it should "ignore ordinary @ chats, short queries, and conversational 就是 sentences" in {
     NetSenseFastDetector.shouldFastLane("今天天气真好") shouldBe false
     NetSenseFastDetector.shouldFastLane("[CQ:at,qq=1615171198] 帮我看看今天中午吃什么比较合适呀") shouldBe false
     NetSenseFastDetector.shouldReflectFastLane("什么梗") shouldBe false
+    NetSenseFastDetector.shouldFastLane("这就是我们这个群的特点") shouldBe false
+    NetSenseFastDetector.shouldFastLane("我觉得就是普通的花香！") shouldBe false
+    NetSenseFastDetector.shouldFastLane("我的第一盆植物其实就是球兰") shouldBe false
   }
 
   it should "support extra configured reflect signals" in {
