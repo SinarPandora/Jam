@@ -13,6 +13,8 @@ object JargonAutoLearn {
 
   final case class Learned(term: String, meaning: String)
 
+  private val ForbiddenTermChars = Set('[', ']', '：', ':', '，', ',', '。', '！', '!', '？', '?', '；', ';', '"', '“', '”', '「', '」')
+
   def extract(text: String): Option[Learned] = {
     val clean = CqPattern.replaceAllIn(Option(text).getOrElse(""), " ").replaceAll("""\s+""", " ").trim
     if (clean.isEmpty || clean.contains('\n') || clean.length > 80) None
@@ -21,7 +23,7 @@ object JargonAutoLearn {
         case Pattern(term, meaning) =>
           val t = term.trim
           val m = meaning.trim
-          if (t.isEmpty || m.isEmpty || t == m || t.contains('[') || t.contains(']')) None
+          if (t.isEmpty || m.isEmpty || t == m || t.exists(ForbiddenTermChars.contains)) None
           else Some(Learned(t, m))
         case _ => None
       }

@@ -97,6 +97,11 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       lastTwo.map(_.message).`shouldBe`(Seq("复读", "复读"))
       lastTwo.foreach(_.senderName.`shouldBe`("冒烟用户"))
       run(pool.isRepeat(privateMsg("x"))).`shouldBe`(true)
+
+      run(pool.recordBotSaid(privateMsg("x"), "断两个月了那还能补上吗", 1679429553L)).`shouldBe`(true)
+      val found = run(pool.findByMessageId(1679429553L))
+      found.map(_.message).`shouldBe`(Some("断两个月了那还能补上吗"))
+      found.map(_.messageId).`shouldBe`(Some(1679429553L))
     } finally {
       ds.close()
     }

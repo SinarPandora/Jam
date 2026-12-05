@@ -23,13 +23,15 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.model shouldBe "deepseek-flash"
     cfg.thinking shouldBe false
     cfg.thinkingParamStyle shouldBe LlmChatConfig.ThinkingStyleAuto
-    cfg.contextSize shouldBe 12
+    cfg.contextSize shouldBe 20
     cfg.maxTokens shouldBe 120
     cfg.maxTokensRich shouldBe 320
     cfg.persona should include("机器人")
     cfg.personaFactsText should include("酱香饼")
     cfg.personaFactsTopK shouldBe 2
     cfg.personaFactsMinScore shouldBe 0.55 +- 0.001
+    cfg.personaFactsInlineMaxChars shouldBe 0
+    cfg.topicCard.contextSize shouldBe 20
     cfg.replyJudgePrompt should include("接话")
     cfg.replyRulesPrompt should include("静默背景")
     cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
@@ -48,7 +50,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.reflectReasoningEffort shouldBe "high"
     cfg.reflectMaxTokens shouldBe 4096
     cfg.reflectTimeoutMs shouldBe 90000
-    cfg.maxChars shouldBe 60
+    cfg.maxChars shouldBe 100
     cfg.maxCharsRich shouldBe 160
     cfg.thinkCooldownMs shouldBe 120_000L
     cfg.lullMs shouldBe 180_000L

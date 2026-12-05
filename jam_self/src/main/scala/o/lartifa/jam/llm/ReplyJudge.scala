@@ -22,9 +22,9 @@ object ReplyJudge {
   val DefaultPrompt: String =
     """你在决定要不要接话。把自己当成群里的真人，不是客服。
       |只输出一个词：不回、回 或 想。
-      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回。
+      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回；如果最近两分钟你已经连插了好几轮、对方只是起哄或反复互相甩锅逗你玩，也直接不回。
       |回：短接、附和、吐槽、冷场后补一句很自然。
-      |想：在问事实或立场，短接容易答歪。想不是多说话的理由。
+      |想：在问事实或立场，短接容易答歪；或者对方在反讽、下套、偷换概念、开跨话题暗梗，以及多人同时说话容易会错意时，先想清楚再接话。想不是多说话的理由。
       |不要为了接话而接话。短反应不是开口的理由。
       |沉默久了，只在话头空着或抛给你时才更该接。
       |""".stripMargin.trim
@@ -42,6 +42,18 @@ object ReplyJudge {
     else None
   }
 
+  /** 历史里自己最近占比过高时给裁判的冷却提醒。 */
+  def burstLine(history: Seq[o.lartifa.jam.database.MessageRecord], selfId: Long): String = {
+    if (selfId <= 0L) ""
+    else {
+      val botCount =
+        ChatPromptBuilder
+          .collapseConsecutiveBotTurns(ChatPromptBuilder.forPrompt(history), selfId)
+          .count(_.senderId == selfId)
+      if (botCount >= 3) "最近几条里你已经连插了好几轮话，不是正经叫你别凑热闹。"
+      else ""
+    }
+  }
   /** 给裁判看的沉默提示。刚说过倾向不回，久未开口倾向可接。 */
   def silenceLine(humanSinceSpoke: Int, everSpoke: Boolean): String =
     if (!everSpoke) "你这轮还没开口。"
@@ -112,20 +124,33 @@ object ReplyJudge {
     val current = currentText.map(_.trim).filter(_.nonEmpty).getOrElse(Option(event.message).getOrElse(""))
     val drop = excludeMessageIds + event.messageId
     JamContext.messagePool
-      .lasts(event, 8, 1)
+      .lasts(event, 10, 1)
       .catchAll(_ => ZIO.succeed(Seq.empty))
       .flatMap { history =>
         val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
+        val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(usable, event.selfId).take(8)
         val nameOf =
           ChatFallbackService.senderNameResolver(usable, event.selfId, JamConfig.config.name)
+        val byMsgId =
+          usable.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
         val shownCurrent = ReplyExpand.expandMentions(current, nameOf)
-        val lines = usable.reverseIterator
+        val lines = collapsed.reverseIterator
           .map { r =>
-            val shown = r.copy(message = ReplyExpand.expandMentions(Option(r.message).getOrElse(""), nameOf))
+            val expandedMsg = ReplyExpand.expand(
+              Option(r.message).getOrElse(""),
+              id =>
+                byMsgId.get(id).map { q =>
+                  val qWho = Option(q.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${q.senderId}")
+                  ReplyExpand.formatQuote(qWho, Option(q.message).getOrElse(""))
+                },
+            )
+            val shown = r.copy(message = ReplyExpand.expandMentions(expandedMsg, nameOf))
             ChatPromptBuilder.formatRecord(shown, event.selfId)
           }
           .toList
-        val user = buildUser(lines, shownCurrent, lull, silenceHint, speaker = ChatPromptBuilder.speakerOf(event))
+        val burst = if (lull) "" else burstLine(usable, event.selfId)
+        val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
+        val user = buildUser(lines, shownCurrent, lull, combinedHint, speaker = ChatPromptBuilder.speakerOf(event))
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))

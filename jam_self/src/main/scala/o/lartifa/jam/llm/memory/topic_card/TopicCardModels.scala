@@ -7,7 +7,7 @@ import java.time.LocalDateTime
 
 /** topic_card 引擎配置（安全默认值）。 */
 final case class TopicCardSettings(
-  contextSize: Int = 12,
+  contextSize: Int = 20,
   batchSize: Int = 8,
   batchIdleMs: Long = 25_000L,
   mergeWindowMs: Long = 7_200_000L,
