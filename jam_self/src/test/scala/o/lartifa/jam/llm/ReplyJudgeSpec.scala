@@ -117,4 +117,23 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     ChatFallbackService.tokenBudget(c, rich = true, webSearch = false) shouldBe 320
     ChatFallbackService.tokenBudget(c, rich = false, webSearch = true) shouldBe 320
   }
+
+  "ReplyJudge.burstLine" should "warn when recent window already has 3+ collapsed bot turns" in {
+    val now = java.time.LocalDateTime.now()
+    def botRow(id: Long, secAgo: Long, msg: String) =
+      o.lartifa.jam.database.MessageRecord(
+        id = id,
+        message = msg,
+        messageId = id,
+        messageType = "group",
+        postType = "message",
+        senderId = 90001L,
+        selfId = 90001L,
+        timestamp = now.minusSeconds(secAgo),
+      )
+    val twoTurns = Seq(botRow(2, 10, "b"), botRow(1, 90, "a"))
+    ReplyJudge.burstLine(twoTurns, 90001L) shouldBe ""
+    val threeTurns = Seq(botRow(3, 10, "c"), botRow(2, 90, "b"), botRow(1, 170, "a"))
+    ReplyJudge.burstLine(threeTurns, 90001L) should include("连插了好几轮")
+  }
 }

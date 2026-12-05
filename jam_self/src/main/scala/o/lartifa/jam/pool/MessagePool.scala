@@ -52,15 +52,20 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
 
   /**
    * 记下机器人刚说出口的正文，供闲聊和裁判看见「你：…」。
+   * 传入 OneBot 回执的 message_id，让别人后续引用机器人发言时能查到原文。
    * 不用占位行：占位会被提示词滤掉。
    */
-  def recordBotSaid[T <: ChatMessage](message: T, text: String): Task[Boolean] = {
+  def recordBotSaid[T <: ChatMessage](message: T, text: String): Task[Boolean] =
+    recordBotSaid(message, text, 0L)
+
+  def recordBotSaid[T <: ChatMessage](message: T, text: String, messageId: Long): Task[Boolean] = {
     val line = Option(text).getOrElse("").trim
+    val storedId = if (messageId > 0L) messageId else 0L
     if (line.isEmpty) ZIO.succeed(false)
     else
       message match {
-        case message: PrivateMessage => recordPrivateBotSaid(message, line).map(_ == 1)
-        case message: GroupMessage => recordGroupBotSaid(message, message.groupId, line).map(_ == 1)
+        case message: PrivateMessage => recordPrivateBotSaid(message, line, storedId).map(_ == 1)
+        case message: GroupMessage   => recordGroupBotSaid(message, message.groupId, line, storedId).map(_ == 1)
       }
   }
 
@@ -237,7 +242,7 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
     }
   }
 
-  private def recordPrivateBotSaid(msg: PrivateMessage, line: String): Task[Int] = {
+  private def recordPrivateBotSaid(msg: PrivateMessage, line: String, messageId: Long): Task[Int] = {
     val sub = msg.subType.getOrElse(MessageType.SUB_TYPE_NORMAL)
     val emptyName = ""
     transactor.connect {
@@ -246,13 +251,13 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
           (message, message_id, message_type, message_sub_type, post_type,
            raw_message, self_id, sender_id, font, sender_name)
         VALUES
-          ($line, ${0L}, ${msg.messageType}, $sub, ${"message"},
+          ($line, $messageId, ${msg.messageType}, $sub, ${"message"},
            $line, ${msg.selfId}, ${msg.selfId}, ${msg.font}, $emptyName)
       """.update
     }
   }
 
-  private def recordGroupBotSaid(msg: ChatMessage, groupId: Long, line: String): Task[Int] = {
+  private def recordGroupBotSaid(msg: ChatMessage, groupId: Long, line: String, messageId: Long): Task[Int] = {
     val emptyName = ""
     transactor.connect {
       sql"""
@@ -260,7 +265,7 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
           (message, message_id, message_type, message_sub_type, post_type,
            raw_message, self_id, sender_id, group_id, font, sender_name)
         VALUES
-          ($line, ${0L}, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${"message"},
+          ($line, $messageId, ${msg.messageType}, ${MessageType.SUB_TYPE_NORMAL}, ${"message"},
            $line, ${msg.selfId}, ${msg.selfId}, $groupId, ${msg.font}, $emptyName)
       """.update
     }

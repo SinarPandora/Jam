@@ -300,4 +300,86 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
 
     sent.asScala.toList shouldBe Nil
   }
+
+  "ChatFallbackService" should "record outbound messageId, expand history replies, and inject banter hint" in {
+    val sent = new CopyOnWriteArrayList[String]()
+    val recordedIds = new CopyOnWriteArrayList[(String, Long)]()
+    val capturedUsers = new CopyOnWriteArrayList[String]()
+    val out = new OutboundGateway {
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean): Long = {
+        sent.add(message)
+        778899L
+      }
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String): Unit = ()
+      def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
+    }
+    val cfg = baseConfig
+    val groupId = 9205L
+    val now = java.time.LocalDateTime.now()
+    val botPrev = o.lartifa.jam.database.MessageRecord(
+      id = 10L,
+      message = "断两个月了那还能补上吗",
+      messageId = 1679429553L,
+      messageType = "group",
+      postType = "message",
+      senderId = 9L,
+      selfId = 9L,
+      groupId = groupId,
+      timestamp = now.minusSeconds(110),
+    )
+    val botMid = botPrev.copy(id = 11L, message = "你们俩推来推去的", messageId = 5001L, timestamp = now.minusSeconds(40))
+    val humanQuote = botPrev.copy(
+      id = 12L,
+      message = "[CQ:reply,id=1679429553]不能补上",
+      messageId = 5002L,
+      senderId = 10L,
+      senderName = "花匠",
+      timestamp = now.minusSeconds(30),
+    )
+    val botRecent = botPrev.copy(id = 13L, message = "不亏是老局哥", messageId = 5003L, timestamp = now.minusSeconds(10))
+    val client = new OpenAiChatClient(() => cfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = ZIO.succeed {
+        capturedUsers.add(user)
+        "看穿你们啦"
+      }
+    }
+    val service = new ChatFallbackService(
+      client = client,
+      cfg = () => cfg,
+      memoryEngine = () => noopMemory,
+      replyGate = () => alwaysOpenGate,
+      replyJudge = (_, _, _, _, _) => ZIO.succeed(Verdict.Short),
+      sessionAllowed = _ => true,
+      thinkEnabled = () => false,
+      characterName = () => "艾尔菲斯",
+      recentHistory = (_, _) => ZIO.succeed(Seq(botRecent, humanQuote, botMid, botPrev)),
+      lookupMessageById = id => ZIO.succeed(if (id == 1679429553L) Some(botPrev) else None),
+      lookupSenderName = (_, _) => ZIO.succeed(None),
+      recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
+      observePersonMemory = (_, _, _) => ZIO.unit,
+      recordBotReplyWithId = Some(( _, text, msgId) => ZIO.succeed { recordedIds.add((text, msgId)); true }),
+    )
+
+    run {
+      for {
+        _ <- service.maybeReply(makeGroupMsg(5004L, "[CQ:at,qq=9] 锅都给你背", 11L, groupId, out))
+        _ <- awaitUntil(sent.size() >= 1 && recordedIds.size() >= 1)
+      } yield ()
+    }
+
+    sent.asScala.toList shouldBe List("看穿你们啦")
+    recordedIds.asScala.toList shouldBe List(("看穿你们啦", 778899L))
+    capturedUsers.asScala.head should include("[引用]艾尔菲斯：断两个月了那还能补上吗")
+    capturedUsers.asScala.head should include("最近两分钟你已经在这个群连回了好几轮")
+  }
 }

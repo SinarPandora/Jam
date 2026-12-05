@@ -39,15 +39,16 @@ class ChatFallbackService(
   recentHistory: (ChatMessage, Int) => Task[Seq[MessageRecord]] =
     (event, limit) => JamContext.messagePool.lasts(event, limit, 1),
   lookupMessageById: Long => Task[Option[MessageRecord]] =
-    id => JamContext.messagePool.findByMessageId(id),
+    id => ChatFallbackService.defaultLookupMessage(id),
   lookupSenderName: (ChatInfo, Long) => Task[Option[String]] =
     (chat, senderId) => JamContext.messagePool.findLatestSenderName(chat, senderId),
   recordBotReply: (ChatMessage, String) => Task[Boolean] =
-    (event, text) => JamContext.messagePool.recordBotSaid(event, text),
+    ChatFallbackService.DefaultRecordBotReply,
   recordReplyPlaceholder: (ChatMessage, String) => Task[Boolean] =
     (event, placeholder) => JamContext.messagePool.recordAPlaceholder(event, placeholder),
   observePersonMemory: (ChatMessage, String, String) => Task[Unit] =
     (event, justSaid, joined) => PersonMemoryService.shared.observeAfterReply(event, justSaid, joined),
+  recordBotReplyWithId: Option[(ChatMessage, String, Long) => Task[Boolean]] = None,
 ) {
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
@@ -256,6 +257,60 @@ class ChatFallbackService(
     }
   }
 
+  private def expandHistoryRecords(
+    histRaw: Seq[MessageRecord],
+    fullPool: Seq[MessageRecord],
+    nameOf: Long => Option[String],
+    selfId: Long,
+  ): Task[Seq[MessageRecord]] = {
+    val inMem = fullPool.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+    val missingIds =
+      histRaw.iterator
+        .flatMap(r => ReplyExpand.extractIds(Option(r.message).getOrElse("")))
+        .filterNot(inMem.contains)
+        .distinct
+        .take(10)
+        .toList
+    ZIO
+      .foreach(missingIds)(id => lookupMessageById(id).catchAll(_ => ZIO.succeed(None)).map(id -> _))
+      .map { fetched =>
+        val lookup = inMem ++ fetched.iterator.collect { case (id, Some(rec)) => id -> rec }.toMap
+        histRaw.map { r =>
+          val msg = Option(r.message).getOrElse("")
+          val withQuotes =
+            if (!ReplyExpand.containsReply(msg)) msg
+            else
+              ReplyExpand.expand(
+                msg,
+                id =>
+                  lookup.get(id).map { q =>
+                    val who =
+                      if (selfId > 0L && q.senderId == selfId)
+                        nameOf(selfId).getOrElse("你")
+                      else
+                        Option(q.senderName)
+                          .map(_.trim)
+                          .filter(_.nonEmpty)
+                          .orElse(nameOf(q.senderId))
+                          .getOrElse(s"用户${q.senderId}")
+                    ReplyExpand.formatQuote(who, ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf))
+                  },
+              )
+          r.copy(message = ReplyExpand.expandMentions(withQuotes, nameOf))
+        }
+      }
+  }
+
+  private def saveBotReply(event: ChatMessage, text: String, messageId: Long): Task[Boolean] =
+    recordBotReplyWithId match {
+      case Some(fn) => fn(event, text, messageId)
+      case None =>
+        if ((recordBotReply eq ChatFallbackService.DefaultRecordBotReply) && messageId > 0L)
+          JamContext.messagePool.recordBotSaid(event, text, messageId)
+        else
+          recordBotReply(event, text)
+    }
+
   private def runImmediatePath(
     event: ChatMessage,
     chat: ChatInfo,
@@ -461,12 +516,15 @@ class ChatFallbackService(
                 if (!coordinator.stillCurrent(chatKey, Some(token)))
                   ZIO.succeed(logDebug("已有更新的回复，丢掉这次跟读"))
                 else
-                  ZIO.attempt(event.respond(text)).unit *>
-                    recordBotReply(event, text)
-                      .catchAll { err =>
-                        ZIO.succeed(logDebug(s"记下跟读失败：${err.getMessage}")).as(false)
-                      }
-                      .unit *>
+                  ZIO
+                    .attempt(event.respond(text))
+                    .flatMap { sentId =>
+                      saveBotReply(event, text, sentId)
+                        .catchAll { err =>
+                          ZIO.succeed(logDebug(s"记下跟读失败：${err.getMessage}")).as(false)
+                        }
+                        .unit
+                    } *>
                     recordReplyPlaceholder(event, "群复读跟一句")
                       .catchAll { err =>
                         ZIO.succeed(logDebug(s"写入跟读占位失败：${err.getMessage}")).as(false)
@@ -778,16 +836,14 @@ class ChatFallbackService(
       _ <- maybeLearnJargon(chat, currentText, c)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
-      // 多取一些，滤掉占位脏行后仍尽量凑满引擎窗长
-      history <- recentHistory(event, math.min(200, ctxSize * 2 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
+      // 多取一些，滤掉占位脏行与合并连发气泡后仍尽量凑满引擎窗长
+      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
       dropIds = excludeIds + event.messageId
-      histRaw = ChatPromptBuilder
-        .forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
-        .take(ctxSize)
-      nameOf = ChatFallbackService.senderNameResolver(histRaw, event.selfId, characterName())
-      hist = histRaw.map { r =>
-        r.copy(message = ReplyExpand.expandMentions(Option(r.message).getOrElse(""), nameOf))
-      }
+      cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
+      collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
+      histRaw = collapsedHistory.take(ctxSize)
+      nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
+      hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
       visionOn = LlmVisionGate.isEnabled
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
@@ -867,12 +923,15 @@ class ChatFallbackService(
         replyRules = c.replyRulesPrompt,
       )
       stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
+      banterHint =
+        if (event.isInstanceOf[GroupMessage])
+          ChatFallbackService.banterCooldownHint(collapsedHistory, event.selfId)
+        else ""
       user = {
         val base =
           if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
           else prompt.user
-        if (stallHard.isEmpty) base
-        else base + "\n\n" + stallHard
+        Seq(base, banterHint, stallHard).filter(_.nonEmpty).mkString("\n\n")
       }
       richReply = shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
@@ -994,12 +1053,15 @@ class ChatFallbackService(
               if (tail.isEmpty) emoji.map(e => s"$head\n$e").getOrElse(head)
               else head
             val sendOne =
-              ZIO.attempt(event.respond(outbound)).unit *>
-                recordBotReply(event, head)
-                  .catchAll { err =>
-                    ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
-                  }
-                  .unit *>
+              ZIO
+                .attempt(event.respond(outbound))
+                .flatMap { sentId =>
+                  saveBotReply(event, head, sentId)
+                    .catchAll { err =>
+                      ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                    }
+                    .unit
+                } *>
                 (if (index == 0)
                    recordReplyPlaceholder(event, placeholder)
                      .catchAll(err => ZIO.succeed(logDebug(s"写入回复占位失败：${err.getMessage}")).as(false))
@@ -1112,6 +1174,58 @@ class ChatFallbackService(
 }
 
 object ChatFallbackService {
+  private[llm] val DefaultRecordBotReply: (ChatMessage, String) => Task[Boolean] =
+    (event, text) => JamContext.messagePool.recordBotSaid(event, text)
+
+  def defaultLookupMessage(messageId: Long): Task[Option[MessageRecord]] =
+    if (messageId <= 0L) ZIO.succeed(None)
+    else
+      JamContext.messagePool
+        .findByMessageId(messageId)
+        .catchAll(_ => ZIO.succeed(None))
+        .flatMap {
+          case some @ Some(_) => ZIO.succeed(some)
+          case None =>
+            ZIO
+              .attemptBlocking {
+                Option(JamContext.apiClient).flatMap(_.getMsg(messageId)).map { sm =>
+                  MessageRecord(
+                    id = 0L,
+                    message = sm.rawMessage,
+                    messageId = sm.messageId,
+                    messageType = sm.messageType,
+                    postType = "message",
+                    rawMessage = sm.rawMessage,
+                    selfId = 0L,
+                    senderId = sm.userId,
+                    groupId = sm.groupId,
+                    senderName = sm.nickname,
+                    timestamp = java.time.LocalDateTime.now(),
+                  )
+                }
+              }
+              .catchAll(_ => ZIO.succeed(None))
+        }
+
+  /** 最近 2 分钟内在同一群里已经连续接过 >= 3 轮时，提醒模型别被群友起哄逗着打转。 */
+  private[llm] def banterCooldownHint(
+    collapsedHistory: Seq[MessageRecord],
+    botSelfId: Long,
+    now: java.time.LocalDateTime = java.time.LocalDateTime.now(),
+  ): String = {
+    if (botSelfId <= 0L) ""
+    else {
+      val cutoff = now.minusSeconds(120L)
+      val recentBotTurns =
+        collapsedHistory
+          .takeWhile(r => Option(r.timestamp).exists(!_.isBefore(cutoff)))
+          .count(r => r.senderId == botSelfId && !ChatPromptBuilder.isPlaceholder(r))
+      if (recentBotTurns >= 3)
+        "（提示：最近两分钟你已经在这个群连回了好几轮。如果群友只是反复起哄、互相甩锅逗你玩，别老实顺着字面认账，可以一句话看穿敷衍过去或直接收尾。）"
+      else ""
+    }
+  }
+
   val shared: ChatFallbackService = new ChatFallbackService(
     personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
   )

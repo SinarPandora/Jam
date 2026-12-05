@@ -33,6 +33,44 @@ object ChatPromptBuilder {
   def forPrompt(history: Seq[MessageRecord]): Seq[MessageRecord] =
     history.filterNot(isPlaceholder)
 
+  /**
+   * 同一轮连发多条气泡时，在历史（新到旧）里合并紧邻的机器人气泡为一条逻辑发言，
+   * 避免自己拆句占满有限的上下文条数。
+   */
+  def collapseConsecutiveBotTurns(
+    history: Seq[MessageRecord],
+    botSelfId: Long,
+    maxGapSec: Long = 60L,
+  ): Seq[MessageRecord] = {
+    if (botSelfId <= 0L || history.sizeIs <= 1) history
+    else {
+      val out = scala.collection.mutable.ListBuffer.empty[MessageRecord]
+      history.foreach { cur =>
+        val curText = Option(cur.message).getOrElse("").trim
+        val canMergeCur =
+          cur.senderId == botSelfId && !isPlaceholder(cur) && curText.nonEmpty && !curText.contains("[CQ:reply")
+        if (out.isEmpty || !canMergeCur) {
+          out += cur
+        } else {
+          val prev = out.last
+          val prevText = Option(prev.message).getOrElse("").trim
+          val canMergePrev =
+            prev.senderId == botSelfId && !isPlaceholder(prev) && prevText.nonEmpty && !prevText.contains("[CQ:reply")
+          val closeInTime =
+            Option(prev.timestamp).zip(Option(cur.timestamp)).exists { case (tNew, tOld) =>
+              math.abs(java.time.Duration.between(tOld, tNew).getSeconds) <= maxGapSec
+            }
+          if (canMergePrev && closeInTime) {
+            out(out.length - 1) = prev.copy(message = s"$curText / $prevText")
+          } else {
+            out += cur
+          }
+        }
+      }
+      out.toList
+    }
+  }
+
   /** 历史 / 当前句统一的说话人标签：机器人 →「你」；有名片/昵称用名字；否则「用户+QQ号」。 */
   def speakerLabel(
     senderId: Long,

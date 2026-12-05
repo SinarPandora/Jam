@@ -267,4 +267,20 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     customBuilt.system should include("只用两个字回复")
     customBuilt.system should not include "优先跟着当前「最近的聊天」"
   }
+
+  "ChatPromptBuilder.collapseConsecutiveBotTurns" should "merge adjacent bot bubbles within 60s in chronological order" in {
+    val t0 = LocalDateTime.of(2026, 12, 5, 17, 6, 55)
+    val historyNewestFirst = Seq(
+      record(4L, 90001L, "这个我熟得很", messageId = 104L).copy(timestamp = t0.plusSeconds(4)),
+      record(3L, 90001L, "我投我投", messageId = 103L).copy(timestamp = t0.plusSeconds(2)),
+      record(2L, 90001L, "投资酱香饼", messageId = 102L).copy(timestamp = t0),
+      record(1L, 10001L, "艾尔菲斯投资一下酱香饼", senderName = "真葱", messageId = 101L).copy(
+        timestamp = t0.minusSeconds(6),
+      ),
+    )
+    val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(historyNewestFirst, botSelfId = 90001L)
+    collapsed.size shouldBe 2
+    collapsed.head.message shouldBe "投资酱香饼 / 我投我投 / 这个我熟得很"
+    collapsed(1).message shouldBe "艾尔菲斯投资一下酱香饼"
+  }
 }
