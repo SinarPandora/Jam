@@ -165,4 +165,32 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
     out should include("刚听群友提过但还没认出本人")
     out should include("阿明（很会画画；与喵君：画友）")
   }
+
+  it should "prioritize master facts and newest confirmed auto facts before clipping to 3" in {
+    val p = profile(9L, "花匠", 80, 20)
+    def mkFact(id: Long, content: String, source: String, minsAgo: Long) =
+      SocialProfileFactRecord(
+        id = id,
+        qqId = 9L,
+        kind = SocialKinds.Impression,
+        content = content,
+        source = source,
+        status = SocialKinds.StatusActive,
+        suppressUntil = None,
+        lastConfirmedAt = now.minusMinutes(minsAgo),
+        updatedAt = now.minusMinutes(minsAgo),
+      )
+    val facts = List(
+      mkFact(1L, "陈年旧印象一", SocialKinds.SourceAuto, 500),
+      mkFact(2L, "陈年旧印象二", SocialKinds.SourceAuto, 400),
+      mkFact(3L, "最新近况三", SocialKinds.SourceAuto, 5),
+      mkFact(4L, "最新近况四", SocialKinds.SourceAuto, 2),
+      mkFact(5L, "主人锁定备注", SocialKinds.SourceMaster, 900),
+    )
+    val line = SocialPromptFormatter.formatPerson(9L, p, facts)
+    line should include("主人锁定备注")
+    line should include("最新近况四")
+    line should include("最新近况三")
+    line should not include "陈年旧印象一"
+  }
 }

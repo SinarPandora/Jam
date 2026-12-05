@@ -82,4 +82,37 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     first.relationHint shouldBe "画友"
     delta.pendingPeople(1).introducerQq shouldBe 0L
   }
+
+  it should "parse retire_facts and render active auto facts in buildBatchPrompt" in {
+    val raw =
+      """{"profiles":[{"qq_id":101,"retire_facts":["失业","作息乱"],"facts":[{"kind":"impression","content":"找到新工作"}]}],"relations":[]}"""
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    delta.profiles.head.retireFacts shouldBe List("失业", "作息乱")
+    delta.profiles.head.facts.map(_.content) shouldBe List("找到新工作")
+
+    val now = java.time.LocalDateTime.of(2026, 12, 5, 12, 0)
+    val rec = o.lartifa.jam.database.SocialProfileRecord(
+      qqId = 101L,
+      preferredName = "花匠",
+      lastSeenAt = now,
+      updatedAt = now,
+    )
+    val fact = o.lartifa.jam.database.SocialProfileFactRecord(
+      id = 1L,
+      qqId = 101L,
+      kind = SocialKinds.Impression,
+      content = "最近处于失业状态",
+      source = SocialKinds.SourceAuto,
+      status = SocialKinds.StatusActive,
+      suppressUntil = None,
+      lastConfirmedAt = now,
+      updatedAt = now,
+    )
+    val prompt = SocialReflector.buildBatchPrompt(
+      Nil,
+      Seq(rec),
+      activeFactsByQq = Map(101L -> List(fact)),
+    )
+    prompt.user should include("已知印象：最近处于失业状态")
+  }
 }

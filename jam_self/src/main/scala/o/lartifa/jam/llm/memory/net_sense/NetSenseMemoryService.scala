@@ -132,18 +132,29 @@ class NetSenseMemoryService(
   }
 
   def runNightlyMaintenance(): Task[Unit] = {
-    if (!settings.enabled) ZIO.unit
+    val s = settings
+    if (!s.enabled) ZIO.unit
     else {
       val chats = activeChats()
-      if (chats.isEmpty)
-        ZIO.succeed(logDebug("网感夜间：无开闲聊会话"))
-      else
-        ZIO
-          .foreachDiscard(chats) { chat =>
+      val prune =
+        pool
+          .pruneStaleAndExpired(s.staleIdleDays, s.staleMaxConfidence, now)
+          .flatMap { case (expired, stale) =>
+            if (expired == 0 && stale == 0) ZIO.unit
+            else ZIO.succeed(logDebug(s"网感夜间清理：到期抑制 $expired 条，冷门过期 $stale 条"))
+          }
+          .catchAll { err =>
+            ZIO.succeed(logDebug(s"网感夜间清理失败：${err.getMessage}"))
+          }
+      val maintain =
+        if (chats.isEmpty) ZIO.succeed(logDebug("网感夜间：无开闲聊会话"))
+        else
+          ZIO.foreachDiscard(chats) { chat =>
             maintainChat(chat).catchAll { err =>
               ZIO.succeed(logDebug(s"网感夜间整理失败 ${chat.serialize}：${err.getMessage}"))
             }
           }
+      prune *> maintain
     }
   }
 

@@ -24,6 +24,17 @@ final case class SocialSettings(
   groupMemberCacheTtlMs: Long = 600_000L,
   /** 夜间按桶调模型精简记忆的最低自动条数阈值 */
   consolidateMinFacts: Int = 4,
+  /** 各类型自动事实闲置过期天数（只删 auto，不动 master） */
+  impressionIdleDays: Int = 7,
+  preferenceIdleDays: Int = 21,
+  addressIdleDays: Int = 90,
+  /** 自动关系边闲置过期天数；强印证(>=3)放宽到 strongRelationIdleDays */
+  relationIdleDays: Int = 30,
+  strongRelationIdleDays: Int = 90,
+  /** 每个 (qq, 作用域桶) 最多保留的活跃 auto 事实条数 */
+  maxFactsPerBucket: Int = 10,
+  /** 每人最多保留的外号数量（含首选称呼） */
+  maxAliasesPerPerson: Int = 8,
 )
 
 sealed trait FamiliarityTier
@@ -73,6 +84,8 @@ final case class SocialProfileDelta(
   affinityDelta: Int = 0,
   stance: Option[String] = None,
   facts: List[SocialFactDraft] = Nil,
+  /** 当前对话已明确推翻/过时的旧 auto 事实关键词（直接删除，不写入 suppressed） */
+  retireFacts: List[String] = Nil,
 )
 
 final case class SocialRelationDelta(
@@ -192,6 +205,22 @@ object SocialAliasCodec {
     val drop = remove.iterator.map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).toSet
     if (drop.isEmpty) existing
     else encode(decode(existing).filterNot(n => drop.contains(n.trim.toLowerCase)))
+  }
+
+  /** 截断过长的外号列表：保留首选称呼与最近出现的若干个外号。 */
+  def cap(raw: String, preferredName: String, maxAliases: Int): String = {
+    val items = decode(raw)
+    if (maxAliases <= 0 || items.size <= maxAliases) encode(items)
+    else {
+      val pref = Option(preferredName).map(_.trim).filter(_.nonEmpty)
+      val head = pref.flatMap(p => items.find(_.equalsIgnoreCase(p))).toList
+      val restLimit = math.max(0, maxAliases - head.size)
+      val rest =
+        items
+          .filterNot(x => head.exists(_.equalsIgnoreCase(x)))
+          .takeRight(restLimit)
+      encode(head ++ rest)
+    }
   }
 }
 

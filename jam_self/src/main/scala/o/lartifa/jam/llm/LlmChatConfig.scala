@@ -611,6 +611,9 @@ object LlmChatConfig extends Reloadable {
       fastNeighborWindowMs =
         math.max(0L, n.getLongOrElse("fast_neighbor_window_ms", d.fastNeighborWindowMs)),
       fastReflectSignals = n.getStringListOrElse("fast_reflect_signals", d.fastReflectSignals),
+      staleIdleDays = math.max(1, n.getIntOrElse("stale_idle_days", d.staleIdleDays)),
+      staleMaxConfidence =
+        math.max(1, math.min(5, n.getIntOrElse("stale_max_confidence", d.staleMaxConfidence))),
     )
   }
 
@@ -645,6 +648,15 @@ object LlmChatConfig extends Reloadable {
       aliasMatchTopN = math.max(1, n.getIntOrElse("alias_match_top_n", d.aliasMatchTopN)),
       topicFallbackCards = math.max(0, n.getIntOrElse("topic_fallback_cards", d.topicFallbackCards)),
       consolidateMinFacts = math.max(2, n.getIntOrElse("consolidate_min_facts", d.consolidateMinFacts)),
+      impressionIdleDays = math.max(1, n.getIntOrElse("impression_idle_days", d.impressionIdleDays)),
+      preferenceIdleDays = math.max(1, n.getIntOrElse("preference_idle_days", d.preferenceIdleDays)),
+      addressIdleDays = math.max(1, n.getIntOrElse("address_idle_days", d.addressIdleDays)),
+      relationIdleDays = math.max(1, n.getIntOrElse("relation_idle_days", d.relationIdleDays)),
+      strongRelationIdleDays =
+        math.max(1, n.getIntOrElse("strong_relation_idle_days", d.strongRelationIdleDays)),
+      maxFactsPerBucket = math.max(1, n.getIntOrElse("max_facts_per_bucket", d.maxFactsPerBucket)),
+      maxAliasesPerPerson =
+        math.max(1, n.getIntOrElse("max_aliases_per_person", d.maxAliasesPerPerson)),
     )
   }
 

@@ -634,4 +634,135 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     // 各自群仍保留自己的 impression（无来源会话）
     run(pool.listActiveFactsFor(4001L, ChatInfo("private", 4001L))).map(_.content) shouldBe List("平常说中文")
   }
+
+  "SocialMemoryPool forgetting lifecycle" should "retire stale auto facts and relations by tiered idle days while protecting master and suppressed rows" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 5, 2, 0)
+    val settings = SocialSettings(
+      impressionIdleDays = 7,
+      preferenceIdleDays = 21,
+      addressIdleDays = 90,
+      relationIdleDays = 30,
+      strongRelationIdleDays = 90,
+    )
+    // 过期与未过期的各类 auto 事实
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 5001L,
+              facts = List(
+                SocialFactDraft(5001L, SocialKinds.Impression, "8天前旧评价"),
+                SocialFactDraft(5001L, SocialKinds.Preference, "25天前旧喜好"),
+                SocialFactDraft(5001L, SocialKinds.Address, "95天前旧称呼"),
+              ),
+            ),
+          ),
+          relations = List(
+            SocialRelationDelta(5001L, 5002L, "35天前弱关系", scope = SocialKinds.ScopeGlobal),
+            SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal),
+          ),
+        ),
+        settings,
+        now.minusDays(95),
+      ),
+    )
+    // 把 5001<->5003 叠到 evidence=3 且设为 40 天前
+    run(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(41)))
+    run(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(40)))
+    // 重新写入 8天前旧评价 与 25天前旧喜好 到对应时间
+    run(pool.retireAutoFactsByKeywords(5001L, List("8天前", "25天前")))
+    run(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Impression, "8天前旧评价"))))),
+        settings,
+        now.minusDays(8),
+      ),
+    )
+    run(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Preference, "25天前旧喜好"))))),
+        settings,
+        now.minusDays(25),
+      ),
+    )
+    // 新确认的 3 天前评价、10 天前喜好、master 条目均应留下
+    run(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Impression, "3天前新评价"))))),
+        settings,
+        now.minusDays(3),
+      ),
+    )
+    run(pool.addMasterFact(5001L, "主人录入永不过期", SocialKinds.Impression))
+
+    val retiredFacts = run(pool.retireStaleAutoFacts(settings, now))
+    retiredFacts shouldBe 3
+    run(pool.listActiveFactsFor(5001L)).map(_.content) shouldBe List("主人录入永不过期", "3天前新评价")
+
+    val retiredRels = run(pool.retireStaleRelations(settings, now))
+    retiredRels shouldBe 1
+    run(pool.listRelationsAmong(List(5001L, 5002L, 5003L), minEvidence = 1)).map(_.relation) shouldBe List("40天前强关系")
+  }
+
+  it should "trim auto facts over bucket cap, retire contradicted auto facts, and cap aliases" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 5, 2, 0)
+    val group = ChatInfo("group", 77L)
+    val settings = SocialSettings(maxFactsPerBucket = 2, maxAliasesPerPerson = 3)
+    run(pool.addMasterFact(6001L, "主人手写永不裁"))
+    (1 to 4).foreach { i =>
+      run(
+        pool.applyDelta(
+          SocialDelta(
+            profiles = List(
+              SocialProfileDelta(
+                qqId = 6001L,
+                preferredName = if (i == 1) Some("正主") else None,
+                addAliases = List(s"外号$i"),
+                facts = List(
+                  SocialFactDraft(
+                    6001L,
+                    SocialKinds.Impression,
+                    s"第${i}条状态",
+                    scope = SocialKinds.ScopeChat,
+                    sourceChat = group.serialize,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          settings,
+          now.plusMinutes(i.toLong),
+        ),
+      )
+    }
+
+    val prof = run(pool.getProfile(6001L)).get
+    SocialAliasCodec.decode(prof.aliases) shouldBe List("正主", "外号3", "外号4")
+
+    val trimmed = run(pool.trimFactsOverBucketCap(6001L, maxPerBucket = 2))
+    trimmed shouldBe 2
+    run(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "第4条状态", "第3条状态")
+
+    // 对话推翻旧事实：直接删匹配的 auto，不碰 master 且不写入 suppressed
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 6001L,
+              retireFacts = List("第3条", "主人手写"),
+              facts = List(
+                SocialFactDraft(6001L, SocialKinds.Impression, "替代第3条的新近况", scope = SocialKinds.ScopeChat, sourceChat = group.serialize),
+              ),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(10),
+      ),
+    )
+    run(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "替代第3条的新近况", "第4条状态")
+    run(pool.listActiveSuppressionTerms(List(6001L), now.plusMinutes(11))).getOrElse(6001L, Nil) shouldBe empty
+  }
 }

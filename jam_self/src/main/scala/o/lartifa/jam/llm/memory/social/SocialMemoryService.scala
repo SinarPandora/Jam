@@ -71,7 +71,14 @@ class SocialMemoryService(
       val name = Option(botName()).map(_.trim).filter(_.nonEmpty).getOrElse("")
       for {
         _ <- pool
-          .touchSpeaker(event.senderId, who, now, botSelfId = selfId, botName = name)
+          .touchSpeaker(
+            event.senderId,
+            who,
+            now,
+            botSelfId = selfId,
+            botName = name,
+            maxAliases = settings.maxAliasesPerPerson,
+          )
           .catchAll { err =>
             ZIO.succeed(logger.debug(s"社交触达失败：${err.getMessage}"))
           }
@@ -207,7 +214,15 @@ class SocialMemoryService(
           // 允许写 Bot 自我档案与关系，但仍排除其他误判 id
           allowedQqIds =
             (knownIds ++ matchedMembers.map(_.userId) ++ Option(fixedBotId).filter(_ > 0)).toSet
-          prompt = SocialReflector.buildBatchPrompt(usable, knownForPrompt, botSelfId = fixedBotId)
+          speakerFactsByQq <- pool
+            .listActiveFacts(speakerQqIds, chat)
+            .catchAll(_ => ZIO.succeed(Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]]))
+          prompt = SocialReflector.buildBatchPrompt(
+            usable,
+            knownForPrompt,
+            botSelfId = fixedBotId,
+            activeFactsByQq = speakerFactsByQq,
+          )
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
           _ <- SocialReflector.parseDelta(raw, s, allowedQqIds = allowedQqIds) match {
             case None => ZIO.succeed(logger.debug("社交慢车道解析失败，跳过"))
@@ -464,14 +479,18 @@ class SocialMemoryService(
   def runNightlyMaintenance(): Task[Unit] =
     if (!settings.enabled) ZIO.unit
     else {
+      val s = settings
       for {
+        retiredFacts <- pool.retireStaleAutoFacts(s, now)
+        retiredRels <- pool.retireStaleRelations(s, now)
         collapsed <- pool.collapseAllNearDuplicateAutoFacts()
         consolidated <- consolidateAllProfiles(now)
+        trimmed <- pool.trimAllFactsOverBucketCap(s.maxFactsPerBucket)
         expired <- pool.expireOldSuppressions(now)
-        expiredPending <- pool.expireOldPending(settings.pendingTtlDays, now).catchAll(_ => ZIO.succeed(0))
+        expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).catchAll(_ => ZIO.succeed(0))
         _ <- ZIO.succeed(
           logger.debug(
-            s"社交夜间整理：规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
+            s"社交夜间整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
           ),
         )
       } yield ()
@@ -529,6 +548,12 @@ class SocialMemoryService(
                   case None =>
                     ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
                   case Some(newDrafts) =>
+                    val latestConfirmed =
+                      globalPart.autoFacts
+                        .flatMap(f => Option(f.lastConfirmedAt))
+                        .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
+                        .lastOption
+                        .orElse(Some(tNow))
                     pool
                       .replaceBucketAutoFacts(
                         qqId = qqId,
@@ -536,6 +561,7 @@ class SocialMemoryService(
                         expectedReplacedIds = globalPart.autoFacts.map(_.id),
                         newDrafts = newDrafts,
                         now = tNow,
+                        confirmedAt = latestConfirmed,
                       )
                       .as(1)
                       .flatMap { changed =>
@@ -585,6 +611,12 @@ class SocialMemoryService(
                     ) match {
                       case None => ZIO.succeed(acc)
                       case Some(newDrafts) =>
+                        val latestConfirmed =
+                          part.autoFacts
+                            .flatMap(f => Option(f.lastConfirmedAt))
+                            .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
+                            .lastOption
+                            .orElse(Some(tNow))
                         pool
                           .replaceBucketAutoFacts(
                             qqId = qqId,
@@ -592,6 +624,7 @@ class SocialMemoryService(
                             expectedReplacedIds = part.autoFacts.map(_.id),
                             newDrafts = newDrafts,
                             now = tNow,
+                            confirmedAt = latestConfirmed,
                           )
                           .as(acc + 1)
                     }

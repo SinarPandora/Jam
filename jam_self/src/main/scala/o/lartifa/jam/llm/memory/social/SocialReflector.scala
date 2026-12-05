@@ -1,6 +1,6 @@
 package o.lartifa.jam.llm.memory.social
 
-import o.lartifa.jam.database.SocialProfileRecord
+import o.lartifa.jam.database.{SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.PersonMemoryMerge
 import o.lartifa.jam.llm.ReplyBubbles
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
@@ -30,6 +30,7 @@ object SocialReflector {
       |    kind 只能是 address / preference / impression
       |    suppress=true 表示对方要求忘掉/别再提
       |    private_to_chat=true 表示这是本群闲话/主观评价/不适合外传的信息
+      |  - retire_facts：可选，字符串数组。若本轮明确推翻了「已知印象」里某条已过时/记错的旧信息（如换工作、早就不这样了），写出要移出的关键词短语（只填被推翻的旧印象词，别误删无关事实）
       |- relations：数组。每项 {user_a, user_b, relation}
       |- pending_people：可选数组。如果对话里有人介绍或提及不在已知人物卡列表里、且无 QQ 号的新人物，放进这里（禁止编造 qq_id）。每项：
       |  - name：称呼（必填，至少 2 字）
@@ -54,6 +55,7 @@ object SocialReflector {
     batch: List[IncomingLine],
     known: Seq[SocialProfileRecord],
     botSelfId: Long = 0L,
+    activeFactsByQq: Map[Long, List[SocialProfileFactRecord]] = Map.empty,
   ): Prompt = {
     val lines =
       if (batch.isEmpty) "(本批无有效发言)"
@@ -80,11 +82,21 @@ object SocialReflector {
               .filterNot(_ == name)
               .take(4)
             val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
+            val autoFactsNote = {
+              val autoBits =
+                activeFactsByQq
+                  .getOrElse(p.qqId, Nil)
+                  .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
+                  .take(6)
+                  .map(f => f.content.trim.take(40))
+                  .filter(_.nonEmpty)
+              if (autoBits.isEmpty) "" else s"；已知印象：${autoBits.mkString(" / ")}"
+            }
             if (botSelfId > 0 && p.qqId == botSelfId)
               s"${p.qqId} $name$aliasNote 【机器人本人，禁止改 preferred_name】"
             else {
               val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
-              s"${p.qqId} $name$aliasNote 相处：$tone"
+              s"${p.qqId} $name$aliasNote 相处：$tone$autoFactsNote"
             }
           }
           .mkString("\n")
@@ -181,6 +193,14 @@ object SocialReflector {
             case _           => Nil
           }
       }
+      val retireFacts = (v \ "retire_facts") match {
+        case JArray(arr) => arr.flatMap(stringOf)
+        case _ =>
+          (v \ "retireFacts") match {
+            case JArray(arr) => arr.flatMap(stringOf)
+            case _           => Nil
+          }
+      }
       val facts = (v \ "facts") match {
         case JArray(arr) =>
           arr.flatMap { f =>
@@ -217,6 +237,7 @@ object SocialReflector {
           affinityDelta = math.max(-affStep, math.min(affStep, aff)),
           stance = stance.map(_.take(160)).filter(_.nonEmpty),
           facts = facts,
+          retireFacts = retireFacts.map(_.trim).filter(_.length >= 2).distinct,
         ),
       )
     }
