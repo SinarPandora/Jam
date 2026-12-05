@@ -261,6 +261,45 @@ class NetSensePool(
         .unit
 
   /**
+   * 夜间遗忘：
+   * 1) 清掉抑制窗已到期的被删词条（避免过期后复活回流）
+   * 2) 清掉长期未再命中/更新的低可信度自动词条（以及一直 0 命中的超期非手动词条）
+   */
+  def pruneStaleAndExpired(
+    staleIdleDays: Int,
+    staleMaxConfidence: Int,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[(Int, Int)] = {
+    val manualSource = NetSenseSources.Manual
+    val legacySource = NetSenseSources.Legacy
+    val days = math.max(1, staleIdleDays).toLong
+    val cutoff = now.minusDays(days)
+    val longCutoff = now.minusDays(days * 2L)
+    val maxConf = NetSenseConfidence.clamp(staleMaxConfidence)
+    for {
+      expired <- transactor.connect {
+        sql"""
+          DELETE FROM net_sense_terms
+          WHERE suppress_until IS NOT NULL
+            AND suppress_until <= $now
+        """.update
+      }
+      stale <- transactor.connect {
+        sql"""
+          DELETE FROM net_sense_terms
+          WHERE source <> $manualSource
+            AND source <> $legacySource
+            AND suppress_until IS NULL
+            AND (
+              (confidence <= $maxConf AND updated_at <= $cutoff)
+              OR (hit_count <= 0 AND updated_at <= $longCutoff)
+            )
+        """.update
+      }
+    } yield (expired, stale)
+  }
+
+  /**
    * 命中优先级：精确词(0) > 别名(1) > 关联触发词(2)，同级内再按可信度与命中次数排序。
    */
   def matchHints(

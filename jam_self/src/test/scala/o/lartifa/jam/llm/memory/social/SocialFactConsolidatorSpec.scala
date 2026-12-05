@@ -129,4 +129,12 @@ class SocialFactConsolidatorSpec extends AnyFlatSpec with Matchers {
     merged.get.head.sourceChat shouldBe "group_713201079"
     merged.get.head.kind shouldBe SocialKinds.Impression
   }
+
+  "SocialFactConsolidator.buildGlobalPrompt" should "order auto facts newest-first for contradiction resolution" in {
+    val older = fact(1L, SocialKinds.Preference, "以前住大连").copy(lastConfirmedAt = now.minusDays(5))
+    val newer = fact(2L, SocialKinds.Preference, "最近搬来成都").copy(lastConfirmedAt = now)
+    val prompt = SocialFactConsolidator.buildGlobalPrompt(List(older, newer), Nil)
+    prompt.user.indexOf("最近搬来成都") should be < prompt.user.indexOf("以前住大连")
+    prompt.system should include("互相矛盾")
+  }
 }

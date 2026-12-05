@@ -113,6 +113,13 @@ object SocialPromptFormatter {
     val factBits =
       facts
         .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster || f.content.trim.nonEmpty)
+        .sortBy { f =>
+          val isMaster = if (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster) 0 else 1
+          val ts = Option(f.lastConfirmedAt)
+          val sec = ts.map(-_.toEpochSecond(java.time.ZoneOffset.UTC)).getOrElse(0L)
+          val nano = ts.map(-_.getNano).getOrElse(0)
+          (isMaster, sec, nano, -f.id)
+        }
         .take(3)
         .map(_.content.trim)
         .filter(_.nonEmpty)

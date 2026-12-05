@@ -31,7 +31,8 @@ object SocialFactConsolidator {
       |规则：
       |- 没有新聊天；只能合并/精简现有条目，禁止编造新事实
       |- 语义重复、同一件事的不同说法、截断与扩写合并成一条完整表述
-      |- 只合并能确定的等价项；对立信息（喜欢 vs 讨厌）分开保留
+      |- 只合并能确定的等价项；真正并存的习惯分开保留
+      |- 若两条自动条目互相矛盾（如旧状态已被新近况推翻，且下面按从新到旧排列），只保留较新的那条，删掉被推翻的旧条目
       |- kind 只能是 address（称呼规则/关系）或 preference（喜好/忌口/习惯）；禁止输出 impression
       |- 只读参考里的 master 条目不要重复输出
       |- 合并后条数应少于或明显精简于原条目""".stripMargin
@@ -45,6 +46,7 @@ object SocialFactConsolidator {
       |- 「全局已知」只是只读对照：如果本群某条 address 或 preference 已经被全局已知完整覆盖（意思一样、只是换种说法），可以直接删掉不要输出
       |- 个人主观评价（impression）、群内玩梗/中二设定、带本群上下文的细节：只能合并本群内部重复，绝对不能因为与全局挨边就全部删掉
       |- 本群内部的近义/重复条目（例如同一特点说了两三次）合并成更精炼的一条
+      |- 若本群两条自动条目互相矛盾（下面按从新到旧排列），只保留较新的那条，删掉被推翻的旧条目
       |- 不要输出「全局已知」或「本群 master」里已经写过的内容
       |- 如果本群条目全是 address/preference 且已被全局完整覆盖，可返回 {"facts":[]}""".stripMargin
 
@@ -92,22 +94,31 @@ object SocialFactConsolidator {
       globalReadOnly.nonEmpty &&
       chatAuto.exists(f => SocialKinds.normalizeKind(f.kind) != SocialKinds.Impression)
 
+  private def sortNewestFirst(facts: List[SocialProfileFactRecord]): List[SocialProfileFactRecord] =
+    facts.sortBy { f =>
+      val ts = Option(f.lastConfirmedAt)
+      val sec = ts.map(-_.toEpochSecond(java.time.ZoneOffset.UTC)).getOrElse(0L)
+      val nano = ts.map(-_.getNano).getOrElse(0)
+      (sec, nano, -f.id)
+    }
+
   def buildGlobalPrompt(
     autoFacts: List[SocialProfileFactRecord],
     masterFacts: List[SocialProfileFactRecord],
   ): Prompt = {
+    val ordered = sortNewestFirst(autoFacts)
     val masterLines =
       if (masterFacts.isEmpty) "（无）"
       else masterFacts.map(f => s"- [${SocialKinds.normalizeKind(f.kind)}] ${f.content.trim}").mkString("\n")
     val autoLines =
-      autoFacts.zipWithIndex.map { case (f, idx) =>
+      ordered.zipWithIndex.map { case (f, idx) =>
         s"${idx + 1}. [${SocialKinds.normalizeKind(f.kind)}] ${f.content.trim}"
       }.mkString("\n")
     val user =
       s"""已有 master 条目（只读参考，原样保留，不要在输出里重复）：
          |$masterLines
          |
-         |待整理全局条目（共 ${autoFacts.size} 条）：
+         |待整理全局条目（共 ${ordered.size} 条，按从新到旧排列）：
          |$autoLines
          |
          |请输出合并后的 JSON：""".stripMargin
@@ -120,6 +131,7 @@ object SocialFactConsolidator {
     chatMaster: List[SocialProfileFactRecord],
     globalReadOnly: List[SocialProfileFactRecord],
   ): Prompt = {
+    val ordered = sortNewestFirst(chatAuto)
     val globalLines =
       if (globalReadOnly.isEmpty) "（无）"
       else globalReadOnly.map(f => s"- [${SocialKinds.normalizeKind(f.kind)}] ${f.content.trim}").mkString("\n")
@@ -127,7 +139,7 @@ object SocialFactConsolidator {
       if (chatMaster.isEmpty) "（无）"
       else chatMaster.map(f => s"- [${SocialKinds.normalizeKind(f.kind)}] ${f.content.trim}").mkString("\n")
     val autoLines =
-      chatAuto.zipWithIndex.map { case (f, idx) =>
+      ordered.zipWithIndex.map { case (f, idx) =>
         s"${idx + 1}. [${SocialKinds.normalizeKind(f.kind)}] ${f.content.trim}"
       }.mkString("\n")
     val label = if (sourceChat.trim.isEmpty) "未指定来源会话" else sourceChat.trim
@@ -140,7 +152,7 @@ object SocialFactConsolidator {
          |本群已有 master 条目（只读参考，原样保留，不要重复输出）：
          |$masterLines
          |
-         |本群待整理条目（共 ${chatAuto.size} 条）：
+         |本群待整理条目（共 ${ordered.size} 条，按从新到旧排列）：
          |$autoLines
          |
          |请输出整理后的 JSON：""".stripMargin

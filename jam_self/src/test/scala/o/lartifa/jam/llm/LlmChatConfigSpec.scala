@@ -148,6 +148,13 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        max_familiarity_step = 6
         |        max_affinity_step = 9
         |        suppress_ttl_days = 21
+        |        impression_idle_days = 5
+        |        preference_idle_days = 14
+        |        address_idle_days = 60
+        |        relation_idle_days = 20
+        |        strong_relation_idle_days = 75
+        |        max_facts_per_bucket = 6
+        |        max_aliases_per_person = 5
         |      }
         |      preference {
         |        enabled = true
@@ -168,6 +175,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        fast_neighbor_limit = 2
         |        fast_neighbor_window_ms = 60000
         |        fast_reflect_signals = ["科普一下"]
+        |        stale_idle_days = 45
+        |        stale_max_confidence = 3
         |      }
         |    }
         |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
@@ -269,6 +278,13 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.social.maxFamiliarityStep shouldBe 6
     cfg.topicCard.social.maxAffinityStep shouldBe 9
     cfg.topicCard.social.suppressTtlDays shouldBe 21
+    cfg.topicCard.social.impressionIdleDays shouldBe 5
+    cfg.topicCard.social.preferenceIdleDays shouldBe 14
+    cfg.topicCard.social.addressIdleDays shouldBe 60
+    cfg.topicCard.social.relationIdleDays shouldBe 20
+    cfg.topicCard.social.strongRelationIdleDays shouldBe 75
+    cfg.topicCard.social.maxFactsPerBucket shouldBe 6
+    cfg.topicCard.social.maxAliasesPerPerson shouldBe 5
     cfg.topicCard.preference.enabled shouldBe true
     cfg.topicCard.preference.maxLearned shouldBe 24
     cfg.topicCard.preference.maxValenceStep shouldBe 8
@@ -285,6 +301,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.netSense.fastNeighborLimit shouldBe 2
     cfg.topicCard.netSense.fastNeighborWindowMs shouldBe 60000L
     cfg.topicCard.netSense.fastReflectSignals shouldBe List("科普一下")
+    cfg.topicCard.netSense.staleIdleDays shouldBe 45
+    cfg.topicCard.netSense.staleMaxConfidence shouldBe 3
     cfg.autoPersonMemory shouldBe false
     cfg.personMemoryBatchSize shouldBe 10
     cfg.personMemoryBatchMs shouldBe 60000

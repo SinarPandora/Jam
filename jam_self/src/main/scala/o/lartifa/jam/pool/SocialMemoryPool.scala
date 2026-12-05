@@ -79,10 +79,18 @@ class SocialMemoryPool(
   ): Task[List[SocialProfileFactRecord]] =
     listActiveFactsRaw(qqId).map { all =>
       val viewerKey = SocialScopeGuard.chatKey(viewerChat)
-      all.filter { f =>
-        !f.content.startsWith(SocialKinds.MasterNameLockPrefix) &&
-        SocialScopeGuard.factVisibleTo(f.scope, f.sourceChat, viewerKey)
-      }
+      all
+        .filter { f =>
+          !f.content.startsWith(SocialKinds.MasterNameLockPrefix) &&
+          SocialScopeGuard.factVisibleTo(f.scope, f.sourceChat, viewerKey)
+        }
+        .sortBy { f =>
+          val isMaster = if (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster) 0 else 1
+          val ts = Option(f.lastConfirmedAt)
+          val sec = ts.map(-_.toEpochSecond(java.time.ZoneOffset.UTC)).getOrElse(0L)
+          val nano = ts.map(-_.getNano).getOrElse(0)
+          (isMaster, sec, nano, -f.id)
+        }
     }
 
   /** 是否存在主人锁定的首选称呼。 */
@@ -235,6 +243,7 @@ class SocialMemoryPool(
     now: LocalDateTime = LocalDateTime.now(),
     botSelfId: Long = 0L,
     botName: String = "",
+    maxAliases: Int = SocialSettings().maxAliasesPerPerson,
   ): Task[Unit] = {
     if (qqId <= 0) ZIO.unit
     else {
@@ -275,14 +284,14 @@ class SocialMemoryPool(
               }
               .unit
           case Some(old) =>
-            val mergedAliases =
-              if (lockedBot || name.isEmpty) old.aliases
-              else SocialAliasCodec.merge(old.aliases, List(name))
             val preferred =
               if (lockedBot) {
                 if (lockedBotName.nonEmpty) lockedBotName.take(80) else old.preferredName
               } else if (old.preferredName.trim.nonEmpty) old.preferredName
               else name.take(80)
+            val mergedAliases =
+              if (lockedBot || name.isEmpty) old.aliases
+              else SocialAliasCodec.cap(SocialAliasCodec.merge(old.aliases, List(name)), preferred, maxAliases)
             val count = old.interactionCount + 1
             transactor
               .connect {
@@ -429,18 +438,20 @@ class SocialMemoryPool(
                   addAliases,
                 )
                 // 本名永不进外号表，避免 ensureProfile 种子名污染
-                SocialAliasCodec.without(
+                val cleaned = SocialAliasCodec.without(
                   merged,
                   Option(lockedBotName).filter(_.nonEmpty).toList ++ d.removeAliases,
                 )
+                SocialAliasCodec.cap(cleaned, "", settings.maxAliasesPerPerson)
               } else {
                 val preferredForAlias =
                   if (masterLockedName) Option(old.preferredName).filter(_.trim.nonEmpty).toList
                   else d.preferredName.toList
-                SocialAliasCodec.merge(
+                val merged = SocialAliasCodec.merge(
                   SocialAliasCodec.without(old.aliases, d.removeAliases),
                   addAliases ++ preferredForAlias,
                 )
+                SocialAliasCodec.cap(merged, preferred, settings.maxAliasesPerPerson)
               }
             val lockedMaster =
               SocialKinds.normalizeSource(old.stanceSource) == SocialKinds.SourceMaster
@@ -470,6 +481,8 @@ class SocialMemoryPool(
               }
               .unit
         }
+        // 先按关键词移除被本轮对话推翻的旧 auto 事实（仅删 auto，不写入 suppressed）
+        _ <- retireAutoFactsByKeywords(d.qqId, d.retireFacts)
         // 纯外号陈述已拆进 aliases，这里只写真正的记忆事实
         _ <- ZIO.foreachDiscard(keptFacts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
       } yield ()
@@ -1126,6 +1139,7 @@ class SocialMemoryPool(
     expectedReplacedIds: List[Long],
     newDrafts: List[SocialFactDraft],
     now: LocalDateTime = LocalDateTime.now(),
+    confirmedAt: Option[LocalDateTime] = None,
   ): Task[Unit] =
     if (qqId <= 0 || expectedReplacedIds.isEmpty) ZIO.unit
     else {
@@ -1133,6 +1147,7 @@ class SocialMemoryPool(
       val bucketScope = SocialKinds.normalizeScope(bucket.scope)
       val bucketChat = if (bucketScope == SocialKinds.ScopeGlobal) "" else bucket.sourceChat
       val activeStatus = SocialKinds.StatusActive
+      val keptConfirmedAt = confirmedAt.getOrElse(now)
       for {
         _ <- ZIO.foreachDiscard(expectedReplacedIds.distinct) { id =>
           transactor
@@ -1160,13 +1175,165 @@ class SocialMemoryPool(
                     last_confirmed_at, updated_at, scope, source_chat
                   ) VALUES (
                     $qqId, $kind, $content, $autoSource, $activeStatus, NULL,
-                    $now, $now, $bucketScope, $bucketChat
+                    $keptConfirmedAt, $now, $bucketScope, $bucketChat
                   )
                 """.update
               }
               .unit
         }
       } yield ()
+    }
+
+  /**
+   * 对话里明确推翻旧印象时，只删匹配的活跃 auto 条目，不写入 suppressed（允许以后重新写新事实）。
+   */
+  def retireAutoFactsByKeywords(qqId: Long, keywords: Iterable[String]): Task[Int] = {
+    val needles =
+      keywords.iterator.map(s => Option(s).map(_.trim.toLowerCase).getOrElse("")).filter(_.length >= 2).toList.distinct
+    if (qqId <= 0 || needles.isEmpty) ZIO.succeed(0)
+    else
+      listActiveFactsRaw(qqId).flatMap { raw =>
+        val dropIds =
+          raw
+            .filter { f =>
+              SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto &&
+              !SocialFactConsolidator.isInternalLock(f) &&
+              needles.exists(n => f.content.toLowerCase.contains(n))
+            }
+            .map(_.id)
+        ZIO
+          .foreachDiscard(dropIds) { id =>
+            transactor
+              .connect {
+                sql"""
+                  DELETE FROM social_profile_facts
+                  WHERE id = $id AND qq_id = $qqId
+                """.update
+              }
+              .unit
+          }
+          .as(dropIds.size)
+      }
+  }
+
+  /**
+   * 夜间按 kind 闲置天数自动遗忘过期 auto 事实（不动 master、不写 suppressed）。
+   */
+  def retireStaleAutoFacts(
+    settings: SocialSettings,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Int] = {
+    val autoSource = SocialKinds.SourceAuto
+    val activeStatus = SocialKinds.StatusActive
+    val impKind = SocialKinds.Impression
+    val prefKind = SocialKinds.Preference
+    val addrKind = SocialKinds.Address
+    val impCutoff = now.minus(math.max(1, settings.impressionIdleDays).toLong, ChronoUnit.DAYS)
+    val prefCutoff = now.minus(math.max(1, settings.preferenceIdleDays).toLong, ChronoUnit.DAYS)
+    val addrCutoff = now.minus(math.max(1, settings.addressIdleDays).toLong, ChronoUnit.DAYS)
+    for {
+      n1 <- transactor.connect {
+        sql"""
+          DELETE FROM social_profile_facts
+          WHERE source = $autoSource AND status = $activeStatus
+            AND kind = $impKind AND last_confirmed_at <= $impCutoff
+        """.update
+      }
+      n2 <- transactor.connect {
+        sql"""
+          DELETE FROM social_profile_facts
+          WHERE source = $autoSource AND status = $activeStatus
+            AND kind = $prefKind AND last_confirmed_at <= $prefCutoff
+        """.update
+      }
+      n3 <- transactor.connect {
+        sql"""
+          DELETE FROM social_profile_facts
+          WHERE source = $autoSource AND status = $activeStatus
+            AND kind = $addrKind AND last_confirmed_at <= $addrCutoff
+        """.update
+      }
+    } yield n1 + n2 + n3
+  }
+
+  /**
+   * 夜间清理长期未再出现的 auto 关系边（强印证>=3 放宽保留更久，master 永不删）。
+   */
+  def retireStaleRelations(
+    settings: SocialSettings,
+    now: LocalDateTime = LocalDateTime.now(),
+  ): Task[Int] = {
+    val autoSource = SocialKinds.SourceAuto
+    val weakCutoff = now.minus(math.max(1, settings.relationIdleDays).toLong, ChronoUnit.DAYS)
+    val strongCutoff = now.minus(math.max(1, settings.strongRelationIdleDays).toLong, ChronoUnit.DAYS)
+    for {
+      n1 <- transactor.connect {
+        sql"""
+          DELETE FROM social_relations
+          WHERE source = $autoSource AND evidence_count < 3 AND last_seen_at <= $weakCutoff
+        """.update
+      }
+      n2 <- transactor.connect {
+        sql"""
+          DELETE FROM social_relations
+          WHERE source = $autoSource AND evidence_count >= 3 AND last_seen_at <= $strongCutoff
+        """.update
+      }
+    } yield n1 + n2
+  }
+
+  /**
+   * 每个 (qqId, 作用域桶) 最多保留 maxPerBucket 条活跃 auto 事实，超出的按最久未确认淘汰。
+   */
+  def trimFactsOverBucketCap(qqId: Long, maxPerBucket: Int): Task[Int] = {
+    val cap = math.max(1, maxPerBucket)
+    if (qqId <= 0) ZIO.succeed(0)
+    else
+      listActiveFactsRaw(qqId).flatMap { raw =>
+        val autos =
+          raw.filter(f =>
+            SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto &&
+            !SocialFactConsolidator.isInternalLock(f),
+          )
+        val dropIds =
+          autos
+            .groupBy(f => SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat))
+            .values
+            .flatMap { bucketFacts =>
+              if (bucketFacts.size <= cap) Nil
+              else
+                bucketFacts
+                  .sortBy { f =>
+                    (
+                      -f.lastConfirmedAt.toEpochSecond(java.time.ZoneOffset.UTC),
+                      -f.lastConfirmedAt.getNano,
+                      -f.id,
+                    )
+                  }
+                  .drop(cap)
+                  .map(_.id)
+            }
+            .toList
+        ZIO
+          .foreachDiscard(dropIds) { id =>
+            transactor
+              .connect {
+                sql"""
+                  DELETE FROM social_profile_facts
+                  WHERE id = $id AND qq_id = $qqId
+                """.update
+              }
+              .unit
+          }
+          .as(dropIds.size)
+      }
+  }
+
+  def trimAllFactsOverBucketCap(maxPerBucket: Int): Task[Int] =
+    listRecentProfilesForAliasMatch(5000).flatMap { profiles =>
+      ZIO.foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
+        trimFactsOverBucketCap(qqId, maxPerBucket).map(acc + _)
+      }
     }
 
   def collapseAllNearDuplicateAutoFacts(): Task[Int] =

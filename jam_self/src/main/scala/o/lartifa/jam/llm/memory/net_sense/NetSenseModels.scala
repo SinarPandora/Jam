@@ -22,6 +22,10 @@ final case class NetSenseSettings(
   fastNeighborWindowMs: Long = 90_000L,
   /** 追加的教梗信号词（会与默认信号词合并） */
   fastReflectSignals: List[String] = Nil,
+  /** 长期未命中且低可信度的自动词条清理天数 */
+  staleIdleDays: Int = 30,
+  /** 允许按 staleIdleDays 自动清理的最高可信度（仅清非 manual/legacy） */
+  staleMaxConfidence: Int = 2,
 )
 
 /** 释义是否值得入库 / 注入近景。 */
