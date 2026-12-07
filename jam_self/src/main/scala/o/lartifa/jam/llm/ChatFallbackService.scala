@@ -7,6 +7,7 @@ import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
+import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonaFactsPool, PersonNotesPool, SemanticEmojiPool}
 import zio.{Duration, Task, ZIO}
@@ -23,14 +24,7 @@ class ChatFallbackService(
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
   replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict] =
-    (event, lull, silence, turn, exclude) =>
-      ReplyJudge.decide(
-        event,
-        lull,
-        silenceHint = silence,
-        currentText = Option(turn).filter(_.nonEmpty),
-        excludeMessageIds = exclude,
-      ),
+    ChatFallbackService.DefaultReplyJudge,
   echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict] =
     (event, hit, exclude) => GroupEchoFollow.decide(event, hit, excludeMessageIds = exclude),
   sessionAllowed: ChatInfo => Boolean = chat => LlmChatSessionGate.isAllowed(chat),
@@ -49,6 +43,13 @@ class ChatFallbackService(
   observePersonMemory: (ChatMessage, String, String) => Task[Unit] =
     (event, justSaid, joined) => PersonMemoryService.shared.observeAfterReply(event, justSaid, joined),
   recordBotReplyWithId: Option[(ChatMessage, String, Long) => Task[Boolean]] = None,
+  replyLinesJudge: (
+    ChatMessage,
+    List[TopicLineGrouper.CandidateLine],
+    String,
+    Set[Long],
+    Seq[MessageRecord],
+  ) => Task[Map[String, LineAction]] = ChatFallbackService.DefaultReplyLinesJudge,
 ) {
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
@@ -57,6 +58,8 @@ class ChatFallbackService(
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).warning(msg))
     catch { case _: Throwable => () }
   private val bursts = new SenderBurst(debouncer)
+  private val interjectionWindow = new InterjectionWindow()
+  private val sxdlFirstAt = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()
   private val coordinator: ReplyCoordinator = new ReplyCoordinator(
     debouncer,
     onAfterThink = pending => scheduleRerunAfterThink(pending),
@@ -74,7 +77,7 @@ class ChatFallbackService(
       } else {
         val raw = Option(event.message).getOrElse("")
         // 旁听先展开一次并复用；即使后续关看图跳过回复 / 门禁静默，有文字也进记忆
-        val handled = expandReplies(event, raw).flatMap { expanded =>
+        val handled = expandRepliesWithQuotes(event, raw).flatMap { case (expanded, quotedRecords) =>
           val observe =
             memoryEngine()
               .observeIncoming(event, expanded)
@@ -87,14 +90,18 @@ class ChatFallbackService(
             // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
             observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
           } else {
-            val triggerKind = classifyTrigger(event, c)
+            val quotesBot =
+              c.immediateOnQuoteBot &&
+                ChatFallbackService.isQuoteBotMessage(raw, event.selfId, quotedRecords)
+            val triggerKind = classifyTrigger(event, c, quotedRecords)
             val immediate = triggerKind != ChatFallbackService.ImmediateKind.None
             val burstKey = SenderBurst.key(chat.serialize, event.senderId)
             val shortHail =
               event.isInstanceOf[GroupMessage] &&
                 immediate &&
+                !quotesBot &&
                 c.shortImmediateWaitMs > 0 &&
-                SenderBurst.isShortImmediateHail(expanded, event.selfId, characterName())
+                SenderBurst.isShortImmediateHail(raw, event.selfId, characterName())
             TopicStallTracker.shared.noteHuman(chat.serialize, expanded)
             val decided =
               observe *>
@@ -109,6 +116,7 @@ class ChatFallbackService(
                   case false =>
                     if (immediate && !shortHail)
                       bursts.cancel(burstKey) *>
+                        debouncer.cancel(s"interject:${chat.serialize}") *>
                         runImmediatePath(
                           event,
                           chat,
@@ -117,14 +125,52 @@ class ChatFallbackService(
                           Set(event.messageId),
                           respectJudgeSkip = triggerKind == ChatFallbackService.ImmediateKind.NameOnly,
                         )
-                    else if (c.burstMs <= 0 && !shortHail && !bursts.hasPending(burstKey))
+                    else if (!shortHail && c.interjectionBudgetEnabled && event.isInstanceOf[GroupMessage]) {
+                      val now = System.currentTimeMillis()
+                      val speaker = ChatPromptBuilder.speakerOf(event)
+                      val (wasSameSender, snap) = interjectionWindow.recordPending(
+                        chat.serialize,
+                        InterjectionWindow.PendingEntry(
+                          messageId = event.messageId,
+                          senderId = event.senderId,
+                          senderName = speaker,
+                          rawText = raw,
+                          expandedText = expanded,
+                          timestampMs = now,
+                          event = event,
+                        ),
+                      )
+                      val effectiveDebounce =
+                        if (c.burstMs <= 0L && c.debounceMs <= 0) 0L
+                        else c.interjectionDebounceMs
+                      val delay = InterjectionWindow.computeDelayMs(
+                        snap = snap,
+                        isContinuingSameSender = wasSameSender,
+                        burstMs = c.burstMs,
+                        burstContinueMs = c.burstContinueMs,
+                        debounceMs = effectiveDebounce,
+                        maxWaitMs = c.interjectionMaxWaitMs,
+                        maxPendingMsgs = c.interjectionMaxPendingMsgs,
+                        nowMs = now,
+                      )
+                      val runCycle =
+                        runInterjectionCycle(event, chat, c)
+                      if (delay <= 0L)
+                        debouncer.cancel(s"interject:${chat.serialize}") *> runCycle
+                      else
+                        debouncer.schedule(s"interject:${chat.serialize}", delay)(
+                          runCycle.catchAllCause { cause =>
+                            ZIO.succeed(logWarning(s"群级插空裁判失败：${cause.prettyPrint.take(800)}"))
+                          },
+                        )
+                    } else if (c.burstMs <= 0 && !shortHail && !bursts.hasPending(burstKey))
                       judgeThenReply(event, chat, c, expanded, Set(event.messageId))
                     else {
                       val firstMs = if (shortHail) c.shortImmediateWaitMs else c.burstMs
                       val continueMs =
                         if (shortHail) c.shortImmediateWaitMs else c.burstContinueMs
                       val maxMs =
-                        if (shortHail) c.shortImmediateWaitMs * 3
+                        if (shortHail) c.shortImmediateWaitMs * 2
                         else c.burstMaxWaitMs
                       bursts.offer(
                         burstKey,
@@ -137,8 +183,8 @@ class ChatFallbackService(
                       ) { (pieces, last, wasImmediate) =>
                         val joined = SenderBurst.join(pieces)
                         val ids = pieces.iterator.map(_.messageId).toSet
-                        expandReplies(last, joined).flatMap { joinedExpanded =>
-                          val lastKind = classifyTrigger(last, c)
+                        expandRepliesWithQuotes(last, joined).flatMap { case (joinedExpanded, lastQuotes) =>
+                          val lastKind = classifyTrigger(last, c, lastQuotes)
                           if (wasImmediate || lastKind != ChatFallbackService.ImmediateKind.None)
                             runImmediatePath(
                               last,
@@ -185,19 +231,30 @@ class ChatFallbackService(
             case true =>
               ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
             case false =>
-              val delay = if (immediate) 0L else c.debounceMs.toLong
+              val now = System.currentTimeMillis()
+              val delay =
+                if (immediate || c.debounceMs <= 0) {
+                  sxdlFirstAt.remove(chat.serialize)
+                  0L
+                } else {
+                  val firstAt = sxdlFirstAt.computeIfAbsent(chat.serialize, _ => java.lang.Long.valueOf(now))
+                  val elapsed = math.max(0L, now - firstAt.longValue())
+                  val cap = c.debounceMs.toLong * 2L
+                  math.max(0L, math.min(c.debounceMs.toLong, cap - elapsed))
+                }
               val work =
-                (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
-                 else ZIO.succeed(false))
-                  .flatMap {
-                    case true =>
-                      ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
-                    case false =>
-                      runReply(event, c, sxdlReference = ref)
-                  }
-                  .catchAll { err =>
-                    ZIO.succeed(logWarning(s"SXDL→LLM 改写失败：${err.getMessage}"))
-                  }
+                ZIO.succeed(sxdlFirstAt.remove(chat.serialize)) *>
+                  (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
+                   else ZIO.succeed(false))
+                    .flatMap {
+                      case true =>
+                        ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
+                      case false =>
+                        runReply(event, c, sxdlReference = ref, immediateTrigger = immediate)
+                    }
+                    .catchAll { err =>
+                      ZIO.succeed(logWarning(s"SXDL→LLM 改写失败：${err.getMessage}"))
+                    }
               debouncer.schedule(chat.serialize, delay)(work)
           }
         }
@@ -205,29 +262,45 @@ class ChatFallbackService(
     }
   }
 
-  private def shouldReplyImmediately(event: ChatMessage, c: LlmChatConfig): Boolean =
-    ChatFallbackService.isImmediateTrigger(event, c, characterName())
+  private def shouldReplyImmediately(
+    event: ChatMessage,
+    c: LlmChatConfig,
+    quotedRecords: Seq[MessageRecord] = Nil,
+  ): Boolean =
+    ChatFallbackService.classifyImmediateTrigger(event, c, characterName(), quotedRecords) !=
+      ChatFallbackService.ImmediateKind.None
 
-  private def classifyTrigger(event: ChatMessage, c: LlmChatConfig): ChatFallbackService.ImmediateKind =
-    ChatFallbackService.classifyImmediateTrigger(event, c, characterName())
+  private def classifyTrigger(
+    event: ChatMessage,
+    c: LlmChatConfig,
+    quotedRecords: Seq[MessageRecord] = Nil,
+  ): ChatFallbackService.ImmediateKind =
+    ChatFallbackService.classifyImmediateTrigger(event, c, characterName(), quotedRecords)
 
   /**
    * 把 [CQ:reply] 换成被引用正文、[CQ:at] 换成 @人名；引用与正文换行隔开。
    * 查不到引用就原样留下；查不到人名则用 @QQ号。
    */
-  private def expandReplies(event: ChatMessage, text: String): Task[String] = {
+  private def expandReplies(event: ChatMessage, text: String): Task[String] =
+    expandRepliesWithQuotes(event, text).map(_._1)
+
+  private def expandRepliesWithQuotes(
+    event: ChatMessage,
+    text: String,
+  ): Task[(String, List[MessageRecord])] = {
     val chat = ChatInfo(event)
     val src = Option(text).getOrElse("")
-    if (src.isEmpty) ZIO.succeed(src)
+    if (src.isEmpty) ZIO.succeed((src, Nil))
     else {
       val replyIds = ReplyExpand.extractIds(src)
       val atIds = ReplyExpand.extractAtQqIds(src)
-      if (replyIds.isEmpty && atIds.isEmpty) ZIO.succeed(src)
+      if (replyIds.isEmpty && atIds.isEmpty) ZIO.succeed((src, Nil))
       else {
         val charName = characterName()
         for {
           replyPairs <- ZIO.foreach(replyIds)(id => lookupMessageById(id).map(id -> _))
           foundById = replyPairs.toMap
+          quotedRecords = replyPairs.iterator.flatMap(_._2).toList
           fromReplies =
             replyPairs.iterator.collect {
               case (_, Some(record)) =>
@@ -242,7 +315,7 @@ class ChatFallbackService(
             if (id == event.selfId && charName.nonEmpty) Some(charName)
             else fromReplies.get(id).orElse(fromDb.get(id))
           }
-          ReplyExpand.expandForChat(
+          val expanded = ReplyExpand.expandForChat(
             src,
             id =>
               foundById.get(id).flatten.map { record =>
@@ -252,6 +325,7 @@ class ChatFallbackService(
               },
             nameOf,
           )
+          (expanded, quotedRecords)
         }
       }
     }
@@ -330,16 +404,20 @@ class ChatFallbackService(
           val deep = useDeepThink(effective, chatKey, immediate = true, c)
           coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
             case Some(token) =>
-              forkReply(
-                event,
-                chat,
-                c,
-                turnText,
-                excludeIds,
-                pace = false,
-                token = token,
-                deepThink = deep,
-              )
+              ZIO.succeed(
+                interjectionWindow.markHandledUpTo(chatKey, event.messageId, System.currentTimeMillis()),
+              ) *>
+                forkReply(
+                  event,
+                  chat,
+                  c,
+                  turnText,
+                  excludeIds,
+                  pace = false,
+                  token = token,
+                  deepThink = deep,
+                  immediateTrigger = true,
+                )
             case None =>
               coordinator.deferDuringThink(chatKey, event, immediate = true).unit
           }
@@ -363,8 +441,8 @@ class ChatFallbackService(
     else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
     else {
       val raw = Option(event.message).getOrElse("")
-      expandReplies(event, raw).flatMap { text =>
-        val kind = classifyTrigger(event, c)
+      expandRepliesWithQuotes(event, raw).flatMap { case (text, quotedRecords) =>
+        val kind = classifyTrigger(event, c, quotedRecords)
         if (pending.hasImmediate || kind != ChatFallbackService.ImmediateKind.None)
           runImmediatePath(
             event,
@@ -374,10 +452,307 @@ class ChatFallbackService(
             Set(event.messageId),
             respectJudgeSkip = kind == ChatFallbackService.ImmediateKind.NameOnly,
           )
+        else if (c.interjectionBudgetEnabled && event.isInstanceOf[GroupMessage])
+          runInterjectionCycle(event, chat, c, skipGate = true)
         else
           judgeThenReply(event, chat, c, text, Set(event.messageId), skipGate = true)
       }
     }
+  }
+
+  /** 群级多线插空周期：先过门禁/复读，再整理候选线→多线裁判→预算硬顶裁剪→分线生成发送。 */
+  private def runInterjectionCycle(
+    triggerEvent: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    skipGate: Boolean = false,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    val excludeIds = Set(triggerEvent.messageId)
+    (if (c.waitForThink) coordinator.deferDuringThink(chatKey, triggerEvent, immediate = false)
+     else ZIO.succeed(false)).flatMap {
+      case true =>
+        ZIO.succeed(logDebug("思考进行中，暂缓后续群级插空，待思考结束后重跑"))
+      case false =>
+        val skipIfBusy =
+          if (c.replyInterruptMode == LlmChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
+          else ZIO.succeed(false)
+        skipIfBusy.flatMap {
+          case true =>
+            ZIO.succeed(logDebug("当前已有回复在生成或待发，保留窗口等待下轮"))
+          case false =>
+            maybeEchoFollow(triggerEvent, chat, c, excludeIds, skipGate).flatMap {
+              case true =>
+                ZIO.succeed(
+                  interjectionWindow.markHandledUpTo(chatKey, triggerEvent.messageId, System.currentTimeMillis()),
+                )
+              case false =>
+                val nowMs = System.currentTimeMillis()
+                (if (skipGate) ZIO.succeed(Engage)
+                 else replyGate().decide(triggerEvent, chat, nowMs)).flatMap {
+                  case Skip(reason) =>
+                    ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
+                  case Engage =>
+                    val windowSnap = interjectionWindow.snapshot(chatKey)
+                    val engine = memoryEngine()
+                    val fetchLimit = math.min(200, engine.dialogueContextSize * 3 + 8)
+                    for {
+                      history <- recentHistory(triggerEvent, fetchLimit).catchAll(_ => ZIO.succeed(Seq.empty))
+                      candidates <- buildCandidateLines(triggerEvent, history, windowSnap.pending, c)
+                      _ <-
+                        if (candidates.isEmpty) {
+                          val maxId = (windowSnap.pending.map(_.messageId) :+ triggerEvent.messageId).filter(_ > 0L).maxOption.getOrElse(0L)
+                          ZIO.succeed(interjectionWindow.markHandledUpTo(chatKey, maxId, nowMs)) *>
+                            ZIO.succeed(logDebug("无有效候选线，跳过裁判"))
+                        } else {
+                          val anchorEvent = windowSnap.pending.lastOption.map(_.event).getOrElse(triggerEvent)
+                          val latestTurnText = candidates.last.summaryLine
+                          val legacyTurnText = windowSnap.pending.lastOption
+                            .map(_.expandedText)
+                            .filter(_.nonEmpty)
+                            .getOrElse(Option(anchorEvent.message).getOrElse(latestTurnText))
+                          for {
+                            hint <- asideHint(anchorEvent, chat, c)
+                            silence <- buildSilenceWithMemory(anchorEvent, chat, latestTurnText, hint)
+                            judgments <- judgeCandidateLines(
+                              anchorEvent,
+                              candidates,
+                              silence,
+                              excludeIds,
+                              history,
+                              legacyTurnText,
+                            )
+                            maxId = (windowSnap.pending.map(_.messageId) :+ triggerEvent.messageId).filter(_ > 0L).maxOption.getOrElse(0L)
+                            _ <- ZIO.succeed(interjectionWindow.markHandledUpTo(chatKey, maxId, System.currentTimeMillis()))
+                            approved = ReplyBudgetEnforcer.enforce(
+                              candidates,
+                              judgments,
+                              maxDeep = c.maxDeepLines,
+                              maxLight = c.maxLightLines,
+                            )
+                            _ <-
+                              if (approved.isEmpty)
+                                ZIO.succeed(logDebug("接话裁判：全部线不回"))
+                              else {
+                                val wantsThink = approved.exists(_.action == LineAction.Deep(think = true))
+                                val deep =
+                                  if (wantsThink) useDeepThink(Verdict.Deep, chatKey, immediate = false, c)
+                                  else false
+                                val effectiveApproved =
+                                  if (deep) approved
+                                  else
+                                    approved.map {
+                                      case ApprovedLine(l, LineAction.Deep(true)) =>
+                                        ApprovedLine(l, LineAction.Deep(false))
+                                      case other => other
+                                    }
+                                coordinator
+                                  .tryBeginNormal(
+                                    chatKey,
+                                    c.replyInterruptMode,
+                                    isDeep = deep,
+                                    waitForThink = c.waitForThink,
+                                  )
+                                  .flatMap {
+                                    case None =>
+                                      (if (c.waitForThink)
+                                         coordinator.deferDuringThink(chatKey, anchorEvent, immediate = false)
+                                       else ZIO.succeed(false)).flatMap {
+                                        case true =>
+                                          ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑"))
+                                        case false =>
+                                          ZIO.succeed(logDebug("已有回复在生成或待发，跳过本轮多线开口"))
+                                      }
+                                    case Some(token) =>
+                                      forkMultiLineReply(
+                                        anchorEvent,
+                                        chat,
+                                        c,
+                                        effectiveApproved,
+                                        latestTurnText,
+                                        excludeIds,
+                                        pace = true,
+                                        token = token,
+                                        deepThink = deep,
+                                      )
+                                  }
+                              }
+                          } yield ()
+                        }
+                    } yield ()
+                }
+            }
+        }
+    }
+  }
+
+  private def buildCandidateLines(
+    triggerEvent: ChatMessage,
+    history: Seq[MessageRecord],
+    pending: Vector[InterjectionWindow.PendingEntry],
+    c: LlmChatConfig,
+  ): Task[List[TopicLineGrouper.CandidateLine]] = {
+    val cleanHist = ChatPromptBuilder.forPrompt(history)
+    val nameOf = ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName())
+    val chronologicalHist = cleanHist.reverse
+    expandHistoryRecords(chronologicalHist, history, nameOf, triggerEvent.selfId).map { expandedHist =>
+      val histById = cleanHist.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+      val fromHist = expandedHist.map { r =>
+        val raw = Option(r.rawMessage).filter(_.nonEmpty).getOrElse(Option(r.message).getOrElse(""))
+        val tsMs =
+          Option(r.timestamp)
+            .map(_.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli)
+            .getOrElse(0L)
+        val quotesBot =
+          triggerEvent.selfId > 0L &&
+            ReplyExpand.extractIds(raw).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
+        TopicLineGrouper.LineMessage(
+          messageId = r.messageId,
+          senderId = r.senderId,
+          senderName = ChatPromptBuilder.speakerLabel(r.senderId, triggerEvent.selfId, Option(r.senderName).getOrElse("")),
+          rawText = raw,
+          expandedText = Option(r.message).getOrElse(""),
+          timestampMs = tsMs,
+          isBot = triggerEvent.selfId > 0L && r.senderId == triggerEvent.selfId,
+          quotedBot = quotesBot,
+        )
+      }
+      val histIds = fromHist.iterator.map(_.messageId).filter(_ > 0L).toSet
+      val extraPending = pending.filterNot(p => p.messageId > 0L && histIds.contains(p.messageId)).map { p =>
+        val quotesBot =
+          triggerEvent.selfId > 0L &&
+            ReplyExpand.extractIds(p.rawText).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
+        TopicLineGrouper.LineMessage(
+          messageId = p.messageId,
+          senderId = p.senderId,
+          senderName = p.senderName,
+          rawText = p.rawText,
+          expandedText = p.expandedText,
+          timestampMs = p.timestampMs,
+          isBot = false,
+          quotedBot = quotesBot,
+        )
+      }
+      val allMsgs =
+        if (extraPending.nonEmpty || (triggerEvent.messageId > 0L && histIds.contains(triggerEvent.messageId)))
+          fromHist ++ extraPending
+        else {
+          val raw = Option(triggerEvent.message).getOrElse("")
+          fromHist :+ TopicLineGrouper.LineMessage(
+            messageId = triggerEvent.messageId,
+            senderId = triggerEvent.senderId,
+            senderName = ChatPromptBuilder.speakerOf(triggerEvent),
+            rawText = raw,
+            expandedText = ReplyExpand.expandMentions(raw, nameOf),
+            timestampMs = System.currentTimeMillis(),
+            isBot = false,
+          )
+        }
+      TopicLineGrouper.group(
+        historyChronological = allMsgs,
+        botSelfId = triggerEvent.selfId,
+        characterName = characterName(),
+        maxLines = c.judgeMaxLines,
+      )
+    }
+  }
+
+  private def buildSilenceWithMemory(
+    event: ChatMessage,
+    chat: ChatInfo,
+    turnText: String,
+    extraHint: String,
+  ): Task[String] =
+    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
+      val baseSilence =
+        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
+      memoryEngine()
+        .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
+        .catchAll(_ => ZIO.succeed(""))
+        .map { memoryHint =>
+          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
+        }
+    }
+
+  private def judgeCandidateLines(
+    event: ChatMessage,
+    candidates: List[TopicLineGrouper.CandidateLine],
+    silenceHint: String,
+    excludeIds: Set[Long],
+    history: Seq[MessageRecord],
+    latestTurnText: String,
+  ): Task[Map[String, LineAction]] = {
+    val usesDefaultLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge
+    val usesDefaultSingleJudge = replyJudge eq ChatFallbackService.DefaultReplyJudge
+    if (usesDefaultLinesJudge && !usesDefaultSingleJudge) {
+      // 兼容单测中只覆写了旧版单句 replyJudge 的注入边界
+      replyJudge(event, false, silenceHint, latestTurnText, excludeIds).map {
+        case Verdict.Skip  => Map(candidates.last.id -> LineAction.Skip)
+        case Verdict.Short => Map(candidates.last.id -> LineAction.Deep(think = false))
+        case Verdict.Deep  => Map(candidates.last.id -> LineAction.Deep(think = true))
+      }
+    } else if (usesDefaultLinesJudge) {
+      ReplyJudge.decideLines(
+        event = event,
+        candidates = candidates,
+        silenceHint = silenceHint,
+        excludeMessageIds = excludeIds,
+        historyOverride = Some(history),
+        client = client,
+        cfg = cfg,
+      )
+    } else {
+      replyLinesJudge(event, candidates, silenceHint, excludeIds, history)
+    }
+  }
+
+  private def forkMultiLineReply(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LlmChatConfig,
+    approved: List[ApprovedLine],
+    turnText: String,
+    excludeIds: Set[Long],
+    pace: Boolean,
+    token: ReplyToken,
+    deepThink: Boolean,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
+    val workKey =
+      if (members.sizeIs >= 2) s"work:${FocusGroups.scopeKey(members)}" else s"work:$chatKey"
+    val work =
+      coordinator
+        .runWithRelease(chatKey, Some(token)) { handoff =>
+          if (members.sizeIs >= 2)
+            runFocusCoplan(
+              event,
+              chat,
+              members,
+              c,
+              Some(turnText),
+              pace,
+              Some(token),
+              Some(handoff),
+              deepThink = deepThink,
+            )
+          else
+            runMultiLineReply(
+              event = event,
+              c = c,
+              approved = approved,
+              turnText = turnText,
+              excludeIds = excludeIds,
+              pace = pace,
+              replyToken = Some(token),
+              handoff = Some(handoff),
+              deepThink = deepThink,
+            )
+        }
+        .catchAllCause { cause =>
+          ZIO.succeed(logWarning(s"LLM 多线闲聊失败：${cause.prettyPrint.take(800)}"))
+        }
+    debouncer.schedule(workKey, 0L)(work)
   }
 
   /** 非立即消息：先过门禁和裁判；确定要回后才按策略占住这一轮，不让无关闲聊先打断旧回复。 */
@@ -557,6 +932,7 @@ class ChatFallbackService(
     pace: Boolean,
     token: ReplyToken,
     deepThink: Boolean,
+    immediateTrigger: Boolean = false,
   ): Task[Unit] = {
     val chatKey = chat.serialize
     val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
@@ -588,6 +964,7 @@ class ChatFallbackService(
               replyToken = Some(token),
               handoff = Some(handoff),
               deepThink = deepThink,
+              immediateTrigger = immediateTrigger,
             )
         }
         .catchAllCause { cause =>
@@ -823,6 +1200,7 @@ class ChatFallbackService(
     handoff: Option[ReplySendHandoff] = None,
     markLull: Boolean = false,
     deepThink: Boolean = false,
+    immediateTrigger: Boolean = false,
   ): Task[Unit] = {
     val chat = ChatInfo(event)
     val rawCurrent = turnText.getOrElse(Option(event.message).getOrElse(""))
@@ -929,7 +1307,7 @@ class ChatFallbackService(
           else prompt.user
         if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
       }
-      richReply = shouldReplyImmediately(event, c) || hasVision
+      richReply = immediateTrigger || shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
         if (deepThink) c.reflectMaxTokens
         else
@@ -978,7 +1356,7 @@ class ChatFallbackService(
       emoji <- pickEmoji(cleaned, c)
       firstDelay =
         if (parts.isEmpty) 0L
-        else if (pace && !shouldReplyImmediately(event, c))
+        else if (pace && !immediateTrigger && !shouldReplyImmediately(event, c))
           TypingDelay.millis(parts.head, c.typingCharsPerSec, c.typingMaxMs)
         else 0L
       _ <-
@@ -1005,6 +1383,287 @@ class ChatFallbackService(
             )
           }
     } yield ()
+  }
+
+  private def runMultiLineReply(
+    event: ChatMessage,
+    c: LlmChatConfig,
+    approved: List[ApprovedLine],
+    turnText: String,
+    excludeIds: Set[Long],
+    pace: Boolean,
+    replyToken: Option[ReplyToken],
+    handoff: Option[ReplySendHandoff],
+    deepThink: Boolean,
+  ): Task[Unit] = {
+    val chat = ChatInfo(event)
+    val placeholder = "LLM闲聊兜底"
+    val replyScopedVision = ReplyExpand.containsReply(Option(event.message).getOrElse(""))
+    for {
+      currentText <- expandReplies(event, turnText)
+      _ <- maybeLearnJargon(chat, currentText, c)
+      engine = memoryEngine()
+      ctxSize = engine.dialogueContextSize
+      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
+      dropIds = excludeIds + event.messageId
+      cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
+      collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
+      histRaw = collapsedHistory.take(ctxSize)
+      nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
+      hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
+      visionOn = LlmVisionGate.isEnabled
+      justSaid =
+        if (visionOn) ChatCurrentImages.redactCqImages(currentText)
+        else currentText
+      recentLines = hist
+        .take(3)
+        .reverse
+        .map(r => ChatPromptBuilder.formatRecord(r, event.selfId, redactImages = true))
+      bits <- engine.loadForPrompt(
+        chat,
+        event,
+        recentLines = recentLines,
+        currentText = justSaid,
+        history = hist,
+      )
+      note <-
+        if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
+        else personNoteLookup(chat.chatType, event.senderId)
+      expr <- loadExpressionHabits(chat, currentText, c)
+      facts <- loadPersonaFacts(
+        currentText,
+        c,
+        recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
+      )
+      jargon <-
+        if (usesComNetSense(c)) ZIO.succeed("")
+        else if (c.useJargon)
+          ExpressionJargonPool.shared.matchJargonHints(chat, hist.map(_.message) :+ currentText)
+        else ZIO.succeed("")
+      focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
+      searchOn = LlmWebSearchGate.isEnabled
+      imageTexts = ChatFallbackService.visionImageTexts(
+        visionOn = visionOn,
+        replyScoped = replyScopedVision,
+        currentText = currentText,
+        historyMessages = hist.iterator.map(record => Option(record.message).getOrElse("")).toSeq,
+      )
+      images =
+        ChatCurrentImages.extractAll(
+          imageTexts,
+          c.visionMaxBytes,
+          c.visionMaxSide,
+          c.visionMaxCount,
+          c.visionDownloadMaxBytes,
+          c.visionMozJpegPath,
+        )
+      hasVision = images.nonEmpty
+      deepCharCap = if (deepThink || hasVision || searchOn) c.maxCharsRich else c.maxChars
+      deepCharBudget = bits.recapMaxChars.map(n => math.max(deepCharCap, n)).getOrElse(deepCharCap)
+      multiInstruction = ChatPromptBuilder.buildApprovedLinesInstruction(
+        approved,
+        lightMaxChars = c.lightReplyMaxChars,
+        deepMaxChars = deepCharBudget,
+      )
+      prompt = ChatPromptBuilder.build(
+        persona = c.persona,
+        history = hist,
+        current = event,
+        botSelfId = event.selfId,
+        personNote = note,
+        personHeaderOverride = bits.socialHeaderOverride,
+        expressionHabits = expr,
+        jargonHints = jargon,
+        focusContext = focus,
+        eventMemory = bits.eventMemory,
+        eventHeaderOverride = bits.eventHeaderOverride,
+        recapMode = bits.isRecap,
+        personaFacts = facts,
+        preferenceMemory = bits.preferenceMemory,
+        preferenceHeaderOverride = bits.preferenceHeaderOverride,
+        netSenseMemory = bits.netSenseMemory,
+        netSenseHeaderOverride = bits.netSenseHeaderOverride,
+        webSearch = searchOn,
+        vision = hasVision,
+        currentTextOverride = Some(justSaid),
+        redactHistoryImages = visionOn,
+        replyRules = c.replyRulesPrompt,
+        multiLineInstruction = Some(multiInstruction).filter(_.nonEmpty),
+        multiLineMode = approved.sizeIs >= 2,
+      )
+      stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
+      user = {
+        val base =
+          if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
+          else prompt.user
+        if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
+      }
+      baseTokenBudget =
+        if (deepThink) c.reflectMaxTokens
+        else if (approved.sizeIs >= 2)
+          math.max(c.maxTokensRich, c.maxTokens * approved.size)
+        else if (approved.headOption.exists(_.action == LineAction.Light))
+          math.min(c.maxTokens, 96)
+        else
+          ChatFallbackService.tokenBudget(c, rich = hasVision, webSearch = searchOn)
+      tokenBudget =
+        bits.recapMaxTokens.map(n => math.max(baseTokenBudget, n)).getOrElse(baseTokenBudget)
+      reply <- client.complete(
+        prompt.system,
+        user,
+        maxTokensOverride = Some(tokenBudget),
+        webSearch = searchOn,
+        images = images.map(_.dataUrl),
+        imageDetail = c.visionDetail,
+        deepThink = deepThink,
+      )
+      parsedLines = ReplyBubbles.parseMultiLineOutput(reply, approved)
+      ownLines = ReplyEcho.recentOwn(history, event.selfId)
+      rawBubbles = parsedLines.flatMap { case (item, rawText) =>
+        val lineParts = item.action match {
+          case LineAction.Light =>
+            ChatFallbackService.formatPlainReply(
+              rawText,
+              c.lightReplyMaxChars,
+              splitInTwo = false,
+              maxLines = 1,
+              softJunkGuard = false,
+            )
+          case _ =>
+            val maxL = if (approved.sizeIs >= 2) 2 else if (bits.isRecap) 12 else 4
+            if (deepThink)
+              ChatFallbackService.formatDeepThinkReply(
+                rawText,
+                deepCharBudget,
+                c.splitReplyInTwo,
+                maxLines = maxL,
+                softJunkGuard = c.softJunkGuard,
+              )
+            else
+              ChatFallbackService.formatPlainReply(
+                rawText,
+                deepCharBudget,
+                c.splitReplyInTwo,
+                maxLines = maxL,
+                softJunkGuard = c.softJunkGuard,
+              )
+        }
+        val lineJoined = lineParts.mkString("\n")
+        if (lineParts.isEmpty || ReplyEcho.tooClose(lineJoined, ownLines)) Nil
+        else {
+          val quotePrefix =
+            if (!item.line.isLatest && c.quoteReplyWhenInterleaved && item.line.lastMessageId > 0L)
+              s"[CQ:reply,id=${item.line.lastMessageId}] "
+            else ""
+          lineParts.zipWithIndex.map { case (part, idx) =>
+            ChatFallbackService.OutboundBubble(
+              outboundText = if (idx == 0) s"$quotePrefix$part" else part,
+              plainText = part,
+              targetSenderId = item.line.lastSenderId,
+            )
+          }
+        }
+      }
+      totalCap = if (bits.isRecap) 12 else 4
+      bubbles = rawBubbles.take(totalCap)
+      cleaned = bubbles.map(_.plainText).mkString("\n")
+      emoji <- pickEmoji(cleaned, c)
+      firstDelay =
+        if (bubbles.isEmpty) 0L
+        else if (pace) TypingDelay.millis(bubbles.head.plainText, c.typingCharsPerSec, c.typingMaxMs)
+        else 0L
+      _ <-
+        if (!coordinator.stillCurrent(chat.serialize, replyToken))
+          ZIO.succeed(logDebug("已有更新的回复，丢掉这轮多线回复"))
+        else if (bubbles.isEmpty)
+          ZIO.succeed(logDebug("多线生成为空或命中复读，跳过发送"))
+        else
+          scheduleSend(chat, firstDelay, handoff) {
+            deliverMultiLineBubbles(
+              event = event,
+              chat = chat,
+              bubbles = bubbles,
+              emoji = emoji,
+              placeholder = placeholder,
+              justSaid = justSaid,
+              engine = engine,
+              c = c,
+              replyToken = replyToken,
+              deepThink = deepThink,
+            )
+          }
+    } yield ()
+  }
+
+  private def deliverMultiLineBubbles(
+    event: ChatMessage,
+    chat: ChatInfo,
+    bubbles: List[ChatFallbackService.OutboundBubble],
+    emoji: Option[String],
+    placeholder: String,
+    justSaid: String,
+    engine: MemoryEngine,
+    c: LlmChatConfig,
+    replyToken: Option[ReplyToken],
+    deepThink: Boolean,
+  ): Task[Unit] = {
+    val primarySender = bubbles.lastOption.map(_.targetSenderId).filter(_ > 0L).getOrElse(event.senderId)
+    def loop(
+      remaining: List[ChatFallbackService.OutboundBubble],
+      index: Int,
+      sent: List[String],
+    ): Task[Unit] =
+      remaining match {
+        case Nil =>
+          val joined = sent.mkString("\n")
+          if (sent.isEmpty) ZIO.unit
+          else
+            ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
+              (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
+              replyGate().recordSpoke(chat, System.currentTimeMillis(), primarySender) *>
+              (if (engine.handlesSocialMemory) ZIO.unit
+               else
+                 observePersonMemory(event, justSaid, joined)
+                   .catchAll { err =>
+                     ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
+                   }) *>
+              engine
+                .observeAfterReply(event, justSaid, joined)
+                .catchAll { err =>
+                  ZIO.succeed(logDebug(s"会话记忆观察失败：${err.getMessage}"))
+                }
+        case head :: tail =>
+          if (!coordinator.stillCurrent(chat.serialize, replyToken))
+            ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
+          else {
+            val outbound =
+              if (tail.isEmpty) emoji.map(e => s"${head.outboundText}\n$e").getOrElse(head.outboundText)
+              else head.outboundText
+            val sendOne =
+              ZIO
+                .attempt(event.respond(outbound))
+                .flatMap { sentId =>
+                  saveBotReply(event, head.plainText, sentId)
+                    .catchAll { err =>
+                      ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                    }
+                    .unit
+                } *>
+                (if (index == 0)
+                   recordReplyPlaceholder(event, placeholder)
+                     .catchAll(err => ZIO.succeed(logDebug(s"写入回复占位失败：${err.getMessage}")).as(false))
+                     .unit
+                 else ZIO.unit)
+            val waitNext =
+              if (tail.isEmpty) ZIO.unit
+              else {
+                val waitMs = TypingDelay.millis(tail.head.plainText, c.typingCharsPerSec, c.typingMaxMs)
+                ZIO.sleep(Duration.fromMillis(waitMs))
+              }
+            sendOne *> waitNext *> loop(tail, index + 1, sent :+ head.plainText)
+          }
+      }
+    loop(bubbles, 0, Nil)
   }
 
   private def deliverBubbles(
@@ -1170,6 +1829,38 @@ class ChatFallbackService(
 }
 
 object ChatFallbackService {
+  private[llm] final case class OutboundBubble(
+    outboundText: String,
+    plainText: String,
+    targetSenderId: Long,
+  )
+
+  private[llm] val DefaultReplyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict] =
+    (event, lull, silence, turn, exclude) =>
+      ReplyJudge.decide(
+        event,
+        lull,
+        silenceHint = silence,
+        currentText = Option(turn).filter(_.nonEmpty),
+        excludeMessageIds = exclude,
+      )
+
+  private[llm] val DefaultReplyLinesJudge: (
+    ChatMessage,
+    List[TopicLineGrouper.CandidateLine],
+    String,
+    Set[Long],
+    Seq[MessageRecord],
+  ) => Task[Map[String, LineAction]] =
+    (event, candidates, silence, exclude, history) =>
+      ReplyJudge.decideLines(
+        event,
+        candidates,
+        silenceHint = silence,
+        excludeMessageIds = exclude,
+        historyOverride = Some(history),
+      )
+
   private[llm] val DefaultRecordBotReply: (ChatMessage, String) => Task[Boolean] =
     (event, text) => JamContext.messagePool.recordBotSaid(event, text)
 
@@ -1314,8 +2005,23 @@ object ChatFallbackService {
   }
 
   /**
+   * 群友用 QQ 引用回复指向机器人发过的消息，且未 @ 其他人时，视为直接向她搭话。
+   */
+  def isQuoteBotMessage(
+    rawMessage: String,
+    selfId: Long,
+    quotedRecords: Seq[MessageRecord],
+  ): Boolean = {
+    val raw = Option(rawMessage).getOrElse("")
+    selfId > 0L &&
+    ReplyExpand.containsReply(raw) &&
+    quotedRecords.exists(_.senderId == selfId) &&
+    !ReplyExpand.atsOthersNotBot(raw, selfId)
+  }
+
+  /**
    * 立刻回分级：
-   * - Direct：私聊；正文 `@机器人`；或去空白后角色名在消息首位
+   * - Direct：私聊；正文 `@机器人`；引用机器人发过的消息（未 `@` 他人）；或去空白后角色名在消息首位
    * - NameOnly：句中提角色名、非句首、且没有 `@别人`（可尊裁判 Skip）
    * - None：普通群聊；或 `@别人` 时顺带提名字
    */
@@ -1323,15 +2029,25 @@ object ChatFallbackService {
     event: ChatMessage,
     c: LlmChatConfig = LlmChatConfig.config,
     characterName: String = JamConfig.config.name,
+  ): ImmediateKind =
+    classifyImmediateTrigger(event, c, characterName, Nil)
+
+  def classifyImmediateTrigger(
+    event: ChatMessage,
+    c: LlmChatConfig,
+    characterName: String,
+    quotedRecords: Seq[MessageRecord],
   ): ImmediateKind = {
     val isPrivate = event.isInstanceOf[PrivateMessage]
     val msg = Option(event.message).getOrElse("")
     val atBot = ReplyExpand.containsAtBot(msg, event.selfId)
     val atOthers = ReplyExpand.atsOthersNotBot(msg, event.selfId)
+    val quoteBot = c.immediateOnQuoteBot && isQuoteBotMessage(msg, event.selfId, quotedRecords)
     val nameAtStart = startsWithCharacterName(msg, characterName)
     val nameHit = mentionsCharacterName(msg, characterName)
     if (c.immediateOnPrivate && isPrivate) ImmediateKind.Direct
     else if (c.immediateOnAt && atBot) ImmediateKind.Direct
+    else if (quoteBot) ImmediateKind.Direct
     else if (c.immediateOnAt && nameAtStart) ImmediateKind.Direct
     else if (c.immediateOnAt && nameHit && !atOthers) ImmediateKind.NameOnly
     else ImmediateKind.None

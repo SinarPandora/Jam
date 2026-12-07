@@ -165,7 +165,7 @@ case class LlmChatConfig(
   /** 单批连发总等待封顶 */
   burstMaxWaitMs: Long = 15_000L,
   /** 极短 @ / 喊名字起手句轻等；0=立即回 */
-  shortImmediateWaitMs: Long = 1800L,
+  shortImmediateWaitMs: Long = 600L,
   /** 刚回过别人后，旁白提示持续多久；0=关 */
   attentionMs: Long = 90_000L,
   /** 普通群聊按字数延迟时，每秒大约几个字 */
@@ -223,6 +223,26 @@ case class LlmChatConfig(
   splitReplyInTwo: Boolean = true,
   /** 碎成多条无意义短气泡时是否换成「一时说不清」；false = 原样发出去 */
   softJunkGuard: Boolean = true,
+  /** 启用多候选话题整理与「1 深追 + 2 点一下」开口预算；false 退回旧单线单字裁判 */
+  interjectionBudgetEnabled: Boolean = true,
+  /** 普通群聊停顿多久后触发一次多线裁判（毫秒） */
+  interjectionDebounceMs: Long = 1200L,
+  /** 群热闹不停说话时，从首条未判消息起算的最长等待上限（毫秒） */
+  interjectionMaxWaitMs: Long = 4500L,
+  /** 未判有效人类消息攒满几条时直接触发一轮裁判 */
+  interjectionMaxPendingMsgs: Int = 5,
+  /** 每次最多整理几条候选线送给裁判 */
+  judgeMaxLines: Int = 4,
+  /** 单次开口硬顶：最多深追几条线 */
+  maxDeepLines: Int = 1,
+  /** 单次开口硬顶：最多点一下几条线 */
+  maxLightLines: Int = 2,
+  /** 单条「点一下」代码侧字符上限 */
+  lightReplyMaxChars: Int = 32,
+  /** 群友引用机器人消息（且未 @ 他人）时直接抢答 */
+  immediateOnQuoteBot: Boolean = true,
+  /** 所回话题不是群里最新一条时，自动前置引用回复指明对象 */
+  quoteReplyWhenInterleaved: Boolean = true,
 ) {
 
   /** 实际请求 embedding 用的根路径（已去尾斜杠） */
@@ -413,7 +433,7 @@ object LlmChatConfig extends Reloadable {
       burstMs = math.max(0L, reply.getLongOrElse("burst_ms", 2000L)),
       burstContinueMs = math.max(0L, reply.getLongOrElse("burst_continue_ms", 4500L)),
       burstMaxWaitMs = math.max(0L, reply.getLongOrElse("burst_max_wait_ms", 15_000L)),
-      shortImmediateWaitMs = math.max(0L, reply.getLongOrElse("short_immediate_wait_ms", 1800L)),
+      shortImmediateWaitMs = math.max(0L, reply.getLongOrElse("short_immediate_wait_ms", 600L)),
       attentionMs = math.max(0L, reply.getLongOrElse("attention_ms", 90_000L)),
       typingCharsPerSec = math.max(1.0, reply.getDoubleOrElse("typing_chars_per_sec", 15.0)),
       typingMaxMs = math.max(0, reply.getIntOrElse("typing_max_ms", 3000)),
@@ -423,6 +443,21 @@ object LlmChatConfig extends Reloadable {
       immediateOnAt = reply.getBooleanOrElse("immediate_on_at", default = true),
       immediateOnPrivate = reply.getBooleanOrElse("immediate_on_private", default = true),
       debounceMs = math.max(0, reply.getIntOrElse("debounce_ms", 1200)),
+      interjectionBudgetEnabled =
+        reply.getBooleanOrElse("interjection_budget_enabled", default = true),
+      interjectionDebounceMs =
+        math.max(0L, reply.getLongOrElse("interjection_debounce_ms", 1200L)),
+      interjectionMaxWaitMs =
+        math.max(0L, reply.getLongOrElse("interjection_max_wait_ms", 4500L)),
+      interjectionMaxPendingMsgs =
+        math.max(1, reply.getIntOrElse("interjection_max_pending_msgs", 5)),
+      judgeMaxLines = math.max(1, reply.getIntOrElse("judge_max_lines", 4)),
+      maxDeepLines = math.max(0, reply.getIntOrElse("max_deep_lines", 1)),
+      maxLightLines = math.max(0, reply.getIntOrElse("max_light_lines", 2)),
+      lightReplyMaxChars = math.max(8, reply.getIntOrElse("light_reply_max_chars", 32)),
+      immediateOnQuoteBot = reply.getBooleanOrElse("immediate_on_quote_bot", default = true),
+      quoteReplyWhenInterleaved =
+        reply.getBooleanOrElse("quote_reply_when_interleaved", default = true),
       replyFrequency = 100,
       useExpression = style.getBooleanOrElse("use_expression", default = true),
       expressionSampleSize = math.max(0, style.getIntOrElse("expression_sample_size", 3)),

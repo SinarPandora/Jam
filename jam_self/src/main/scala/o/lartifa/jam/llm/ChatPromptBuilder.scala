@@ -118,6 +118,8 @@ object ChatPromptBuilder {
     redactHistoryImages: Boolean = false,
     replyRules: String = DefaultRules,
     clockHint: String = ClockHint.line(),
+    multiLineInstruction: Option[String] = None,
+    multiLineMode: Boolean = false,
   ): BuiltPrompt = {
     val personHeader = personHeaderOverride
       .map(_.trim)
@@ -151,7 +153,17 @@ object ChatPromptBuilder {
     val jargonBlock = optionalBlock(netSenseHeader, jargonBody)
     val focusBlock = optionalBlock("你同时还在关注这些关联会话的近况：", focusContext)
     val refBlock = optionalBlock("脚本参考（请改写成你的口吻，不要照抄）：", sxdlReference)
-    val rulesBody = Option(replyRules).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultRules)
+    val baseRules = Option(replyRules).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultRules)
+    val rulesBody =
+      if (!multiLineMode) baseRules
+      else {
+        val multiRule =
+          "- 本次要同时回应下面点名到的几条线，各自独立短回，不要把几件事混成一段总结，不要用序号或分点"
+        val lines = baseRules.linesIterator.toList
+        if (lines.exists(_.contains("一次只接一个话题")))
+          lines.map(l => if (l.contains("一次只接一个话题")) multiRule else l).mkString("\n")
+        else s"$baseRules\n$multiRule"
+      }
     val searchRule =
       if (webSearch)
         "\n- 需要最新事实时可以搜索；搜完也要短说，不要贴长链接或列点"
@@ -184,14 +196,52 @@ object ChatPromptBuilder {
     val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
     val who = speakerOf(current, botSelfId)
     val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    val multiBlock = multiLineInstruction
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map(s => s"\n\n$s")
+      .getOrElse("")
     val user =
       s"""${when}下面是最近的聊天（每行都是「谁：说了什么」）：
          |$dialogue
          |
-         |$who：$justSaid
+         |$who：$justSaid$multiBlock
          |现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }
+
+  /** 为预算获批的候选线组装生成指引；单线在最新处不加冗余格式要求。 */
+  def buildApprovedLinesInstruction(
+    approved: List[ReplyBudgetEnforcer.ApprovedLine],
+    lightMaxChars: Int,
+    deepMaxChars: Int,
+  ): String =
+    approved match {
+      case Nil => ""
+      case single :: Nil =>
+        val line = single.line
+        val focusNote =
+          if (line.isLatest) ""
+          else
+            s"你要接的是前面「${line.speakers.mkString("、")}」聊的那条（[${line.id}] ${line.summaryLine}），顺着这一条说即可。"
+        val lightNote =
+          if (single.action == ReplyBudgetEnforcer.LineAction.Light)
+            s"这句只做点一下的极短反应，1 句话不超过 ${lightMaxChars} 字，不要展开。"
+          else ""
+        Seq(focusNote, lightNote).filter(_.nonEmpty).mkString("\n")
+      case many =>
+        val items = many.map { item =>
+          val tag = item.action match {
+            case ReplyBudgetEnforcer.LineAction.Light =>
+              s"点一下：1 句极短反应/吐槽（不超过 ${lightMaxChars} 字，不展开）"
+            case _ =>
+              s"深追：顺着接话 1～2 句（不超过 ${deepMaxChars} 字）"
+          }
+          s"- [${item.line.id}]（${item.line.summaryLine}）→ $tag"
+        }
+        s"""按下面清单分别写要说的话（严格以「[L编号] 内容」逐行输出，不要漏掉编号，也不要把几件事混成一段总结）：
+           |${items.mkString("\n")}""".stripMargin
+    }
 
   private def optionalBlock(title: String, body: String): String = {
     val text = Option(body).map(_.trim).filter(_.nonEmpty)

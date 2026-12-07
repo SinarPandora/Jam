@@ -95,6 +95,17 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    immediate_on_private = false
         |    immediate_on_at = false
         |    debounce_ms = 800
+        |    short_immediate_wait_ms = 400
+        |    immediate_on_quote_bot = false
+        |    interjection_budget_enabled = false
+        |    interjection_debounce_ms = 900
+        |    interjection_max_wait_ms = 3000
+        |    interjection_max_pending_msgs = 7
+        |    judge_max_lines = 3
+        |    max_deep_lines = 1
+        |    max_light_lines = 1
+        |    light_reply_max_chars = 24
+        |    quote_reply_when_interleaved = false
         |  }
         |  style {
         |    use_expression = false
@@ -235,6 +246,17 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.immediateOnPrivate shouldBe false
     cfg.immediateOnAt shouldBe false
     cfg.debounceMs shouldBe 800
+    cfg.shortImmediateWaitMs shouldBe 400L
+    cfg.immediateOnQuoteBot shouldBe false
+    cfg.interjectionBudgetEnabled shouldBe false
+    cfg.interjectionDebounceMs shouldBe 900L
+    cfg.interjectionMaxWaitMs shouldBe 3000L
+    cfg.interjectionMaxPendingMsgs shouldBe 7
+    cfg.judgeMaxLines shouldBe 3
+    cfg.maxDeepLines shouldBe 1
+    cfg.maxLightLines shouldBe 1
+    cfg.lightReplyMaxChars shouldBe 24
+    cfg.quoteReplyWhenInterleaved shouldBe false
 
     cfg.useExpression shouldBe false
     cfg.expressionSampleSize shouldBe 5
