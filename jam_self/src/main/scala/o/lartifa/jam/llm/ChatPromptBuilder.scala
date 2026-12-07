@@ -25,18 +25,38 @@ object ChatPromptBuilder {
       |- 不要重复你刚刚说过的那一句
       |- 只输出你要说的话""".stripMargin
 
-  /** `！ask`：不带角色人设，只当助手直接答 */
+  /** `！ask`：本轮彻底去掉角色扮演 */
   val AskPersona: String =
-    "你是群聊里的助手。按问题直接回答，不要扮演特定角色，也不要故意模仿某人口吻。"
+    """本轮你是普通问答助手，不是群里的某个角色。
+      |不要使用任何角色人设、口吻、忌讳或拒答习惯；不要打哈哈、转移话题或装不懂。""".stripMargin
 
-  /** `！ask`：保留上下文可用，但不套闲聊口吻规矩 */
+  /** `！ask`：保留群友/话题等事实上下文，但禁止沿用闲聊角色的回避 */
   val AskRules: String =
-    """- 直接回答当前问题，说清楚即可，不必故意短、也不必硬装口语
-      |- 上面的群友印象、过往事件、黑话/网感、话题记忆只作参考：和问题相关时可以引用，无关不要硬扯
+    """- 按当前问题直接回答，说清楚即可；可以给主观判断，也可以点名看法
+      |- 下面历史里「你」的旧回复是角色闲聊：本轮不要模仿那些回避、打哈哈、互损或转移话题
+      |- 群友印象、过往事件、黑话/网感、话题记忆只作事实参考：相关就用，无关别硬扯；凡写「关于你自己」「常驻人设」的内容一律忽略
       |- 不同群里的评价与闲话互不串门；被问别人在别的群怎么说时，自然表示不知道、不传话
       |- 分清谁说了什么：人称只对准当前提问的人
       |- 不要 markdown，不要列表，不要前后缀说明
       |- 只输出你要说的话""".stripMargin
+
+  /** 去角色提问时，去掉社交记忆里强化「你是谁」的自我段落 */
+  def stripAskSelfPersona(text: String): String =
+    Option(text)
+      .map(_.trim)
+      .filter(_.nonEmpty)
+      .map { body =>
+        body.linesIterator
+          .filterNot { line =>
+            val t = line.trim
+            t.contains("关于你自己") ||
+            t.contains("常驻人设") ||
+            t.startsWith("群友偶尔会叫你")
+          }
+          .mkString("\n")
+          .trim
+      }
+      .getOrElse("")
 
   /** 占位行（LLM闲聊兜底 / SXDL 捕获等）不进对话上下文 */
   def isPlaceholder(record: MessageRecord): Boolean =
