@@ -56,6 +56,24 @@ object QMessageListener {
     }
   }
 
+  /**
+   * 公开 bang 指令：只展开入库，然后跑指令后续（不再进 SXDL / 闲聊）。
+   */
+  def recordAndThen(
+    eventMessage: ChatMessage,
+    afterRecord: ChatMessage => Task[Unit],
+  ): Task[Unit] = {
+    if (JamContext.initLock.get() || !isAllowed(eventMessage)) {
+      ZIO.unit
+    } else {
+      for {
+        expanded <- ForwardMessageExpand.expandIfNeeded(eventMessage)
+        recorded <- recordMessage(expanded)
+        _ <- if (recorded) afterRecord(expanded) else ZIO.unit
+      } yield ()
+    }
+  }
+
   def processMessage(eventMessage: ChatMessage): Task[Unit] =
     if (!willResponse()) ZIO.unit
     else {

@@ -25,6 +25,19 @@ object ChatPromptBuilder {
       |- 不要重复你刚刚说过的那一句
       |- 只输出你要说的话""".stripMargin
 
+  /** `！ask`：不带角色人设，只当助手直接答 */
+  val AskPersona: String =
+    "你是群聊里的助手。按问题直接回答，不要扮演特定角色，也不要故意模仿某人口吻。"
+
+  /** `！ask`：保留上下文可用，但不套闲聊口吻规矩 */
+  val AskRules: String =
+    """- 直接回答当前问题，说清楚即可，不必故意短、也不必硬装口语
+      |- 上面的群友印象、过往事件、黑话/网感、话题记忆只作参考：和问题相关时可以引用，无关不要硬扯
+      |- 不同群里的评价与闲话互不串门；被问别人在别的群怎么说时，自然表示不知道、不传话
+      |- 分清谁说了什么：人称只对准当前提问的人
+      |- 不要 markdown，不要列表，不要前后缀说明
+      |- 只输出你要说的话""".stripMargin
+
   /** 占位行（LLM闲聊兜底 / SXDL 捕获等）不进对话上下文 */
   def isPlaceholder(record: MessageRecord): Boolean =
     record.messageId == -1L ||

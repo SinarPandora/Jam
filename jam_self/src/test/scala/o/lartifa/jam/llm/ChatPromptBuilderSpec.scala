@@ -243,6 +243,33 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.system should include("不要照抄")
   }
 
+  it should "keep group context but drop persona style when using ask rules" in {
+    val built = ChatPromptBuilder.build(
+      persona = ChatPromptBuilder.AskPersona,
+      history = Seq(record(1, 10002L, "那事我记得", senderName = "真葱")),
+      current = current("酱香饼是什么梗"),
+      botSelfId = 90001L,
+      personNote = Some("爱吃酱香饼"),
+      eventMemory = "1. 聊过酱香饼",
+      jargonHints = "酱香饼：群梗",
+      netSenseMemory = Some("酱香饼 ≈ 群内老梗"),
+      personaFacts = "",
+      expressionHabits = "",
+      preferenceMemory = None,
+      replyRules = ChatPromptBuilder.AskRules,
+    )
+    built.system should include(ChatPromptBuilder.AskPersona)
+    built.system should include("直接回答当前问题")
+    built.system should include("爱吃酱香饼")
+    built.system should include("聊过酱香饼")
+    built.system should include("群内老梗")
+    built.system should not include "角色设定细节"
+    built.system should not include "你可以参考这些说话习惯"
+    built.system should not include "个人偏好"
+    built.system should not include "常驻人设"
+    built.system should not include "用日常口语回复"
+  }
+
   it should "frame person note and event memory as quiet background and allow custom replyRules" in {
     val defaultBuilt = ChatPromptBuilder.build(
       persona = "人设A",

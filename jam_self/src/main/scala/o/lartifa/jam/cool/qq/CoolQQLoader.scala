@@ -49,6 +49,9 @@ object CoolQQLoader {
    * 重载监护人指令
    */
   def reloadMasterCommands(): Unit = {
-    MasterCommandShell.register(MasterCommands.commands)
+    MasterCommandShell.register(
+      MasterCommands.commands,
+      publicCommands = MasterCommands.publicCommands,
+    )
   }
 }
