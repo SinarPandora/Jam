@@ -283,4 +283,26 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     collapsed.head.message shouldBe "投资酱香饼 / 我投我投 / 这个我熟得很"
     collapsed(1).message shouldBe "艾尔菲斯投资一下酱香饼"
   }
+
+  it should "replace single-topic rule cleanly in multiLineMode and build approved line instruction" in {
+    import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
+    val l1 = TopicLineGrouper.CandidateLine("L1", 10L, 1L, List("甲"), List("甲：昨晚加班"), false, false, false, 1, 1L)
+    val l2 = TopicLineGrouper.CandidateLine("L2", 20L, 2L, List("乙"), List("乙：午饭吃啥"), true, false, true, 1, 2L)
+    val approved = List(ApprovedLine(l1, LineAction.Light), ApprovedLine(l2, LineAction.Deep(false)))
+    val instr = ChatPromptBuilder.buildApprovedLinesInstruction(approved, lightMaxChars = 32, deepMaxChars = 60)
+
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("午饭吃啥"),
+      botSelfId = 90001L,
+      replyRules = "- 平常一次只接一个话题\n- 只输出你要说的话",
+      multiLineInstruction = Some(instr),
+      multiLineMode = true,
+    )
+    built.system should include("各自独立短回，不要把几件事混成一段总结")
+    built.system should not include "平常- 本次要同时"
+    built.user should include("[L1]")
+    built.user should include("[L2]")
+  }
 }

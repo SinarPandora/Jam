@@ -467,4 +467,68 @@ object ReplyBubbles {
     buf.clear()
     if (t.nonEmpty) out += t
   }
+
+  private val MultiLineTagRegex = """(?i)^\s*\[?(L\d+)\]?\s*[:：]?\s*(.+)$""".r
+
+  /**
+   * 按 `[L编号]` 拆出模型为各获批线写的回复。
+   * 仅保留在获批清单内的编号，按原先后顺序返回；
+   * 若模型未按编号分段输出，只把正文归属到优先级最高的那 1 条线，避免错乱刷屏。
+   */
+  def parseMultiLineOutput(
+    raw: String,
+    approved: List[ReplyBudgetEnforcer.ApprovedLine],
+  ): List[(ReplyBudgetEnforcer.ApprovedLine, String)] = {
+    if (approved.isEmpty) Nil
+    else {
+      val cleaned = stripThinking(raw)
+      if (cleaned.isEmpty) Nil
+      else {
+        val byId = approved.map(a => a.line.id.toUpperCase -> a).toMap
+        val collected = scala.collection.mutable.Map.empty[String, StringBuilder]
+        var activeId: Option[String] = None
+
+        cleaned.linesIterator.foreach { rawLine =>
+          val line = rawLine.trim
+          if (line.nonEmpty) {
+            line match {
+              case MultiLineTagRegex(rawId, body) =>
+                val normId = rawId.toUpperCase
+                if (byId.contains(normId)) {
+                  activeId = Some(normId)
+                  val b = collected.getOrElseUpdate(normId, new StringBuilder)
+                  if (b.nonEmpty) b.append('\n')
+                  b.append(body.trim)
+                } else {
+                  activeId = None
+                }
+              case other =>
+                activeId.foreach { id =>
+                  val b = collected.getOrElseUpdate(id, new StringBuilder)
+                  if (b.nonEmpty) b.append('\n')
+                  b.append(other)
+                }
+            }
+          }
+        }
+
+        val matched = approved.flatMap { item =>
+          collected
+            .get(item.line.id.toUpperCase)
+            .map(_.toString.trim)
+            .filter(_.nonEmpty)
+            .map(text => item -> text)
+        }
+
+        if (matched.nonEmpty) matched
+        else {
+          val primary =
+            approved
+              .find(_.action.isInstanceOf[ReplyBudgetEnforcer.LineAction.Deep])
+              .getOrElse(approved.head)
+          List(primary -> cleaned)
+        }
+      }
+    }
+  }
 }

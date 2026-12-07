@@ -116,4 +116,27 @@ class ReplyBubblesSpec extends AnyFlatSpec with Matchers {
     ReplyBubbles.stripTrailingPunctuation("……") shouldBe "……"
     ReplyBubbles.stripTrailingPunctuation("   ") shouldBe ""
   }
+
+  "ReplyBubbles.parseMultiLineOutput" should "split by line tags and ignore unapproved ids" in {
+    import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
+    val l1 = TopicLineGrouper.CandidateLine("L1", 10L, 1L, List("甲"), List("甲：早"), false, false, false, 1, 1L)
+    val l2 = TopicLineGrouper.CandidateLine("L2", 20L, 2L, List("乙"), List("乙：中午吃啥"), true, false, true, 1, 2L)
+    val approved = List(ApprovedLine(l1, LineAction.Light), ApprovedLine(l2, LineAction.Deep(false)))
+
+    val parsed = ReplyBubbles.parseMultiLineOutput(
+      """[L1] 早呀
+        |[L3] 不在获批清单里
+        |[L2] 吃炒河粉吧
+        |加个蛋更好""".stripMargin,
+      approved,
+    )
+    parsed shouldBe List(
+      approved(0) -> "早呀",
+      approved(1) -> "吃炒河粉吧\n加个蛋更好",
+    )
+
+    // 未按标签输出时仅归属给优先级最高的 1 条线
+    val fallback = ReplyBubbles.parseMultiLineOutput("直接只说了一段", approved)
+    fallback shouldBe List(approved(1) -> "直接只说了一段")
+  }
 }

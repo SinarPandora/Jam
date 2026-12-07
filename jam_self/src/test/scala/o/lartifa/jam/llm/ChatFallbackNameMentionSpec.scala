@@ -236,6 +236,49 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       memoryEngine = "mai_bot",
     )
 
+  it should "mark quote-bot messages as Direct and leave quote-other or free questions as None" in {
+    val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
+    val botQuote = o.lartifa.jam.database.MessageRecord(
+      id = 1L,
+      message = "昨晚没睡好",
+      messageId = 777L,
+      messageType = "group",
+      postType = "message",
+      senderId = 90001L,
+      selfId = 90001L,
+      timestamp = java.time.LocalDateTime.now(),
+    )
+    val otherQuote = botQuote.copy(messageId = 778L, senderId = 55555L, message = "艾尔菲斯怎么看")
+
+    ChatFallbackService.classifyImmediateTrigger(
+      stubPrivate("[CQ:reply,id=777] 真假", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+      Seq(botQuote),
+    ) shouldBe ChatFallbackService.ImmediateKind.Direct
+
+    ChatFallbackService.classifyImmediateTrigger(
+      stubPrivate("[CQ:reply,id=778] 你说得对", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+      Seq(otherQuote),
+    ) shouldBe ChatFallbackService.ImmediateKind.None
+
+    ChatFallbackService.classifyImmediateTrigger(
+      stubPrivate("[CQ:reply,id=777][CQ:at,qq=55555] 你看她说啥", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+      Seq(botQuote),
+    ) shouldBe ChatFallbackService.ImmediateKind.None
+
+    ChatFallbackService.classifyImmediateTrigger(
+      stubPrivate("今天中午吃啥？为什么没人说话？", selfId = 90001L),
+      cfg,
+      "艾尔菲斯",
+      Nil,
+    ) shouldBe ChatFallbackService.ImmediateKind.None
+  }
+
   private def stubPrivate(text: String, selfId: Long): o.lartifa.jam.onebot.domain.PrivateMessage = {
     import o.lartifa.jam.common.util.GlobalConstant.MessageType
     import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}

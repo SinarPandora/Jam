@@ -136,4 +136,40 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     val threeTurns = Seq(botRow(3, 10, "c"), botRow(2, 90, "b"), botRow(1, 170, "a"))
     ReplyJudge.burstLine(threeTurns, 90001L) should include("连插了好几轮")
   }
+
+  "ReplyJudge.parseLines" should "parse line-by-line and JSON multi-line verdicts and fall back safely" in {
+    import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
+    val ids = List("L1", "L2", "L3", "L4")
+    val parsed = ReplyJudge.parseLines(
+      """L1: 点一下
+        |- L2: 深追(想)
+        |L3：深追
+        |L4: 不回""".stripMargin,
+      ids,
+    )
+    parsed shouldBe Map(
+      "L1" -> LineAction.Light,
+      "L2" -> LineAction.Deep(think = true),
+      "L3" -> LineAction.Deep(think = false),
+      "L4" -> LineAction.Skip,
+    )
+
+    val fromJson = ReplyJudge.parseLines(
+      """{"lines":[{"id":"L1","action":"深追","think":true},{"id":"L2","action":"点一下"},{"id":"L3","action":"不回"}]}""",
+      List("L1", "L2", "L3"),
+    )
+    fromJson shouldBe Map(
+      "L1" -> LineAction.Deep(think = true),
+      "L2" -> LineAction.Light,
+      "L3" -> LineAction.Skip,
+    )
+
+    // 单线旧格式单字兼容
+    ReplyJudge.parseLines("想", List("L1")) shouldBe Map("L1" -> LineAction.Deep(think = true))
+    ReplyJudge.parseLines("回", List("L1")) shouldBe Map("L1" -> LineAction.Deep(think = false))
+    ReplyJudge.parseLines("不回", List("L1")) shouldBe Map("L1" -> LineAction.Skip)
+
+    // 多线时乱码返回空映射（由调用方当全不回）
+    ReplyJudge.parseLines("嗯嗯好的", List("L1", "L2")) shouldBe Map.empty
+  }
 }
