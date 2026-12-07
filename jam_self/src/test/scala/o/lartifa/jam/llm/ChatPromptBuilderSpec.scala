@@ -258,16 +258,30 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       preferenceMemory = None,
       replyRules = ChatPromptBuilder.AskRules,
     )
-    built.system should include(ChatPromptBuilder.AskPersona)
-    built.system should include("直接回答当前问题")
+    built.system should include("普通问答助手")
+    built.system should include("按当前问题直接回答")
+    built.system should include("不要模仿那些回避")
     built.system should include("爱吃酱香饼")
     built.system should include("聊过酱香饼")
     built.system should include("群内老梗")
     built.system should not include "角色设定细节"
     built.system should not include "你可以参考这些说话习惯"
     built.system should not include "个人偏好"
-    built.system should not include "常驻人设"
     built.system should not include "用日常口语回复"
+  }
+
+  "ChatPromptBuilder.stripAskSelfPersona" should "drop self-persona lines but keep peer facts" in {
+    val raw =
+      """当前说话人：真葱（熟人）
+        |关于你自己（群聊新记下的关系/外号/经历，不覆盖常驻人设）：群友偶尔会叫你：花匠；不爱被点名
+        |在场/刚提到的人：
+        |- 大菜狗""".stripMargin
+    val cleaned = ChatPromptBuilder.stripAskSelfPersona(raw)
+    cleaned should include("真葱")
+    cleaned should include("大菜狗")
+    cleaned should not include "关于你自己"
+    cleaned should not include "常驻人设"
+    cleaned should not include "群友偶尔会叫你"
   }
 
   it should "frame person note and event memory as quiet background and allow custom replyRules" in {

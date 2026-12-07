@@ -1279,9 +1279,16 @@ class ChatFallbackService(
         currentText = justSaid,
         history = hist,
       )
-      note <-
+      noteRaw <-
         if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
         else personNoteLookup(chat.chatType, event.senderId)
+      note =
+        if (!omitPersonaAndStyle) noteRaw
+        else
+          noteRaw
+            .map(ChatPromptBuilder.stripAskSelfPersona)
+            .map(_.trim)
+            .filter(_.nonEmpty)
       eventMem = bits.eventMemory
       expr <-
         if (omitPersonaAndStyle) ZIO.succeed("")
@@ -1358,7 +1365,10 @@ class ChatFallbackService(
         val base =
           if (deepThink && !omitPersonaAndStyle) prompt.user + ChatFallbackService.DeepThinkUserHint
           else prompt.user
-        if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
+        val withStall = if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
+        if (omitPersonaAndStyle)
+          withStall + ChatFallbackService.AskPlainUserHint
+        else withStall
       }
       richReply = immediateTrigger || shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
@@ -1975,6 +1985,11 @@ object ChatFallbackService {
       |先分清是谁在问什么。这轮可以在心里认真想，但说出来仍要像系统人设和回复风格里的你：短、口语、一次只接一个话题。
       |不要写成说明文或设定说明书；不要辩解自己是不是某个模型；群友对人设的评论可以嘴硬接梗，不要改写你是谁。
       |不要写出思考过程。""".stripMargin
+
+  /** `！ask`：钉在 user 末尾，压过历史里的角色回避。 */
+  val AskPlainUserHint: String =
+    """
+      |（系统：本轮是去角色提问。直接回答上面这个问题，不要用人设口吻，也不要回避。）""".stripMargin
 
   /** 剥掉思考标记后，按普通闲聊同样的字数与呼吸切分发出。 */
   def formatDeepThinkReply(
