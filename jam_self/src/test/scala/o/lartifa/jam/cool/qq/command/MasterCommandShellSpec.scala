@@ -60,9 +60,9 @@ class MasterCommandShellSpec extends AnyFlatSpec with Matchers with BeforeAndAft
 
   "MasterCommandShell.handleZIO" should "no-op when not a registered command" in {
     MasterCommandShell.register(Nil)
-    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("!unknown")))
-    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("plain text")))
-    JamContext.runZIO(MasterCommandShell.handleZIO(privateMsg("ping")))
+    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("!unknown"))) shouldBe MasterCommandShell.Continue
+    JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("plain text"))) shouldBe MasterCommandShell.Continue
+    JamContext.runZIO(MasterCommandShell.handleZIO(privateMsg("ping"))) shouldBe MasterCommandShell.Continue
     lastGroup.get() shouldBe None
     lastPrivate.get() shouldBe None
   }

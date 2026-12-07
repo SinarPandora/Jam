@@ -2,7 +2,7 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.GlobalConstant
-import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
+import o.lartifa.jam.cool.qq.command.base.{MasterEverywhereCommand, PublicEverywhereCommand}
 import o.lartifa.jam.cool.qq.listener.BanList
 import o.lartifa.jam.engine.JamLoader
 import o.lartifa.jam.model.tasks.{GoASleep, WakeUp}
@@ -32,6 +32,9 @@ object MasterCommands {
     WakeUpNow, GoASleepNow, ShowRawMessage, BanChat, AllowChat, ShowBanList,
     EnableNXJL, DisableNXJL
   ) ++ LlmMasterCommands.commands ++ JamPluginLoader.loadedComponents.masterCommands
+
+  /** 群友可用的 bang 指令（不查主人名单） */
+  def publicCommands: List[PublicEverywhereCommand] = LlmPublicCommands.commands
 
   private object Ping extends MasterEverywhereCommand("ping", "在吗") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =

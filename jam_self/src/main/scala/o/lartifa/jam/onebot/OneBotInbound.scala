@@ -43,7 +43,14 @@ object OneBotInbound {
       case Some(chat) =>
         // 快速返回 204：每条消息独立 Fiber
         JamContext.forkDaemonZIO {
-          (MasterCommandShell.handleZIO(chat) *> messageHandler(chat)).catchAll { err =>
+          (MasterCommandShell.handleZIO(chat).flatMap {
+            case MasterCommandShell.Continue =>
+              messageHandler(chat)
+            case MasterCommandShell.Consume(immediateReply, afterRecord) =>
+              ZIO.attempt {
+                if (immediateReply.nonEmpty) chat.respond(immediateReply)
+              } *> QMessageListener.recordAndThen(chat, afterRecord)
+          }).catchAll { err =>
             ZIO.logErrorCause("消息热路径执行失败", Cause.fail(err))
           }
         }

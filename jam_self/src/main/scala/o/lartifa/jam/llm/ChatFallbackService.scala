@@ -65,6 +65,43 @@ class ChatFallbackService(
     onAfterThink = pending => scheduleRerunAfterThink(pending),
   )
 
+  /**
+   * `！ask`：走与普通闲聊同一套上下文装配与发送管线，但不带人设与回复风格。
+   * 不改插话预算；命中公开指令时消息管线已被吞掉，不会再进 maybeReply。
+   */
+  def replyAsk(event: ChatMessage, question: String): Task[Unit] = {
+    val c = cfg()
+    val q = Option(question).map(_.trim).getOrElse("")
+    if (!c.enabled || c.apiKey.isBlank || q.isEmpty) ZIO.unit
+    else {
+      val chat = ChatInfo(event)
+      if (!sessionAllowed(chat)) ZIO.unit
+      else {
+        val chatKey = chat.serialize
+        coordinator.beginImmediate(chatKey).flatMap { token =>
+          coordinator
+            .runWithRelease(chatKey, Some(token)) { handoff =>
+              runReply(
+                event,
+                c,
+                sxdlReference = "",
+                turnText = Some(q),
+                pace = false,
+                replyToken = Some(token),
+                handoff = Some(handoff),
+                deepThink = false,
+                immediateTrigger = true,
+                omitPersonaAndStyle = true,
+              )
+            }
+            .catchAllCause { cause =>
+              ZIO.succeed(logWarning(s"！ask 回复失败：${cause.prettyPrint.take(800)}"))
+            }
+        }
+      }
+    }
+  }
+
   def maybeReply(event: ChatMessage): Task[Unit] = {
     val c = cfg()
     if (!c.enabled) ZIO.unit
@@ -1201,10 +1238,14 @@ class ChatFallbackService(
     markLull: Boolean = false,
     deepThink: Boolean = false,
     immediateTrigger: Boolean = false,
+    omitPersonaAndStyle: Boolean = false,
   ): Task[Unit] = {
     val chat = ChatInfo(event)
     val rawCurrent = turnText.getOrElse(Option(event.message).getOrElse(""))
-    val placeholder = if (sxdlReference.nonEmpty) "SXDL改写" else "LLM闲聊兜底"
+    val placeholder =
+      if (omitPersonaAndStyle) "！ask提问"
+      else if (sxdlReference.nonEmpty) "SXDL改写"
+      else "LLM闲聊兜底"
     // 有明确引用时，看图只带本轮（展开后已含引用里的图），不把旁边无关历史图塞进去
     val replyScopedVision =
       ReplyExpand.containsReply(Option(event.message).getOrElse("")) ||
@@ -1242,12 +1283,17 @@ class ChatFallbackService(
         if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
         else personNoteLookup(chat.chatType, event.senderId)
       eventMem = bits.eventMemory
-      expr <- loadExpressionHabits(chat, currentText, c)
-      facts <- loadPersonaFacts(
-        currentText,
-        c,
-        recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
-      )
+      expr <-
+        if (omitPersonaAndStyle) ZIO.succeed("")
+        else loadExpressionHabits(chat, currentText, c)
+      facts <-
+        if (omitPersonaAndStyle) ZIO.succeed("")
+        else
+          loadPersonaFacts(
+            currentText,
+            c,
+            recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
+          )
       // topic_card + 网感开启时改走 MemoryPromptBits.netSenseMemory，停掉旧黑话双通道
       jargon <-
         if (usesComNetSense(c)) ZIO.succeed("")
@@ -1276,7 +1322,9 @@ class ChatFallbackService(
         )
       hasVision = images.nonEmpty
       prompt = ChatPromptBuilder.build(
-        persona = c.persona,
+        persona =
+          if (omitPersonaAndStyle) ChatPromptBuilder.AskPersona
+          else c.persona,
         history = hist,
         current = event,
         botSelfId = event.selfId,
@@ -1287,29 +1335,34 @@ class ChatFallbackService(
         focusContext = focus,
         eventMemory = eventMem,
         eventHeaderOverride = bits.eventHeaderOverride,
-        recapMode = bits.isRecap,
+        recapMode = bits.isRecap && !omitPersonaAndStyle,
         personaFacts = facts,
-        preferenceMemory = bits.preferenceMemory,
-        preferenceHeaderOverride = bits.preferenceHeaderOverride,
+        preferenceMemory = if (omitPersonaAndStyle) None else bits.preferenceMemory,
+        preferenceHeaderOverride =
+          if (omitPersonaAndStyle) None else bits.preferenceHeaderOverride,
         netSenseMemory = bits.netSenseMemory,
         netSenseHeaderOverride = bits.netSenseHeaderOverride,
         webSearch = searchOn,
         vision = hasVision,
         currentTextOverride = Some(justSaid),
-        sxdlReference = sxdlReference,
+        sxdlReference = if (omitPersonaAndStyle) "" else sxdlReference,
         redactHistoryImages = visionOn,
-        replyRules = c.replyRulesPrompt,
+        replyRules =
+          if (omitPersonaAndStyle) ChatPromptBuilder.AskRules
+          else c.replyRulesPrompt,
       )
-      stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
+      stallHard =
+        if (omitPersonaAndStyle) ""
+        else TopicStallTracker.shared.replyHardHint(chat.serialize)
       user = {
         val base =
-          if (deepThink) prompt.user + ChatFallbackService.DeepThinkUserHint
+          if (deepThink && !omitPersonaAndStyle) prompt.user + ChatFallbackService.DeepThinkUserHint
           else prompt.user
         if (stallHard.isEmpty) base else s"$base\n\n$stallHard"
       }
       richReply = immediateTrigger || shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
-        if (deepThink) c.reflectMaxTokens
+        if (deepThink && !omitPersonaAndStyle) c.reflectMaxTokens
         else
           ChatFallbackService.tokenBudget(
             c,
@@ -1320,7 +1373,7 @@ class ChatFallbackService(
         bits.recapMaxTokens.map(n => math.max(baseTokenBudget, n)).getOrElse(baseTokenBudget)
       // 思考档生成可以长，说出来仍按富文本字数上限收，避免说明文刷屏（大白饭问题）
       baseCharBudget =
-        if (deepThink || richReply || searchOn) c.maxCharsRich
+        if (deepThink || richReply || searchOn || omitPersonaAndStyle) c.maxCharsRich
         else c.maxChars
       charBudget =
         bits.recapMaxChars.map(n => math.max(baseCharBudget, n)).getOrElse(baseCharBudget)
@@ -1331,11 +1384,11 @@ class ChatFallbackService(
         webSearch = searchOn,
         images = images.map(_.dataUrl),
         imageDetail = c.visionDetail,
-        deepThink = deepThink,
+        deepThink = deepThink && !omitPersonaAndStyle,
       )
-      maxLines = if (bits.isRecap) 12 else 4
+      maxLines = if (bits.isRecap && !omitPersonaAndStyle) 12 else if (omitPersonaAndStyle) 8 else 4
       parts =
-        if (deepThink)
+        if (deepThink && !omitPersonaAndStyle)
           ChatFallbackService.formatDeepThinkReply(
             reply,
             charBudget,
@@ -1349,11 +1402,11 @@ class ChatFallbackService(
             charBudget,
             c.splitReplyInTwo,
             maxLines = maxLines,
-            softJunkGuard = c.softJunkGuard,
+            softJunkGuard = if (omitPersonaAndStyle) false else c.softJunkGuard,
           )
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
-      emoji <- pickEmoji(cleaned, c)
+      emoji <- if (omitPersonaAndStyle) ZIO.succeed(None) else pickEmoji(cleaned, c)
       firstDelay =
         if (parts.isEmpty) 0L
         else if (pace && !immediateTrigger && !shouldReplyImmediately(event, c))
@@ -1379,7 +1432,7 @@ class ChatFallbackService(
               c = c,
               replyToken = replyToken,
               markLull = markLull,
-              deepThink = deepThink,
+              deepThink = deepThink && !omitPersonaAndStyle,
             )
           }
     } yield ()

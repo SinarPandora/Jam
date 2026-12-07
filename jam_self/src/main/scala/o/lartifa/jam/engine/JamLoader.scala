@@ -98,7 +98,10 @@ object JamLoader {
       o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
       runBootTasks()
       o.lartifa.jam.onebot.OneBotInbound.resetMessageHandler()
-      o.lartifa.jam.cool.qq.command.MasterCommandShell.register(MasterCommands.commands)
+      o.lartifa.jam.cool.qq.command.MasterCommandShell.register(
+        MasterCommands.commands,
+        publicCommands = MasterCommands.publicCommands,
+      )
       Runtime.getRuntime.addShutdownHook(shutdownHookThread)
     }
 
