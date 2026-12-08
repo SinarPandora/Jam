@@ -19,10 +19,16 @@ import scala.util.{Failure, Try}
  */
 object ChatCurrentImages {
 
-  final case class VisionImage(dataUrl: String, mime: String, bytes: Int, side: Int)
+  final case class VisionImage(
+    dataUrl: String,
+    mime: String,
+    bytes: Int,
+    side: Int,
+    speaker: String = "",
+  )
 
-  /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None。 */
-  private[llm] final case class ImageRef(url: String, fileSize: Option[Long])
+  /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None；speaker 为空表示无归属。 */
+  private[llm] final case class ImageRef(url: String, fileSize: Option[Long], speaker: String = "")
 
   /** 默认下载硬顶 20MiB，防止巨图拖垮闲聊线程。 */
   val DefaultDownloadMaxBytes: Int = 20 * 1024 * 1024
@@ -72,13 +78,41 @@ object ChatCurrentImages {
     maxCount: Int,
     downloadMaxBytes: Int = DefaultDownloadMaxBytes,
     mozJpegPath: String = "",
+  ): List[VisionImage] =
+    extractAllAttributed(
+      messages.map("" -> _),
+      maxBytes,
+      maxSide,
+      maxCount,
+      downloadMaxBytes,
+      mozJpegPath,
+      requireSpeaker = false,
+    )
+
+  /**
+   * 带说话人抽图：每条 `(说话人, 正文)`；无说话人的图默认不送（避免裸图）。
+   * 顺序仍是前面优先，表情不进队列。
+   */
+  def extractAllAttributed(
+    messages: Seq[(String, String)],
+    maxBytes: Int,
+    maxSide: Int,
+    maxCount: Int,
+    downloadMaxBytes: Int = DefaultDownloadMaxBytes,
+    mozJpegPath: String = "",
+    requireSpeaker: Boolean = true,
   ): List[VisionImage] = {
     if (maxCount <= 0) Nil
     else {
       val cjpeg = VisionMozJpeg.resolveCjpeg(mozJpegPath)
-      orderedImages(messages).iterator
+      orderedImagesAttributed(messages).iterator
+        .filter(ref => !requireSpeaker || ref.speaker.trim.nonEmpty)
         .filter(ref => acceptsDownloadSize(ref.fileSize, downloadMaxBytes))
-        .flatMap(ref => downloadAsVision(ref.url, maxBytes, maxSide, downloadMaxBytes, cjpeg))
+        .flatMap { ref =>
+          downloadAsVision(ref.url, maxBytes, maxSide, downloadMaxBytes, cjpeg).map(
+            _.copy(speaker = ref.speaker.trim),
+          )
+        }
         .take(maxCount)
         .toList
     }
@@ -89,14 +123,22 @@ object ChatCurrentImages {
     orderedImages(messages).map(_.url)
 
   /** 带上 CQ 里的 file_size。同一链接只留第一次出现的大小。表情图不进看图队列。 */
-  private[llm] def orderedImages(messages: Seq[String]): List[ImageRef] = {
+  private[llm] def orderedImages(messages: Seq[String]): List[ImageRef] =
+    orderedImagesAttributed(messages.map("" -> _))
+
+  /**
+   * 带说话人抽链接：同一 url 只留第一次；表情不进队列。
+   * speaker 空串表示这条没有归属。
+   */
+  private[llm] def orderedImagesAttributed(messages: Seq[(String, String)]): List[ImageRef] = {
     val seen = mutable.LinkedHashSet.empty[String]
     val out = List.newBuilder[ImageRef]
-    messages.foreach { message =>
+    messages.foreach { case (speaker, message) =>
+      val who = Option(speaker).map(_.trim).getOrElse("")
       tags(message).foreach { tag =>
         if (!tag.sticker) {
           tag.url.foreach { url =>
-            if (seen.add(url)) out += ImageRef(url, tag.fileSize)
+            if (seen.add(url)) out += ImageRef(url, tag.fileSize, who)
           }
         }
       }

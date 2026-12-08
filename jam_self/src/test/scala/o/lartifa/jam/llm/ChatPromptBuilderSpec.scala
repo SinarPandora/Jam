@@ -152,6 +152,10 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     ChatPromptBuilder.DefaultRules should include("群名片长什么样不等于对方是谁")
   }
 
+  it should "forbid naming an image sender without dialogue or attribution evidence" in {
+    ChatPromptBuilder.DefaultRules should include("没在对话行或附图归属里看到某人发出该图/该梗，就不要说是谁发的")
+  }
+
   "ChatFallbackService.senderNameResolver" should "prefer preferred_name over history sender_name" in {
     val xizi = 814664044L
     val history = Seq(record(1, xizi, "嗨", senderName = "神父今天填坑了吗"))
@@ -239,6 +243,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       currentTextOverride = Some("[图片]看看"),
     )
     built.system should include("附带的图片请结合对方在说的事短评")
+    built.system should include("附图归属写了谁发的，没写到的人不要当成发图人")
     built.user should include("用户10001：[图片]看看")
     built.user should not include "CQ:image"
   }

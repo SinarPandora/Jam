@@ -106,6 +106,32 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     )
   }
 
+  "ChatCurrentImages.orderedImagesAttributed" should "attach speakers and skip stickers" in {
+    val photo = "[CQ:image,file=a.jpg,sub_type=0,url=https://example.com/a.jpg,file_size=100]"
+    val sticker =
+      "[CQ:image,summary=[动画表情],file=b.png,sub_type=1,url=https://example.com/b.png]"
+    ChatCurrentImages.orderedImagesAttributed(
+      Seq(
+        "葱葱" -> "评价一下",
+        "杯子" -> photo,
+        "习子" -> sticker,
+      ),
+    ) shouldBe List(
+      ChatCurrentImages.ImageRef("https://example.com/a.jpg", Some(100L), "杯子"),
+    )
+  }
+
+  "ChatCurrentImages.extractAllAttributed" should "drop unbound images when requireSpeaker is on" in {
+    val photo = "[CQ:image,file=a.jpg,sub_type=0,url=https://example.com/a.jpg]"
+    ChatCurrentImages.extractAllAttributed(
+      Seq("" -> photo),
+      maxBytes = 1024,
+      maxSide = 100,
+      maxCount = 3,
+      requireSpeaker = true,
+    ) shouldBe Nil
+  }
+
   "ChatCurrentImages.detectMime" should "prefer content-type then sniff magic" in {
     ChatCurrentImages.detectMime(Some("image/png"), Array()) shouldBe "image/png"
     ChatCurrentImages.detectMime(Some("image/jpeg"), Array()) shouldBe "image/jpeg"

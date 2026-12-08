@@ -79,7 +79,60 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       ChatFallbackService.ImmediateKind.Direct
   }
 
-  "ChatFallbackService.visionImageTexts" should "keep history images when there is no reply quote" in {
+  "ChatFallbackService.visionImageLines" should "keep history images when there is no reply quote" in {
+    val lines = ChatFallbackService.visionImageLines(
+      visionOn = true,
+      replyScoped = false,
+      currentSpeaker = "葱葱",
+      currentText = "评价一下",
+      history = Seq(
+        ChatFallbackService.VisionImageLine("杯子", "[CQ:image,file=a.jpg,url=https://x/a.jpg]"),
+        ChatFallbackService.VisionImageLine("习子", "入被炉"),
+      ),
+    )
+    lines.map(l => l.speaker -> l.text) shouldBe List(
+      "葱葱" -> "评价一下",
+      "杯子" -> "[CQ:image,file=a.jpg,url=https://x/a.jpg]",
+      "习子" -> "入被炉",
+    )
+  }
+
+  it should "only use the current turn when the user quoted a message" in {
+    ChatFallbackService.visionImageLines(
+      visionOn = true,
+      replyScoped = true,
+      currentSpeaker = "葱葱",
+      currentText = "[引用]花匠：梦到寿司\n评价一下",
+      history = Seq(
+        ChatFallbackService.VisionImageLine("杯子", "[CQ:image,file=a.jpg,url=https://x/a.jpg]"),
+      ),
+    ).map(_.text) shouldBe List("[引用]花匠：梦到寿司\n评价一下")
+  }
+
+  it should "return nothing when vision is off" in {
+    ChatFallbackService.visionImageLines(
+      visionOn = false,
+      replyScoped = false,
+      currentSpeaker = "葱葱",
+      currentText = "你好",
+      history = Seq(
+        ChatFallbackService.VisionImageLine("杯子", "[CQ:image,file=a.jpg,url=https://x/a.jpg]"),
+      ),
+    ) shouldBe Nil
+  }
+
+  "ChatFallbackService.formatVisionAttribution" should "list speakers in image order" in {
+    ChatFallbackService.formatVisionAttribution(Seq("杯子", "软泥")) shouldBe
+      """附图归属（与下方图片顺序一致）：
+        |1. 杯子发的图
+        |2. 软泥发的图""".stripMargin
+  }
+
+  it should "return empty when no speaker is bound" in {
+    ChatFallbackService.formatVisionAttribution(Seq("", "  ")) shouldBe ""
+  }
+
+  "ChatFallbackService.visionImageTexts" should "still expose plain text list for compatibility" in {
     ChatFallbackService.visionImageTexts(
       visionOn = true,
       replyScoped = false,
@@ -90,24 +143,6 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       "[CQ:image,file=a.jpg,url=https://x/a.jpg]",
       "入被炉",
     )
-  }
-
-  it should "only use the current turn when the user quoted a message" in {
-    ChatFallbackService.visionImageTexts(
-      visionOn = true,
-      replyScoped = true,
-      currentText = "[引用]花匠：梦到寿司\n评价一下",
-      historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]", "入被炉"),
-    ) shouldBe List("[引用]花匠：梦到寿司\n评价一下")
-  }
-
-  it should "return nothing when vision is off" in {
-    ChatFallbackService.visionImageTexts(
-      visionOn = false,
-      replyScoped = false,
-      currentText = "你好",
-      historyMessages = Seq("[CQ:image,file=a.jpg,url=https://x/a.jpg]"),
-    ) shouldBe Nil
   }
 
   "ChatFallbackService.formatPlainReply" should "clip to maxChars, split with breathing, and strip trailing punctuation" in {
