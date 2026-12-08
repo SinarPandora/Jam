@@ -99,7 +99,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "topic_card",
       burstMs = 0L,
       attentionMs = 0L,
       typingCharsPerSec = 1000.0,
@@ -453,7 +452,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     val cfg = baseCfg(socialEnabled = true).copy(
       autoDream = true,
       reflectApiKey = "sk-reflect",
-      memoryEngine = "topic_card",
     )
     val spyNotes = new PersonNotesPool(null) {
       override def collapseAllNearDuplicates(suppressTtlMs: Long): Task[Int] =

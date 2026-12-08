@@ -45,7 +45,6 @@ class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
        eventMemoryInjectLimit = 4,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
     ),
   )
 

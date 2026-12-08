@@ -111,7 +111,6 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 2,
-      memoryEngine = "mai_bot",
     )
     ChatFallbackService.tokenBudget(c, rich = false, webSearch = false) shouldBe 120
     ChatFallbackService.tokenBudget(c, rich = true, webSearch = false) shouldBe 320

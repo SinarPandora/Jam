@@ -39,7 +39,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDownloadMaxBytes shouldBe 20 * 1024 * 1024
     cfg.visionMozJpegPath shouldBe ""
     cfg.visionDetail shouldBe "low"
-    cfg.memoryEngine shouldBe "mai_bot"
+    cfg.replyGate.cooldownMs shouldBe 8000L
+    cfg.replyGate.maxRepliesPerMin shouldBe 4
     cfg.autoPersonMemory shouldBe true
     cfg.personMemoryPrompt should include("kind|内容")
     cfg.autoEventMemory shouldBe true
@@ -126,19 +127,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |    mozjpeg_path = "/opt/homebrew/opt/mozjpeg/bin/cjpeg"
         |  }
         |  memory {
-        |    engine = "topic_card"
-        |    mai_bot.gate { cooldown_ms = 5000, max_replies_per_min = 6 }
-        |    neuron {
-        |      context_size = 10
-        |      new_topic_min_score = 0.5
-        |      active_time_limit = 40
-        |      activation_keep = 5
-        |      temp_gc_limit = 80
-        |      wall_idle_ms = 600000
-        |      recall_top_k = 15
-        |      max_active = 4
-        |      gate { cooldown_ms = 3000, max_replies_per_min = 7 }
-        |    }
         |    topic_card {
         |      context_size = 14
         |      batch_size = 5
@@ -229,7 +217,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.maxChars shouldBe 45
     cfg.maxCharsRich shouldBe 220
     cfg.persona shouldBe "测试人设"
-    cfg.contextSize shouldBe 20
+    cfg.contextSize shouldBe 14
 
     cfg.replyJudgePrompt shouldBe "测试裁判"
     cfg.replyRulesPrompt shouldBe "测试规矩"
@@ -274,13 +262,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDownloadMaxBytes shouldBe 10485760
     cfg.visionMozJpegPath shouldBe "/opt/homebrew/opt/mozjpeg/bin/cjpeg"
 
-    cfg.memoryEngine shouldBe "topic_card"
-    cfg.maiBotGate.cooldownMs shouldBe 5000L
-    cfg.maiBotGate.maxRepliesPerMin shouldBe 6
-    cfg.neuron.contextSize shouldBe 10
-    cfg.neuron.newTopicMinScore shouldBe 0.5
-    cfg.neuronGate.cooldownMs shouldBe 3000L
-    cfg.neuronGate.maxRepliesPerMin shouldBe 7
     cfg.topicCard.contextSize shouldBe 14
     cfg.topicCard.batchSize shouldBe 5
     cfg.topicCard.batchIdleMs shouldBe 12000L
@@ -290,8 +271,8 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.recapMaxPromptChars shouldBe 2000
     cfg.topicCard.recapMaxTokens shouldBe 400
     cfg.topicCard.recapMaxChars shouldBe 500
-    cfg.topicCardGate.cooldownMs shouldBe 9000L
-    cfg.topicCardGate.maxRepliesPerMin shouldBe 5
+    cfg.replyGate.cooldownMs shouldBe 9000L
+    cfg.replyGate.maxRepliesPerMin shouldBe 5
     cfg.topicCard.social.enabled shouldBe true
     cfg.topicCard.social.maxPromptChars shouldBe 420
     cfg.topicCard.social.maxMentionedPeople shouldBe 2

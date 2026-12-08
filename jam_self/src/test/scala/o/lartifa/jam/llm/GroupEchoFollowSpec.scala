@@ -88,7 +88,6 @@ class GroupEchoFollowSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
       echoFollowEnabled = enabled,
       echoFollowMaxChars = maxChars,
       echoFollowMinHumans = minHumans,

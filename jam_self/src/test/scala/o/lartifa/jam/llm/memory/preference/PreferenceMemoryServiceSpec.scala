@@ -67,7 +67,6 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
       personSuppressTtlMs = 1000L,
       autoDream = false,
       dreamContextSize = 8,
-      memoryEngine = "topic_card",
       reflectApiKey = "sk-reflect",
       topicCard = TopicCardSettings(
         preference = PreferenceSettings(enabled = true, minSemanticScore = 0.55),

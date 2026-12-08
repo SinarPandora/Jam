@@ -426,15 +426,13 @@ object LlmMasterCommands {
         }
   }
 
-  private def usesComNetSense: Boolean = {
-    val c = LlmChatConfig.config
-    c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
-  }
+  private def usesComNetSense: Boolean =
+    LlmChatConfig.config.topicCard.netSense.enabled
 
   private object ListNetSense extends MasterEverywhereCommand("看词条") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (!usesComNetSense)
-        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+        ZIO.succeed("网感词条未开启，现在看不了")
       else
         NetSenseMemoryService.shared.listForMaster(ChatInfo(chat))
   }
@@ -442,7 +440,7 @@ object LlmMasterCommands {
   private object ReviseNetSense extends MasterEverywhereCommand("改词条") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (!usesComNetSense)
-        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+        ZIO.succeed("网感词条未开启，现在改不了")
       else if (args.sizeIs < 2)
         ZIO.succeed("请这样写：改词条 词 新释义；或 改词条 词 可信度 中|高|低|1-5 新释义")
       else {
@@ -467,7 +465,7 @@ object LlmMasterCommands {
   private object DeleteNetSense extends MasterEverywhereCommand("删词条") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (!usesComNetSense)
-        ZIO.succeed("网感词条只在 topic_card 引擎且开启 net_sense 时可用")
+        ZIO.succeed("网感词条未开启，现在删不了")
       else if (args.isEmpty) ZIO.succeed("请这样写：删词条 词")
       else {
         val term = args.mkString(" ").trim
@@ -573,16 +571,16 @@ object LlmMasterCommands {
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
         val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
         val chatKey = ChatInfo(chat).serialize
-        val prefOn = c.memoryEngine == "topic_card" && c.topicCard.preference.enabled
+        val prefOn = c.topicCard.preference.enabled
         val (innateCnt, masterCnt, learnedCnt) = PreferenceMemoryService.shared.cachedOriginCounts()
         val prefLine =
           if (prefOn) s"开（天生 $innateCnt / 主人 $masterCnt / 后天 $learnedCnt）"
           else "关"
-        val netSenseOn = c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
+        val netSenseOn = c.topicCard.netSense.enabled
         s"""总开关：${if (c.enabled) "开" else "关"}
            |本会话：${if (sessionOn) "开" else "关"}
-           |记忆引擎：${c.memoryEngine}
-           |社交记忆：${if (c.memoryEngine == "topic_card" && c.topicCard.social.enabled) "开" else "关"}
+           |记忆：话题卡
+           |社交记忆：${if (c.topicCard.social.enabled) "开" else "关"}
            |个人喜好：$prefLine
            |网感词条：${if (netSenseOn) "开" else "关"}
            |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}

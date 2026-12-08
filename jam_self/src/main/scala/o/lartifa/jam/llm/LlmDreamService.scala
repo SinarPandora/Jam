@@ -13,10 +13,9 @@ import zio.{Task, ZIO}
 import java.time.LocalDateTime
 
 /**
- * 夜间 dreaming：就寝后整理开闲聊会话的近期片段 → 事件摘要，
- * 顺带折叠/合并人物笔记里的近义重复，并向主人推送梦境。
- * topic_card 模式下改跑 B 区社交、C 区喜好与 D 区网感夜间整理，不再读写旧 person_note。
+ * 夜间 dreaming：就寝后跑 B 区社交、C 区喜好与 D 区网感夜间整理，并向主人推送梦境。
  * 睡觉时 BotMode 已切走 SXDL/LLM 热路径；此处只跑后台整理。
+ * （旧人物笔记折叠 / 事件摘要路径留给后续刀删除。）
  */
 class LlmDreamService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -36,29 +35,23 @@ class LlmDreamService(
       ZIO.succeed(logger.debug("夜间做梦跳过：未启用"))
     } else {
       val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
-      val topicCardMode = c.memoryEngine == "topic_card"
       // 推梦 / B·C 区整理仍要 autoDream + reflect 密钥；D 区规则兜底不依赖密钥
       val dreamReady = c.autoDream && !c.resolvedReflectApiKey.isBlank
       for {
-        _ <-
-          if (topicCardMode) {
-            val d = netSense.runNightlyMaintenance()
-            if (dreamReady)
-              social.runNightlyMaintenance() *> preference.runNightlyMaintenance() *> d
-            else d
-          } else if (dreamReady) collapsePersonNotesCheap(c)
-          else ZIO.unit
+        _ <- {
+          val d = netSense.runNightlyMaintenance()
+          if (dreamReady)
+            social.runNightlyMaintenance() *> preference.runNightlyMaintenance() *> d
+          else d
+        }
         logs <-
           if (!dreamReady)
             ZIO.succeed(logger.debug("夜间做梦跳过推送：未开做梦或无密钥")).as(Nil: List[String])
           else if (chats.isEmpty)
             ZIO.succeed(logger.debug("夜间做梦：无开闲聊会话")).as(Nil: List[String])
-          else if (topicCardMode)
-            // topic_card 会话事件摘要已由话题卡旁听接管；夜间只保留推送壳
-            ZIO.succeed(Nil: List[String])
           else
-            ZIO.foreach(chats)(maintainChat(_, c)).map(_.flatten)
-        _ <- if (dreamReady && !topicCardMode) consolidatePersonNotes(c) else ZIO.unit
+            // 会话事件摘要已由话题卡旁听接管；推梦选题留待后续刀接入，本刀夜间只保留推送壳
+            ZIO.succeed(Nil: List[String])
         _ <- if (dreamReady) pushDream(logs, c) else ZIO.unit
       } yield ()
     }

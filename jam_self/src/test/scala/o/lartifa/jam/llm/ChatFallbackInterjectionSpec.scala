@@ -120,7 +120,6 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
       burstMs = 1800L,
       burstContinueMs = 1800L,
       shortImmediateWaitMs = 400L,

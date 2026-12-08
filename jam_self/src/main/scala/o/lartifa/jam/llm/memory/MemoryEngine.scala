@@ -6,8 +6,8 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import zio.{Task, ZIO}
 
 /**
- * 闲聊「会话工作记忆」引擎端口：互斥可替换（mai_bot | neuron | topic_card）。
- * 人物笔记 / 做梦不在此端口内；topic_card 可额外声明 handlesSocialMemory。
+ * 闲聊「会话工作记忆」端口（现仅话题卡实现）。
+ * 人物笔记 / 做梦不在此端口内；可额外声明 handlesSocialMemory。
  */
 trait MemoryEngine {
 
@@ -18,7 +18,7 @@ trait MemoryEngine {
   def loadForPrompt(chat: ChatInfo, event: ChatMessage): Task[MemoryPromptBits]
 
   /**
-   * 带近期原文与当前句的召回（topic_card 用；默认回落到无额外上下文版本）。
+   * 带近期原文与当前句的召回（话题卡用；默认回落到无额外上下文版本）。
    */
   def loadForPrompt(
     chat: ChatInfo,
@@ -29,7 +29,7 @@ trait MemoryEngine {
     loadForPrompt(chat, event)
 
   /**
-   * 带消息历史的召回（topic_card 社交座位图用；默认忽略 history）。
+   * 带消息历史的召回（话题卡社交座位图用；默认忽略 history）。
    */
   def loadForPrompt(
     chat: ChatInfo,
@@ -40,10 +40,10 @@ trait MemoryEngine {
   ): Task[MemoryPromptBits] =
     loadForPrompt(chat, event, recentLines, currentText)
 
-  /** 回复发出后观察（攒批摘要 / 神经元激活 / 话题卡缓冲等） */
+  /** 回复发出后观察（攒批写话题卡等） */
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit]
 
-  /** 旁听入站（默认空实现；topic_card 用于攒批写话题卡） */
+  /** 旁听入站（默认空实现；话题卡用于攒批写话题卡） */
   def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = ZIO.unit
 
   /** true 时 ChatFallback 不再读写旧 person_note，改用 bits.socialMemory */

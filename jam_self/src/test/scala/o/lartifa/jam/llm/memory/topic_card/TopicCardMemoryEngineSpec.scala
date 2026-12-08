@@ -92,7 +92,6 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "topic_card",
       topicCard = topic,
       reflectApiKey = "sk-reflect",
     )
