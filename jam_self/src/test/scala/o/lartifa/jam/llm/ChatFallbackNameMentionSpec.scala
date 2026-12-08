@@ -233,7 +233,6 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
        eventMemoryInjectLimit = 4,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
     )
 
   it should "mark quote-bot messages as Direct and leave quote-other or free questions as None" in {

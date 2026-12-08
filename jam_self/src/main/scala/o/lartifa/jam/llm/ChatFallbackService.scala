@@ -1301,7 +1301,7 @@ class ChatFallbackService(
             c,
             recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
           )
-      // topic_card + 网感开启时改走 MemoryPromptBits.netSenseMemory，停掉旧黑话双通道
+      // 网感开启时改走 MemoryPromptBits.netSenseMemory，停掉旧黑话双通道
       jargon <-
         if (usesComNetSense(c)) ZIO.succeed("")
         else if (c.useJargon)
@@ -1798,10 +1798,10 @@ class ChatFallbackService(
   }
 
   private def usesComNetSense(c: LlmChatConfig): Boolean =
-    c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
+    c.topicCard.netSense.enabled
 
   private def maybeLearnJargon(chat: ChatInfo, text: String, c: LlmChatConfig): Task[Unit] =
-    // topic_card + 网感开启时由 NetSense 快车道写入新表，不再写旧 jargon_terms
+    // 网感开启时由 NetSense 快车道写入新表，不再写旧 jargon_terms
     if (usesComNetSense(c) || !c.autoLearnJargon || !c.useJargon) ZIO.unit
     else
       JargonAutoLearn.extract(text) match {

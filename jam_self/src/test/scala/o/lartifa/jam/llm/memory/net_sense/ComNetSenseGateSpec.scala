@@ -6,14 +6,11 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 /**
- * 锁住 ChatFallbackService.usesComNetSense 的判定条件，避免 topic_card 下旧 jargon 双通道误开。
+ * 锁住 ChatFallbackService.usesComNetSense：只看网感开关，不再比对引擎名。
  */
 class ComNetSenseGateSpec extends AnyFlatSpec with Matchers {
 
-  private def cfg(
-    engine: String,
-    netSenseEnabled: Boolean,
-  ): LlmChatConfig =
+  private def cfg(netSenseEnabled: Boolean): LlmChatConfig =
     LlmChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
@@ -53,16 +50,14 @@ class ComNetSenseGateSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = engine,
       topicCard = TopicCardSettings(netSense = NetSenseSettings(enabled = netSenseEnabled)),
     )
 
   private def usesComNetSense(c: LlmChatConfig): Boolean =
-    c.memoryEngine == "topic_card" && c.topicCard.netSense.enabled
+    c.topicCard.netSense.enabled
 
-  "usesComNetSense" should "be true only for topic_card with net_sense enabled" in {
-    usesComNetSense(cfg("topic_card", netSenseEnabled = true)) shouldBe true
-    usesComNetSense(cfg("topic_card", netSenseEnabled = false)) shouldBe false
-    usesComNetSense(cfg("mai_bot", netSenseEnabled = true)) shouldBe false
+  "usesComNetSense" should "follow net_sense.enabled only" in {
+    usesComNetSense(cfg(netSenseEnabled = true)) shouldBe true
+    usesComNetSense(cfg(netSenseEnabled = false)) shouldBe false
   }
 }

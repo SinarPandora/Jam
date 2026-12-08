@@ -1,14 +1,10 @@
 package o.lartifa.jam.llm.gate
 
 import o.lartifa.jam.llm.LlmChatConfig
-import o.lartifa.jam.llm.memory.MemoryEngines
 
+/** 开口门禁入口：固定话题卡这一份。 */
 object ReplyGates {
 
   def current(cfg: () => LlmChatConfig = () => LlmChatConfig.config): ReplyGate =
-    MemoryEngines.normalize(cfg().memoryEngine) match {
-      case MemoryEngines.Neuron    => NeuronReplyGate.shared
-      case MemoryEngines.TopicCard => TopicCardReplyGate.shared
-      case _                       => MaiBotReplyGate.shared
-    }
+    TopicCardReplyGate.shared
 }

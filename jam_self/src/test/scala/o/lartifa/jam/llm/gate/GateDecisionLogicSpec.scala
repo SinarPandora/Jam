@@ -9,9 +9,6 @@ class GateDecisionLogicSpec extends AnyFlatSpec with Matchers {
   private val settings = GateSettings(
     cooldownMs = 8000L,
     maxRepliesPerMin = 4,
-    silenceHumanMsgs = 6,
-    useWeakRelevance = true,
-    useNeuronRelevance = true,
   )
 
   private def slot(

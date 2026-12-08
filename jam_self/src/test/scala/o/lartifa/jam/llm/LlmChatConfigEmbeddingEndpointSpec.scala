@@ -52,7 +52,6 @@ class LlmChatConfigEmbeddingEndpointSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
     )
 
   "resolvedEmbeddingBaseUrl" should "fall back to chat baseUrl when empty" in {

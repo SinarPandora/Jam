@@ -111,7 +111,6 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "mai_bot",
       burstMs = 0L,
       shortImmediateWaitMs = 0L,
       attentionMs = 0L,

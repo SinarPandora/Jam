@@ -9,7 +9,7 @@ case object Engage extends GateDecision
 final case class Skip(reason: String) extends GateDecision
 
 /**
- * 闲聊开口门禁（随 memory.engine 切换）。SXDL 路径不走此端口。
+ * 闲聊开口门禁（话题卡这一份）。SXDL 路径不走此端口。
  */
 trait ReplyGate {
 

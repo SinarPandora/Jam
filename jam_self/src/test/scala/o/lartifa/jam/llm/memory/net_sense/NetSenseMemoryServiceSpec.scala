@@ -71,7 +71,6 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
       eventMemoryInjectLimit = 0,
       autoDream = false,
       dreamContextSize = 12,
-      memoryEngine = "topic_card",
       topicCard = TopicCardSettings(netSense = netSense),
       reflectApiKey = reflectApiKey,
     )

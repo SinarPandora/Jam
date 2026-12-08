@@ -5,7 +5,6 @@ import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.GateSettings
-import o.lartifa.jam.llm.memory.neuron.NeuronMemorySettings
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
@@ -143,21 +142,10 @@ case class LlmChatConfig(
   autoDream: Boolean,
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
   dreamContextSize: Int,
-  /**
-   * 会话工作记忆引擎：`mai_bot` | `neuron` | `topic_card`（互斥，配置 + !R）。
-   * 人物笔记 / 做梦不随引擎切换。
-   */
-  memoryEngine: String,
-  /** neuron 引擎参数（mai_bot / topic_card 忽略） */
-  neuron: NeuronMemorySettings = NeuronMemorySettings(),
-  /** topic_card 引擎参数（mai_bot / neuron 忽略） */
+  /** 话题卡记忆参数 */
   topicCard: TopicCardSettings = TopicCardSettings(),
-  /** mai_bot 开口门禁 */
-  maiBotGate: GateSettings = GateSettings.MaiBotDefault,
-  /** neuron 开口门禁 */
-  neuronGate: GateSettings = GateSettings.NeuronDefault,
-  /** topic_card 开口门禁 */
-  topicCardGate: GateSettings = GateSettings.TopicCardDefault,
+  /** 开口冷却（仅一份） */
+  replyGate: GateSettings = GateSettings.Default,
   /** 同一人连发首句等待；0=来一句判一句 */
   burstMs: Long = 2000L,
   /** 同一人连发第 2 句起的延长等待 */
@@ -328,15 +316,23 @@ object LlmChatConfig extends Reloadable {
 
   private var _config: Option[LlmChatConfig] = None
 
+  /** 配置里残留的已退役 `memory.engine` 名（仅告警用）；无则 None。 */
+  private var _legacyEngineName: Option[String] = None
+
   def config: LlmChatConfig =
     _config.getOrElse(throw ParseFailException("在配置尚未初始化前获取了 LLM 闲聊配置，是 BUG，请上报"))
+
+  /** 供 MemoryEngines 启动告警：配置仍写着已删引擎名时返回该名。 */
+  private[llm] def legacyEngineNameInConfig: Option[String] = _legacyEngineName
 
   private def sub(conf: Config, path: String): Config =
     if (conf.hasPath(path)) conf.getConfig(path)
     else com.typesafe.config.ConfigFactory.empty()
 
   override def reload(): Unit = {
-    _config = Some(fromRoot(DynamicConfigLoader.config))
+    val root = DynamicConfigLoader.config
+    _legacyEngineName = readLegacyEngineName(sub(root, "llm_chat"))
+    _config = Some(fromRoot(root))
     PersonaFactsSync.scheduleAfterReload()
   }
 
@@ -384,7 +380,7 @@ object LlmChatConfig extends Reloadable {
       ),
       personaFactsInlineMaxChars =
         math.max(0, chat.getIntOrElse("persona_facts_inline_max_chars", 1200)),
-      contextSize = readMaiBotContextSize(
+      contextSize = readDialogueContextSize(
         conf,
         fallback = math.max(1, chat.getIntOrElse("context_size", 12)),
       ),
@@ -477,12 +473,8 @@ object LlmChatConfig extends Reloadable {
       visionDownloadMaxBytes =
         math.max(0, vision.getIntOrElse("download_max_bytes", 20 * 1024 * 1024)),
       visionMozJpegPath = vision.getStringOrElse("mozjpeg_path", "").trim,
-      memoryEngine = readMemoryEngine(conf),
-      neuron = readNeuronSettings(conf),
       topicCard = readTopicCardSettings(conf),
-      maiBotGate = readGateSettings(sub(memory, "mai_bot.gate"), GateSettings.MaiBotDefault),
-      neuronGate = readGateSettings(sub(memory, "neuron.gate"), GateSettings.NeuronDefault),
-      topicCardGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.TopicCardDefault),
+      replyGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.Default),
       autoPersonMemory = person.getBooleanOrElse("enabled", default = true),
       personMemoryBatchSize = math.max(1, person.getIntOrElse("batch_size", 6)),
       personMemoryBatchMs = math.max(0, person.getIntOrElse("batch_ms", 180_000)),
@@ -549,45 +541,30 @@ object LlmChatConfig extends Reloadable {
     GateSettings(
       cooldownMs = math.max(0L, g.getLongOrElse("cooldown_ms", defaults.cooldownMs)),
       maxRepliesPerMin = math.max(1, g.getIntOrElse("max_replies_per_min", defaults.maxRepliesPerMin)),
-      silenceHumanMsgs = defaults.silenceHumanMsgs,
-      useWeakRelevance = defaults.useWeakRelevance,
-      useNeuronRelevance = defaults.useNeuronRelevance,
     )
 
-  private[llm] def readMemoryEngine(conf: Config): String = {
-    val raw =
-      if (conf.hasPath("memory.engine")) conf.getString("memory.engine")
-      else "mai_bot"
-    val n = raw.trim.toLowerCase
-    n match {
-      case "neuron" => "neuron"
-      case "topic_card" | "topiccard" | "topic-card" => "topic_card"
-      case "mai_bot" | "maibot" | "default" | "" => "mai_bot"
-      case other => other
+  /**
+   * 读残留的 `memory.engine`：空 / topic_card 及别名视为无告警；
+   * 其它旧名（mai_bot / neuron / 未知）返回小写名供告警。
+   */
+  private[llm] def readLegacyEngineName(conf: Config): Option[String] = {
+    if (!conf.hasPath("memory.engine")) None
+    else {
+      val n = conf.getString("memory.engine").trim.toLowerCase
+      n match {
+        case "" | "topic_card" | "topiccard" | "topic-card" => None
+        case other                                          => Some(other)
+      }
     }
   }
 
-  private def readMaiBotContextSize(conf: Config, fallback: Int): Int = {
-    val fromNested =
-      if (conf.hasPath("memory.mai_bot.context_size")) Some(conf.getInt("memory.mai_bot.context_size"))
+  /** 对话窗条数：优先 `memory.topic_card.context_size`，否则用 chat.context_size。 */
+  private def readDialogueContextSize(conf: Config, fallback: Int): Int = {
+    val fromTopic =
+      if (conf.hasPath("memory.topic_card.context_size"))
+        Some(conf.getInt("memory.topic_card.context_size"))
       else None
-    math.max(1, fromNested.getOrElse(fallback))
-  }
-
-  private def readNeuronSettings(conf: Config): NeuronMemorySettings = {
-    val n = sub(conf, "memory.neuron")
-    NeuronMemorySettings(
-      contextSize = math.max(1, n.getIntOrElse("context_size", 8)),
-      newTopicMinScore =
-        math.max(0.0, math.min(1.0, n.getDoubleOrElse("new_topic_min_score", 0.35))),
-      activeTimeLimit = math.max(1, n.getIntOrElse("active_time_limit", 60)),
-      activationKeep = math.max(1, n.getIntOrElse("activation_keep", 10)),
-      tempGcLimit = math.max(1, n.getIntOrElse("temp_gc_limit", 120)),
-      wallIdleMs = math.max(0L, n.getLongOrElse("wall_idle_ms", 1_800_000L)),
-      recallTopK = math.max(0, n.getIntOrElse("recall_top_k", 20)),
-      maxActive = math.max(1, n.getIntOrElse("max_active", 8)),
-      maxSnippets = math.max(1, n.getIntOrElse("max_snippets", 12)),
-    )
+    math.max(1, fromTopic.getOrElse(fallback))
   }
 
   private def readTopicCardSettings(conf: Config): TopicCardSettings = {
