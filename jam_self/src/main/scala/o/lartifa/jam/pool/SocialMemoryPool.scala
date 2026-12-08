@@ -321,10 +321,7 @@ class SocialMemoryPool(
     if (qqId <= 0 || needle.isEmpty) ZIO.succeed(false)
     else
       listSuppressionsFor(qqId, now).map { terms =>
-        terms.exists { t =>
-          val n = t.trim.toLowerCase
-          n.nonEmpty && (n == needle || needle.contains(n))
-        }
+        SocialAliasCodec.matchesSuppression(alias, terms)
       }
   }
 
@@ -388,7 +385,7 @@ class SocialMemoryPool(
       val isBotSelf = botSelfId > 0 && d.qqId == botSelfId
       val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       val (aliasesFromFacts, keptFacts) = SocialAliasFactRules.partitionFacts(d.facts)
-      val addAliases = (d.addAliases ++ aliasesFromFacts).map(_.trim).filter(_.nonEmpty).distinct
+      val addAliasesRaw = (d.addAliases ++ aliasesFromFacts).map(_.trim).filter(_.nonEmpty).distinct
       val seedName =
         if (isBotSelf) lockedBotName
         else d.preferredName.getOrElse("").trim
@@ -405,6 +402,9 @@ class SocialMemoryPool(
               now,
               fromMaster = false,
             )
+        // removeAliases 可能刚写入抑制；合并外号前再读一遍，挡住被禁串写回
+        suppressTerms <- listSuppressionsFor(d.qqId, now)
+        addAliases = addAliasesRaw.filterNot(SocialAliasCodec.matchesSuppression(_, suppressTerms))
         oldOpt <- getProfile(d.qqId)
         _ <- oldOpt match {
           case None => ZIO.unit
@@ -438,9 +438,12 @@ class SocialMemoryPool(
                   addAliases,
                 )
                 // 本名永不进外号表，避免 ensureProfile 种子名污染
-                val cleaned = SocialAliasCodec.without(
-                  merged,
-                  Option(lockedBotName).filter(_.nonEmpty).toList ++ d.removeAliases,
+                val cleaned = SocialAliasCodec.filterNotSuppressed(
+                  SocialAliasCodec.without(
+                    merged,
+                    Option(lockedBotName).filter(_.nonEmpty).toList ++ d.removeAliases,
+                  ),
+                  suppressTerms,
                 )
                 SocialAliasCodec.cap(cleaned, "", settings.maxAliasesPerPerson)
               } else {
@@ -451,7 +454,8 @@ class SocialMemoryPool(
                   SocialAliasCodec.without(old.aliases, d.removeAliases),
                   addAliases ++ preferredForAlias,
                 )
-                SocialAliasCodec.cap(merged, preferred, settings.maxAliasesPerPerson)
+                val cleaned = SocialAliasCodec.filterNotSuppressed(merged, suppressTerms)
+                SocialAliasCodec.cap(cleaned, preferred, settings.maxAliasesPerPerson)
               }
             val lockedMaster =
               SocialKinds.normalizeSource(old.stanceSource) == SocialKinds.SourceMaster

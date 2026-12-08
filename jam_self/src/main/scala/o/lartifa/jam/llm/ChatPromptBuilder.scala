@@ -104,26 +104,38 @@ object ChatPromptBuilder {
     }
   }
 
-  /** 历史 / 当前句统一的说话人标签：机器人 →「你」；有名片/昵称用名字；否则「用户+QQ号」。 */
+  /**
+   * 历史 / 当前句统一的说话人标签：
+   * 机器人 →「你」；有社交首选称呼用首选名；否则名片/昵称；再否则「用户+QQ号」。
+   */
   def speakerLabel(
     senderId: Long,
     botSelfId: Long,
     displayName: String = "",
+    preferredName: String = "",
   ): String =
     if (senderId == botSelfId) "你"
     else {
-      val name = Option(displayName).map(_.trim).filter(_.nonEmpty)
-      name.filterNot(_ == senderId.toString).getOrElse(s"用户$senderId")
+      val preferred = Option(preferredName).map(_.trim).filter(_.nonEmpty)
+      val fromDisplay = Option(displayName).map(_.trim).filter(_.nonEmpty)
+      preferred
+        .orElse(fromDisplay)
+        .filterNot(_ == senderId.toString)
+        .getOrElse(s"用户$senderId")
     }
 
-  /** 当前消息的说话人标签（群名片优先）。 */
-  def speakerOf(event: ChatMessage, botSelfId: Long = -1L): String = {
+  /** 当前消息的说话人标签（首选称呼优先，否则群名片/昵称）。 */
+  def speakerOf(
+    event: ChatMessage,
+    botSelfId: Long = -1L,
+    preferredName: String = "",
+  ): String = {
     val self = if (botSelfId > 0) botSelfId else event.selfId
     val fromSender =
       event.sender.card.map(_.trim).filter(_.nonEmpty)
         .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
         .getOrElse("")
-    speakerLabel(event.senderId, self, fromSender)
+    speakerLabel(event.senderId, self, fromSender, preferredName)
   }
 
   def build(
@@ -153,6 +165,7 @@ object ChatPromptBuilder {
     clockHint: String = ClockHint.line(),
     multiLineInstruction: Option[String] = None,
     multiLineMode: Boolean = false,
+    preferredNamesByQq: Map[Long, String] = Map.empty,
   ): BuiltPrompt = {
     val personHeader = personHeaderOverride
       .map(_.trim)
@@ -221,13 +234,17 @@ object ChatPromptBuilder {
          |""".stripMargin.trim
 
     val lines = forPrompt(history).reverseIterator
-      .map(formatRecord(_, botSelfId, redactHistoryImages))
+      .map(formatRecord(_, botSelfId, redactHistoryImages, preferredNamesByQq))
       .toList
     val dialogue =
       if (lines.isEmpty) "(暂无更早的聊天记录)"
       else lines.mkString("\n")
     val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
-    val who = speakerOf(current, botSelfId)
+    val who = speakerOf(
+      current,
+      botSelfId,
+      preferredNamesByQq.getOrElse(current.senderId, ""),
+    )
     val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
     val multiBlock = multiLineInstruction
       .map(_.trim)
@@ -285,8 +302,14 @@ object ChatPromptBuilder {
     record: MessageRecord,
     botSelfId: Long,
     redactImages: Boolean = false,
+    preferredNamesByQq: Map[Long, String] = Map.empty,
   ): String = {
-    val who = speakerLabel(record.senderId, botSelfId, Option(record.senderName).getOrElse(""))
+    val who = speakerLabel(
+      record.senderId,
+      botSelfId,
+      Option(record.senderName).getOrElse(""),
+      preferredNamesByQq.getOrElse(record.senderId, ""),
+    )
     val raw = Option(record.message).getOrElse("").replace('\n', ' ').trim
     val shown = if (redactImages) ChatCurrentImages.redactCqImages(raw) else raw
     val clipped = if (shown.length > MaxHistoryChars) shown.take(MaxHistoryChars) + "…" else shown

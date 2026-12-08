@@ -485,6 +485,49 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     run(pool.getProfile(9L)).get.preferredName shouldBe "艾尔菲斯"
   }
 
+  it should "drop suppressed aliases when applyDelta merges addAliases" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 8, 12, 0)
+    val settings = SocialSettings()
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 814L,
+              preferredName = Some("习子"),
+              addAliases = List("习", "兔子", "兔"),
+            ),
+          ),
+        ),
+        settings,
+        now,
+      ),
+    )
+    run(pool.setPreferredName(814L, "习子"))
+    run(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
+    run(
+      pool.applyDelta(
+        SocialDelta(
+          profiles = List(
+            SocialProfileDelta(
+              qqId = 814L,
+              preferredName = Some("乱改"),
+              addAliases = List("神父", "神父今天填坑了吗", "小兔"),
+            ),
+          ),
+        ),
+        settings,
+        now.plusMinutes(1),
+      ),
+    )
+    val after = run(pool.getProfile(814L)).get
+    after.preferredName shouldBe "习子"
+    val aliases = SocialAliasCodec.decode(after.aliases)
+    aliases should contain("小兔")
+    aliases should contain("兔子")
+    aliases.exists(a => a.contains("神父")) shouldBe false
+  }
+
   it should "move nickname-only facts into aliases and suppress related impressions when removing alias" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 20, 0)
     val settings = SocialSettings()

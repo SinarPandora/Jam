@@ -1343,6 +1343,7 @@ class ChatFallbackService(
         replyRules =
           if (omitPersonaAndStyle) ChatPromptBuilder.AskRules
           else c.replyRulesPrompt,
+        preferredNamesByQq = bits.preferredNamesByQq,
       )
       stallHard =
         if (omitPersonaAndStyle) ""
@@ -1532,6 +1533,7 @@ class ChatFallbackService(
         replyRules = c.replyRulesPrompt,
         multiLineInstruction = Some(multiInstruction).filter(_.nonEmpty),
         multiLineMode = approved.sizeIs >= 2,
+        preferredNamesByQq = bits.preferredNamesByQq,
       )
       stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
       user = {

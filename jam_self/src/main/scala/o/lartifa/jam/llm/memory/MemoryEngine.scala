@@ -69,6 +69,8 @@ final case class MemoryPromptBits(
   recapMaxChars: Option[Int] = None,
   socialMemory: Option[String] = None,
   socialHeaderOverride: Option[String] = None,
+  /** 闲聊对话行：有社交首选称呼时用它标说话人 */
+  preferredNamesByQq: Map[Long, String] = Map.empty,
   preferenceMemory: Option[String] = None,
   preferenceHeaderOverride: Option[String] = None,
   netSenseMemory: Option[String] = None,
