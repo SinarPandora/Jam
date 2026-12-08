@@ -12,6 +12,9 @@ import zio.{Task, ZIO}
 /**
  * 「说不说」判决模块：开口顺序收口处。
  * 对外只回答 [[ReplyDecision]]；占坑、拼 prompt、发送留在 ChatFallbackService。
+ *
+ * 调度缝（不进本模块）：SenderBurst / InterjectionWindow 定时、思考后重跑、冷场闹钟、忙检查。
+ * 外层到点后只调 decide*，再按结果发送。
  */
 final class ReplyDecisionModule(
   replyGate: () => ReplyGate,
@@ -228,6 +231,79 @@ final class ReplyDecisionModule(
         }
     }
   }
+
+  /**
+   * 冷场补话判决（闹钟与忙检查在外层）。
+   * @param turnText 已展开的触发句
+   * @param history 近期历史（用于「最近一条是否自己」）
+   * @param captureSnapshot 门禁放行后、裁判前调用，保存 (gen, humanSeq)
+   */
+  def decideLull(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    turnText: String,
+    history: Seq[MessageRecord],
+    captureSnapshot: Task[(Long, Long)],
+  ): Task[ReplyDecision.LullResult] =
+    replyGate().lullAlreadySpoken(chat).flatMap {
+      case true =>
+        ZIO.succeed(
+          ReplyDecision.LullResult(
+            decision = ReplyDecision.Skip("静音补话已用过"),
+            markLullSpoken = false,
+          ),
+        )
+      case false =>
+        if (ChatFallbackService.latestIsBotSelf(history, event.selfId))
+          ZIO.succeed(
+            ReplyDecision.LullResult(
+              decision = ReplyDecision.Skip("静音到期时最近一条是自己，机会作废"),
+              markLullSpoken = true,
+            ),
+          )
+        else
+          replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
+            case GateSkip(reason) =>
+              ZIO.succeed(
+                ReplyDecision.LullResult(
+                  decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
+                  markLullSpoken = true,
+                ),
+              )
+            case Engage =>
+              for {
+                snap <- captureSnapshot
+                verdict <- judged(
+                  event,
+                  chat,
+                  lull = true,
+                  turnText,
+                  Set(event.messageId),
+                  extraHint = "",
+                  attachMemoryHint = ReplyDecision.attachMemoryHintOnLull,
+                )
+              } yield verdict match {
+                case Verdict.Skip =>
+                  ReplyDecision.LullResult(
+                    decision = ReplyDecision.Skip("静音裁判：不回"),
+                    markLullSpoken = true,
+                  )
+                case action =>
+                  val deep = useDeepThink(action, chat.serialize, immediate = false, c)
+                  ReplyDecision.LullResult(
+                    decision = ReplyDecision.Single(
+                      action = action,
+                      deepThink = deep,
+                      turnText = turnText,
+                      immediateTrigger = false,
+                    ),
+                    markLullSpoken = true,
+                    lullSnapshot = Some(snap),
+                  )
+              }
+          }
+    }
 
   /**
    * @return None 表示不是跟读支路，继续闲聊判决；Some 表示本轮已由跟读吃掉（含静默）。
