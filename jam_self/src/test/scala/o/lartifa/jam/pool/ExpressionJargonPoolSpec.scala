@@ -18,7 +18,8 @@ class ExpressionJargonPoolSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  "ExpressionJargonPool" should "sample habits and match jargon in text" in {
+  // 旧黑话表 API 仍保留（不 DROP）；闲聊匹配已改走网感。这里顺带钉表读写仍可用。
+  "ExpressionJargonPool" should "sample expression habits; jargon table API still writable" in {
     Class.forName("org.h2.Driver")
     val cfg = new HikariConfig()
     cfg.setJdbcUrl(

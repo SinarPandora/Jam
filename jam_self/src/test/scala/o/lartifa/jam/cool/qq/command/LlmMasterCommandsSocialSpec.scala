@@ -38,4 +38,13 @@ class LlmMasterCommandsSocialSpec extends AnyFlatSpec with Matchers {
     names.exists(_.contains("ForgetPreference")) shouldBe true
     names.exists(_.contains("ClearPreferences")) shouldBe true
   }
+
+  it should "keep social/jargon/expression commands and drop person-note commands" in {
+    val names = LlmMasterCommands.commands.flatMap(_.names).map(_.toLowerCase).toSet
+    names should contain("记黑话")
+    names should contain("记说法")
+    names should contain("看人")
+    names should contain("改印象")
+    names should contain noneOf ("记笔记", "看笔记", "删笔记")
+  }
 }
