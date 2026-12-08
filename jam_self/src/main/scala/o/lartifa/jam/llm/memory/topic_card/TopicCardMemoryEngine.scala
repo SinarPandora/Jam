@@ -5,7 +5,12 @@ import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.memory.net_sense.{NetSenseFastDetector, NetSenseMemoryService, NetSensePromptFormatter}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter}
-import o.lartifa.jam.llm.memory.social.{SocialFastDetector, SocialMemoryService, SocialPromptFormatter}
+import o.lartifa.jam.llm.memory.social.{
+  SocialFastDetector,
+  SocialMemoryService,
+  SocialPromptFormatter,
+  SocialSeatPrompt,
+}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.model.ChatInfo
@@ -92,7 +97,7 @@ final class TopicCardMemoryEngine(
         case None =>
           loadSemanticOrLatest(chat, recentLines, currentText, now, s)
       }
-    val socialEffect: Task[Option[String]] =
+    val socialEffect: Task[SocialSeatPrompt] =
       social.buildSeatMap(chat, event, history, currentText)
     val prefEffect: Task[Option[String]] =
       ZIO.succeed {
@@ -110,10 +115,11 @@ final class TopicCardMemoryEngine(
     for {
       _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
       packed <- topicEffect.zipPar(socialEffect.zipPar(prefEffect.zipPar(netSenseEffect)))
-      (topicBits, (socialBody, (prefBody, netSenseBody))) = packed
+      (topicBits, (socialPack, (prefBody, netSenseBody))) = packed
     } yield topicBits.copy(
-      socialMemory = socialBody,
-      socialHeaderOverride = socialBody.map(_ => SocialPromptFormatter.DefaultHeader),
+      socialMemory = socialPack.body,
+      socialHeaderOverride = socialPack.body.map(_ => SocialPromptFormatter.DefaultHeader),
+      preferredNamesByQq = socialPack.preferredNamesByQq,
       preferenceMemory = prefBody,
       preferenceHeaderOverride = prefBody.map(_ => PreferencePromptFormatter.DefaultHeader),
       netSenseMemory = netSenseBody,

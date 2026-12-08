@@ -122,6 +122,32 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should not include "deadbeef"
   }
 
+  it should "prefer social preferred_name over group-card sender_name for speaker labels" in {
+    val xizi = 814664044L
+    val history = Seq(
+      record(1, xizi, "不都是艾尔菲斯被整了吗", senderName = "神父今天填坑了吗"),
+    )
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = history,
+      current = current("她天天造谣", nickname = Some("神父今天填坑了吗")).copy(
+        senderId = xizi,
+        sender = SenderInfo(xizi, nickname = Some("神父今天填坑了吗"), card = Some("神父今天填坑了吗")),
+      ),
+      botSelfId = 90001L,
+      preferredNamesByQq = Map(xizi -> "习子"),
+    )
+    built.user should include("习子：不都是艾尔菲斯被整了吗")
+    built.user should include("习子：她天天造谣")
+    built.user should not include "神父今天填坑了吗"
+    ChatPromptBuilder.speakerLabel(
+      senderId = xizi,
+      botSelfId = 90001L,
+      displayName = "神父今天填坑了吗",
+      preferredName = "习子",
+    ) shouldBe "习子"
+  }
+
   it should "inject event memory block when provided" in {
     val built = ChatPromptBuilder.build(
       persona = "人设A",

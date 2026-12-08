@@ -18,12 +18,12 @@ object SocialPromptFormatter {
     val parts = List.newBuilder[String]
 
     seat.speaker.foreach { s =>
-      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases)}"
+      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases, s.suppressedAliases)}"
     }
 
     if (seat.others.nonEmpty) {
       val lines = seat.others.map { o =>
-        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases)}"
+        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases, o.suppressedAliases)}"
       }
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
@@ -91,16 +91,23 @@ object SocialPromptFormatter {
     profile: o.lartifa.jam.database.SocialProfileRecord,
     facts: List[SocialProfileFactRecord],
     highlightedAliases: List[String] = Nil,
+    suppressedAliases: List[String] = Nil,
   ): String = {
     val name =
       Option(profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户$qqId")
     val tone = describeTone(profile.familiarity, profile.affinity, profile.stance)
+    val blocked = suppressedAliases.map(_.trim).filter(_.nonEmpty)
     val allAliases =
-      SocialAliasCodec.decode(profile.aliases).map(_.trim).filter(_.nonEmpty)
+      SocialAliasCodec
+        .decode(profile.aliases)
+        .map(_.trim)
+        .filter(_.nonEmpty)
+        .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
     val hit =
       highlightedAliases
         .map(_.trim)
         .filter(a => a.nonEmpty && !a.equalsIgnoreCase(name))
+        .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
     val rest =
       allAliases
         .filterNot(a => a.equalsIgnoreCase(name) || hit.exists(_.equalsIgnoreCase(a)))

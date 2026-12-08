@@ -141,6 +141,27 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
     out should include("也叫：习")
   }
 
+  it should "omit suppressed aliases from 也叫 even if still stored on the profile" in {
+    val xizi =
+      profile(
+        814664044L,
+        "习子",
+        40,
+        0,
+        aliases = SocialAliasCodec.encode(List("兔子", "兔", "神父今天填坑了吗")),
+      )
+    val line = SocialPromptFormatter.formatPerson(
+      qqId = xizi.qqId,
+      profile = xizi,
+      facts = Nil,
+      highlightedAliases = List("神父今天填坑了吗"),
+      suppressedAliases = List("神父", "神父今天填坑了吗"),
+    )
+    line should include("习子")
+    line should include("也叫：兔子")
+    line should not include "神父"
+  }
+
   it should "format pending mentions with introducer name" in {
     val seat = SocialSeatContext(
       pendingMentions = List(

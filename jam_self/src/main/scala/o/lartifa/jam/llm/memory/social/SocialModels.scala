@@ -117,6 +117,8 @@ final case class SocialPersonSeat(
   isCurrentSpeaker: Boolean,
   /** 本轮点名句式命中的外号，座位图优先写出「也叫」 */
   highlightedAliases: List[String] = Nil,
+  /** 仍在抑制期内的称呼，座位图「也叫」不得再写出 */
+  suppressedAliases: List[String] = Nil,
 )
 
 final case class SocialSeatContext(
@@ -134,6 +136,12 @@ final case class SocialSeatContext(
   selfRelations: List[SocialRelationRecord] = Nil,
   /** 群成员按需查询结果（只含 Bot 认识的本群成员） */
   rosterHint: Option[String] = None,
+)
+
+/** 座位图正文 + 对话行可用的首选称呼（有首选名时盖过群名片）。 */
+final case class SocialSeatPrompt(
+  body: Option[String] = None,
+  preferredNamesByQq: Map[Long, String] = Map.empty,
 )
 
 object SocialKinds {
@@ -205,6 +213,27 @@ object SocialAliasCodec {
     val drop = remove.iterator.map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).toSet
     if (drop.isEmpty) existing
     else encode(decode(existing).filterNot(n => drop.contains(n.trim.toLowerCase)))
+  }
+
+  /**
+   * 与 [[o.lartifa.jam.pool.SocialMemoryPool.isAliasSuppressed]] 同规则：
+   * 精确相等，或新名包含被禁词（避免只禁「神父」却留着整句名片）。
+   */
+  def matchesSuppression(alias: String, suppressedTerms: Iterable[String]): Boolean = {
+    val needle = Option(alias).map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).getOrElse("")
+    if (needle.isEmpty) false
+    else
+      suppressedTerms.exists { t =>
+        val n = Option(t).map(_.trim).filter(_.nonEmpty).map(_.toLowerCase).getOrElse("")
+        n.nonEmpty && (n == needle || needle.contains(n))
+      }
+  }
+
+  /** 去掉仍在抑制期内的外号（含「新名包含被禁词」）。 */
+  def filterNotSuppressed(existing: String, suppressedTerms: Iterable[String]): String = {
+    val terms = suppressedTerms.iterator.map(_.trim).filter(_.nonEmpty).toList
+    if (terms.isEmpty) existing
+    else encode(decode(existing).filterNot(matchesSuppression(_, terms)))
   }
 
   /** 截断过长的外号列表：保留首选称呼与最近出现的若干个外号。 */

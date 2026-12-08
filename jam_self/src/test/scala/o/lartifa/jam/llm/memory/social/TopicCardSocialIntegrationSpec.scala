@@ -616,7 +616,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
 
       // 认领前：群友问起「大猫」，座位图已经能提示
       val askEvent = groupMsg(2L, "大猫平时干嘛的", 1001L, chat.chatId)
-      val seatBeforeClaim = run(svc.buildSeatMap(chat, askEvent, Nil, "大猫平时干嘛的")).get
+      val seatBeforeClaim = run(svc.buildSeatMap(chat, askEvent, Nil, "大猫平时干嘛的")).body.get
       seatBeforeClaim should include("刚听群友提过但还没认出本人")
       seatBeforeClaim should include("阿明（超会修电脑；与喵君：大学同学）")
 
@@ -949,7 +949,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             currentText = "花匠今天来了吗",
           ),
         )
-        val seat = seatOpt.getOrElse("")
+        val seat = seatOpt.body.getOrElse("")
         seat should include("关于你自己")
         seat should include("小艾")
         seat should include("会做甜点")
