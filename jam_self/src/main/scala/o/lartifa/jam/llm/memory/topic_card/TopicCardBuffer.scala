@@ -62,8 +62,10 @@ final class TopicCardBuffer(
 }
 
 object TopicCardBuffer {
-  private val CqStrip =
-    """\[CQ:(?:image|face|mface|record|video|file|poke|shake|music|share|json|xml|redbag)[^\]]*\]""".r
+  private val FaceOrMface =
+    """\[CQ:(?:face|mface)[^\]]*\]""".r
+  private val OtherCqStrip =
+    """\[CQ:(?:record|video|file|poke|shake|music|share|json|xml|redbag)[^\]]*\]""".r
   private val WaterWords: Set[String] =
     Set(
       "哈哈", "草", "6", "？", "?", "嗯", "好", "哦", "啊", "呵", "嘿", "嗨",
@@ -81,14 +83,25 @@ object TopicCardBuffer {
       zio.Runtime.default.unsafe.run(make()).getOrThrowFiberFailure()
     }
 
+  /**
+   * 剥 CQ：普通图 → `[图片]`，表情/动画表情/face → `[表情]`，其它媒体码去掉。
+   * 纯图/纯表情剥完后仍保留占位，便于话题卡留下发送人。
+   */
   def cleanForMemory(raw: String): String = {
-    val stripped = CqStrip.replaceAllIn(Option(raw).getOrElse(""), " ")
-    stripped.replace('\n', ' ').replaceAll("\\s+", " ").trim
+    val src = Option(raw).getOrElse("")
+    if (src.isEmpty) ""
+    else {
+      val withImages = o.lartifa.jam.llm.ChatCurrentImages.redactCqImages(src)
+      val withFaces = FaceOrMface.replaceAllIn(withImages, "[表情]")
+      val stripped = OtherCqStrip.replaceAllIn(withFaces, " ")
+      stripped.replace('\n', ' ').replaceAll("\\s+", " ").trim
+    }
   }
 
   def isSubstantive(cleaned: String): Boolean = {
     val t = Option(cleaned).map(_.trim).getOrElse("")
     if (t.isEmpty) false
+    else if (t == "[图片]" || t == "[表情]") true
     else if (WaterWords.contains(t)) false
     else if (t.length <= 2 && t.forall(c => !Character.isLetterOrDigit(c))) false
     else true
