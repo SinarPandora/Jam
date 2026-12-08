@@ -375,6 +375,11 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     run(pool.listRelationsAmong(List(101L, 909L), 1, groupA)).map(_.relation) shouldBe List("同班")
     run(pool.listRelationsAmong(List(101L, 909L), 1, groupB)) shouldBe empty
     run(pool.listRelationsAmong(List(101L, 909L), 1, dm)) shouldBe empty
+
+    // 开放挑人：只认本群 chat 域证据；全局-only / 别群不算
+    run(pool.listQqIdsKnownInChat(groupA)).sorted shouldBe List(101L, 909L).sorted
+    run(pool.listQqIdsKnownInChat(groupB)) shouldBe empty
+    run(pool.listQqIdsKnownInChat(dm)) shouldBe empty
   }
 
   it should "upgrade relation to global after two chats observe it" in withPool { pool =>

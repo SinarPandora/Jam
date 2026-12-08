@@ -381,18 +381,45 @@ class SocialMemoryService(
               )
               .catchAll(_ => ZIO.succeed(Nil))
         members <-
-          if (rosterIntent.isDefined && chat.chatType == "group" && chat.chatId > 0)
-            loadGroupMembers(chat.chatId)
-          else ZIO.succeed(Nil)
+          rosterIntent match {
+            case Some(intent)
+                if intent != SocialRosterQuery.Intent.OpenPickKnown &&
+                  chat.chatType == "group" && chat.chatId > 0 =>
+              loadGroupMembers(chat.chatId)
+            case _ => ZIO.succeed(Nil)
+          }
         allKnownForRoster <-
-          if (rosterIntent.isDefined && chat.chatType == "group" && chat.chatId > 0)
-            pool.listAllProfiles().catchAll(_ => ZIO.succeed(aliasProfiles))
-          else ZIO.succeed(Nil)
+          rosterIntent match {
+            case Some(SocialRosterQuery.Intent.OpenPickKnown)
+                if chat.chatType == "group" && chat.chatId > 0 && resolved.relatedIds.isEmpty =>
+              pool
+                .listQqIdsKnownInChat(chat)
+                .flatMap(ids => pool.getProfiles(ids))
+                .map(_.values.toList)
+                .catchAll(_ => ZIO.succeed(Nil))
+            case Some(_) if chat.chatType == "group" && chat.chatId > 0 =>
+              pool.listAllProfiles().catchAll(_ => ZIO.succeed(aliasProfiles))
+            case _ => ZIO.succeed(Nil)
+          }
         rosterHint =
           if (chat.chatType == "group" && chat.chatId > 0)
-            rosterIntent.map { intent =>
-              val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId)
-              SocialRosterQuery.format(intent, known, math.max(80, s.maxPromptChars))
+            rosterIntent.flatMap {
+              case SocialRosterQuery.Intent.OpenPickKnown =>
+                // 句中已解析出第三人名：走座位图，不注入开放全池
+                if (resolved.relatedIds.nonEmpty) None
+                else {
+                  val known = SocialRosterQuery.fromChatProfiles(allKnownForRoster, selfId)
+                  Some(
+                    SocialRosterQuery.format(
+                      SocialRosterQuery.Intent.OpenPickKnown,
+                      known,
+                      math.max(80, s.maxPromptChars),
+                    ),
+                  )
+                }
+              case intent =>
+                val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId)
+                Some(SocialRosterQuery.format(intent, known, math.max(80, s.maxPromptChars)))
             }
           else None
         speakerProfile = profiles.get(resolved.speakerId)
