@@ -14,7 +14,7 @@ object ReplyExpand {
   private val AtCq =
     """\[CQ:at,([^\]]*)\]""".r
 
-  private val AtQqParam =
+  private val AtQQParam =
     """(?:^|,)qq=(\d+)(?:,|$)""".r.unanchored
 
   private val AtNameParam =
@@ -36,10 +36,10 @@ object ReplyExpand {
     extractIds(message).nonEmpty
 
   /** 正文里所有 `[CQ:at,qq=…]` 的 QQ 号（去重，保持出现顺序）。 */
-  def extractAtQqIds(message: String): List[Long] = {
+  def extractAtQQIds(message: String): List[Long] = {
     val out = scala.collection.mutable.LinkedHashSet.empty[Long]
     AtCq.findAllMatchIn(Option(message).getOrElse("")).foreach { m =>
-      AtQqParam.findFirstMatchIn(m.group(1)).foreach { qq =>
+      AtQQParam.findFirstMatchIn(m.group(1)).foreach { qq =>
         qq.group(1).toLongOption.filter(_ > 0).foreach(out.add)
       }
     }
@@ -51,7 +51,7 @@ object ReplyExpand {
 
   /** 是否 @ 了别人（排除机器人自己）。 */
   def atsOthersNotBot(message: String, selfId: Long): Boolean =
-    extractAtQqIds(message).exists(id => id != selfId)
+    extractAtQQIds(message).exists(id => id != selfId)
 
   /**
    * 把文中每个 reply CQ 换成 resolve(id) 的引用正文；resolve 失败则保留原 CQ。
@@ -81,7 +81,7 @@ object ReplyExpand {
         src,
         m => {
           val params = m.group(1)
-          val qq = AtQqParam.findFirstMatchIn(params).flatMap(_.group(1).toLongOption)
+          val qq = AtQQParam.findFirstMatchIn(params).flatMap(_.group(1).toLongOption)
           val fromCq = AtNameParam.findFirstMatchIn(params).map(_.group(1).trim).filter(_.nonEmpty)
           val label =
             fromCq

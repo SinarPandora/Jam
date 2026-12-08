@@ -101,7 +101,7 @@ final case class SocialPendingDelta(
   name: String,
   aliases: List[String] = Nil,
   facts: List[String] = Nil,
-  introducerQq: Long = 0L,
+  introducerQQ: Long = 0L,
   relationHint: String = "",
 )
 
@@ -127,7 +127,7 @@ final case class SocialSeatContext(
   relations: List[SocialRelationRecord] = Nil,
   topicFallback: List[ChatTopicCardRecord] = Nil,
   pendingMentions: List[SocialPendingProfileRecord] = Nil,
-  extraNamesByQq: Map[Long, String] = Map.empty,
+  extraNamesByQQ: Map[Long, String] = Map.empty,
   /** 机器人自己的可见事实（群聊补充的经历） */
   selfFacts: List[SocialProfileFactRecord] = Nil,
   /** 大家给机器人起的外号 */
@@ -141,7 +141,7 @@ final case class SocialSeatContext(
 /** 座位图正文 + 对话行可用的首选称呼（有首选名时盖过群名片）。 */
 final case class SocialSeatPrompt(
   body: Option[String] = None,
-  preferredNamesByQq: Map[Long, String] = Map.empty,
+  preferredNamesByQQ: Map[Long, String] = Map.empty,
 )
 
 object SocialKinds {

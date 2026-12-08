@@ -107,7 +107,7 @@ object TopicLineGrouper {
       substantive.foreach { m =>
         val tok = extractTokens(m.expandedText)
         val replyIds = ReplyExpand.extractIds(m.rawText)
-        val atIds = ReplyExpand.extractAtQqIds(m.rawText)
+        val atIds = ReplyExpand.extractAtQQIds(m.rawText)
 
         val matchedByReply =
           if (replyIds.isEmpty) None

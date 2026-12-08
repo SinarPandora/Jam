@@ -9,7 +9,7 @@ import o.lartifa.jam.cool.qq.listener.MsgMatchers
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.cool.qq.listener.fsm.FSMModeRouter
 import o.lartifa.jam.cool.qq.listener.listenerCommonPool
-import o.lartifa.jam.llm.{ChatFallbackService, LlmChatConfig, LlmChatSessionGate, SsdlRewriteClassify}
+import o.lartifa.jam.llm.{ChatFallbackService, LLMChatConfig, LLMChatSessionGate, SsdlRewriteClassify}
 import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
@@ -94,8 +94,8 @@ object SSDLRuleRunner {
   /** 总开关开 + 本会话开闲聊 + 步骤为软命中 → 静音改写 */
   private def shouldSoftRewrite(event: ChatMessage, stepId: Long, pool: StepPool): Boolean = {
     val llmOn =
-      Try(LlmChatConfig.config).toOption.exists(c => c.enabled && c.apiKey.nonEmpty) &&
-        LlmChatSessionGate.isAllowed(ChatInfo(event))
+      Try(LLMChatConfig.config).toOption.exists(c => c.enabled && c.apiKey.nonEmpty) &&
+        LLMChatSessionGate.isAllowed(ChatInfo(event))
     if (!llmOn) false
     else
       pool.getById(stepId).exists(SsdlRewriteClassify.isSoftRewrite(_, pool))

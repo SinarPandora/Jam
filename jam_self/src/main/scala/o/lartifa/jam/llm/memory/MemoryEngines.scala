@@ -1,6 +1,6 @@
 package o.lartifa.jam.llm.memory
 
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.topic_card.TopicCardMemoryEngine
 import o.lartifa.jam.pool.JamContext
 
@@ -10,7 +10,7 @@ import o.lartifa.jam.pool.JamContext
  */
 object MemoryEngines {
 
-  def current(cfg: () => LlmChatConfig = () => LlmChatConfig.config): MemoryEngine = {
+  def current(cfg: () => LLMChatConfig = () => LLMChatConfig.config): MemoryEngine = {
     warnIfLegacyEngineConfigured()
     if (cfg().embeddingModel.isBlank) {
       val logger = JamContext.loggerFactory.get().getLogger(MemoryEngines.getClass)
@@ -21,7 +21,7 @@ object MemoryEngines {
 
   /** 配置里若还留着已删引擎名，打一次告警（不改行为）。 */
   private[memory] def warnIfLegacyEngineConfigured(): Unit = {
-    LlmChatConfig.legacyEngineNameInConfig.foreach { name =>
+    LLMChatConfig.legacyEngineNameInConfig.foreach { name =>
       val logger = JamContext.loggerFactory.get().getLogger(MemoryEngines.getClass)
       logger.warning(
         s"memory.engine=$name 已退役，闲聊固定走话题卡；请删掉该配置项后发 !R",

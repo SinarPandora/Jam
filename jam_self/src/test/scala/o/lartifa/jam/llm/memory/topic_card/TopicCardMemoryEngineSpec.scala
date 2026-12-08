@@ -6,7 +6,7 @@ import o.lartifa.jam.database.ChatTopicCardHit
 import o.lartifa.jam.llm.memory.MemoryPromptBits
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.social.{SocialMemoryService, SocialSettings}
-import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
+import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
@@ -52,8 +52,8 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
   private def baseCfg(
     topic: TopicCardSettings = quietTopic(),
     embeddingModel: String = "",
-  ): LlmChatConfig =
-    LlmChatConfig(
+  ): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -149,7 +149,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         ): Task[String] = reflectTask
       }
       val buffer = run(TopicCardBuffer.make(new ChatDebouncer()))
-      // 单测默认关掉社交；仍注入同一 cfg，避免走到未初始化的 LlmChatConfig.config
+      // 单测默认关掉社交；仍注入同一 cfg，避免走到未初始化的 LLMChatConfig.config
       val socialSvc = new SocialMemoryService(
         topicPool = pool,
         chatClient = stubChat,

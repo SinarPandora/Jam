@@ -7,7 +7,7 @@ import zio.Task
 /**
  * SXDL 未捕获消息时触发 LLM 闲聊兜底。
  */
-object LlmChatFallbackTask extends PostUnProcessedHandleTask("LLM闲聊") {
+object LLMChatFallbackTask extends PostUnProcessedHandleTask("LLM闲聊") {
   override def execute(event: ChatMessage): Task[Unit] =
     ChatFallbackService.shared.maybeReply(event)
 }

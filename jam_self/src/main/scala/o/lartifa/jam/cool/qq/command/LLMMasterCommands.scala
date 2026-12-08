@@ -2,11 +2,11 @@ package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.llm.{
-  LlmChatConfig,
-  LlmChatSessionGate,
-  LlmThinkGate,
-  LlmVisionGate,
-  LlmWebSearchGate,
+  LLMChatConfig,
+  LLMChatSessionGate,
+  LLMThinkGate,
+  LLMVisionGate,
+  LLMWebSearchGate,
   RemindTimeParse,
   ReplyThinkStats,
 }
@@ -35,11 +35,11 @@ import scala.util.matching.Regex
 /**
  * 闲聊相关主人入口（运营可用 A）：话题卡 / 社交 / 喜好 / 网感词条 / 说法 / 黑话 / 表情 / 提醒 / 状态。
  */
-object LlmMasterCommands {
+object LLMMasterCommands {
 
   private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
   private val TopicTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-  private val AtOrQq: Regex = """(?:\[CQ:at,(?:[^\[\]]*?,)?qq=)?(\d+)(?:,[^\]]*)?\]?""".r
+  private val AtOrQQ: Regex = """(?:\[CQ:at,(?:[^\[\]]*?,)?qq=)?(\d+)(?:,[^\]]*)?\]?""".r
 
   def commands: List[MasterEverywhereCommand] = List(
     EnableChat,
@@ -74,9 +74,9 @@ object LlmMasterCommands {
     ChatStatus,
   )
 
-  private[command] def parseQq(raw: String): Option[Long] =
+  private[command] def parseQQ(raw: String): Option[Long] =
     Option(raw).map(_.trim).filter(_.nonEmpty).flatMap {
-      case AtOrQq(id) => id.toLongOption
+      case AtOrQQ(id) => id.toLongOption
       case other      => other.toLongOption
     }
 
@@ -107,42 +107,42 @@ object LlmMasterCommands {
 
   private object EnableChat extends MasterEverywhereCommand("开闲聊") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmChatSessionGate.enable(ChatInfo(chat)).as("已打开本会话闲聊")
+      LLMChatSessionGate.enable(ChatInfo(chat)).as("已打开本会话闲聊")
   }
 
   private object DisableChat extends MasterEverywhereCommand("关闲聊") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmChatSessionGate.disable(ChatInfo(chat)).as("已关闭本会话闲聊")
+      LLMChatSessionGate.disable(ChatInfo(chat)).as("已关闭本会话闲聊")
   }
 
   private object EnableWebSearch extends MasterEverywhereCommand("开搜索") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmWebSearchGate.enable().as("已打开网络搜索")
+      LLMWebSearchGate.enable().as("已打开网络搜索")
   }
 
   private object DisableWebSearch extends MasterEverywhereCommand("关搜索") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmWebSearchGate.disable().as("已关闭网络搜索")
+      LLMWebSearchGate.disable().as("已关闭网络搜索")
   }
 
   private object EnableVision extends MasterEverywhereCommand("开看图") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmVisionGate.enable().as("已打开看图")
+      LLMVisionGate.enable().as("已打开看图")
   }
 
   private object DisableVision extends MasterEverywhereCommand("关看图") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmVisionGate.disable().as("已关闭看图")
+      LLMVisionGate.disable().as("已关闭看图")
   }
 
   private object EnableThink extends MasterEverywhereCommand("开思考") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmThinkGate.enable().as("已打开思考")
+      LLMThinkGate.enable().as("已打开思考")
   }
 
   private object DisableThink extends MasterEverywhereCommand("关思考") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      LlmThinkGate.disable().as("已关闭思考")
+      LLMThinkGate.disable().as("已关闭思考")
   }
 
   private object ListTopics extends MasterEverywhereCommand("看话题") {
@@ -191,7 +191,7 @@ object LlmMasterCommands {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.isEmpty) ZIO.succeed("请这样写：看人 @群友  或  看人 QQ号")
       else
-        parseQq(args.head) match {
+        parseQQ(args.head) match {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
           case Some(qid) =>
             val pool = SocialMemoryPool.shared
@@ -295,7 +295,7 @@ object LlmMasterCommands {
       if (args.sizeIs < 2)
         ZIO.succeed("请这样写：改印象 @群友 内容（可写「称呼：xx」「口吻：xx」或「删外号：xx」）")
       else
-        parseQq(args.head) match {
+        parseQQ(args.head) match {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
           case Some(qid) =>
             val content = args.tail.mkString(" ").trim
@@ -303,7 +303,7 @@ object LlmMasterCommands {
               case None => ZIO.succeed("印象内容不能为空")
               case Some(edit) =>
                 val pool = SocialMemoryPool.shared
-                val ttl = LlmChatConfig.config.topicCard.social.suppressTtlDays
+                val ttl = LLMChatConfig.config.topicCard.social.suppressTtlDays
                 edit match {
                   case ImpressionEdit.SetName(name) =>
                     pool.setPreferredName(qid, name).as(s"已记下「$qid」：$content")
@@ -324,7 +324,7 @@ object LlmMasterCommands {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 3) ZIO.succeed("请这样写：记关系 @A @B 关系描述")
       else
-        (parseQq(args.head), parseQq(args(1))) match {
+        (parseQQ(args.head), parseQQ(args(1))) match {
           case (Some(a), Some(b)) =>
             val relation = args.drop(2).mkString(" ").trim
             if (relation.isEmpty) ZIO.succeed("请写上关系描述")
@@ -340,7 +340,7 @@ object LlmMasterCommands {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.sizeIs < 2) ZIO.succeed("请这样写：忘关系 @A @B")
       else
-        (parseQq(args.head), parseQq(args(1))) match {
+        (parseQQ(args.head), parseQQ(args(1))) match {
           case (Some(a), Some(b)) =>
             SocialMemoryPool.shared.deleteRelation(a, b).map {
               case true  => s"已忘掉关系：$a <-> $b"
@@ -354,12 +354,12 @@ object LlmMasterCommands {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       if (args.isEmpty) ZIO.succeed("请这样写：删人 @群友；或 删人 @群友 关键词")
       else
-        parseQq(args.head) match {
+        parseQQ(args.head) match {
           case None => ZIO.succeed("请写正确的 QQ 号或 @群友")
           case Some(qid) =>
             val keyword = args.drop(1).mkString(" ").trim
             val pool = SocialMemoryPool.shared
-            val ttl = LlmChatConfig.config.topicCard.social.suppressTtlDays
+            val ttl = LLMChatConfig.config.topicCard.social.suppressTtlDays
             if (keyword.isEmpty)
               pool.clearPerson(qid).as(s"已清空「$qid」的社交档案与相关关系")
             else
@@ -373,7 +373,7 @@ object LlmMasterCommands {
   }
 
   private def usesComNetSense: Boolean =
-    LlmChatConfig.config.topicCard.netSense.enabled
+    LLMChatConfig.config.topicCard.netSense.enabled
 
   private object ListNetSense extends MasterEverywhereCommand("看词条") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
@@ -510,9 +510,9 @@ object LlmMasterCommands {
   private object ChatStatus extends MasterEverywhereCommand("闲聊状态") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       ZIO.attempt {
-        val c = LlmChatConfig.config
+        val c = LLMChatConfig.config
         val key = if (c.apiKey.isBlank) "未配置" else "已配置"
-        val sessionOn = LlmChatSessionGate.isAllowed(ChatInfo(chat))
+        val sessionOn = LLMChatSessionGate.isAllowed(ChatInfo(chat))
         val chatKey = ChatInfo(chat).serialize
         val prefOn = c.topicCard.preference.enabled
         val (innateCnt, masterCnt, learnedCnt) = PreferenceMemoryService.shared.cachedOriginCounts()
@@ -526,13 +526,13 @@ object LlmMasterCommands {
            |社交记忆：${if (c.topicCard.social.enabled) "开" else "关"}
            |个人喜好：$prefLine
            |网感词条：${if (netSenseOn) "开" else "关"}
-           |网络搜索：${if (LlmWebSearchGate.isEnabled) "开" else "关"}
-           |看图：${if (LlmVisionGate.isEnabled) "开" else "关"}
-           |思考：${if (LlmThinkGate.isEnabled) "开" else "关"}
+           |网络搜索：${if (LLMWebSearchGate.isEnabled) "开" else "关"}
+           |看图：${if (LLMVisionGate.isEnabled) "开" else "关"}
+           |思考：${if (LLMThinkGate.isEnabled) "开" else "关"}
            |认真思考：本会话 ${ReplyThinkStats.sessionSent(chatKey)} 次 / 启动后共 ${ReplyThinkStats.totalSent} 次
            |密钥：$key
            |模型：${c.model}
-           |已开会话数：${LlmChatSessionGate.snapshot.size}
+           |已开会话数：${LLMChatSessionGate.snapshot.size}
            |表达：${if (c.useExpression) "开" else "关"}
            |表情附带：${if (c.appendEmoji) "开" else "关"}
            |Focus 组：${c.focusGroups.size} / 共规划：${if (c.focusCoplan) "开" else "关"}""".stripMargin

@@ -15,7 +15,7 @@ import zio.{Task, ZIO}
 import java.time.ZonedDateTime
 import java.util.concurrent.atomic.AtomicInteger
 
-class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
+class LLMDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
 
   override def beforeAll(): Unit = {
     if (JamContext.loggerFactory.get() == null) {
@@ -23,8 +23,8 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
     }
   }
 
-  private def stubCfg(autoDream: Boolean, key: String): LlmChatConfig =
-    LlmChatConfig(
+  private def stubCfg(autoDream: Boolean, key: String): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk",
@@ -57,7 +57,7 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       reflectApiKey = key,
     )
 
-  private def idleSocial(cfg: () => LlmChatConfig): SocialMemoryService =
+  private def idleSocial(cfg: () => LLMChatConfig): SocialMemoryService =
     new SocialMemoryService(
       pool = new SocialMemoryPool(null),
       topicPool = new ChatTopicCardPool(null),
@@ -67,12 +67,12 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
 
-  private def idlePreference(cfg: () => LlmChatConfig): PreferenceMemoryService =
+  private def idlePreference(cfg: () => LLMChatConfig): PreferenceMemoryService =
     new PreferenceMemoryService(chatClient = new OpenAiChatClient(cfg), cfg = cfg) {
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
 
-  private def idleNetSense(cfg: () => LlmChatConfig): NetSenseMemoryService =
+  private def idleNetSense(cfg: () => LLMChatConfig): NetSenseMemoryService =
     new NetSenseMemoryService(chatClient = new OpenAiChatClient(cfg), cfg = cfg) {
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
@@ -82,7 +82,7 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       zio.Runtime.default.unsafe.run(task).getOrThrow()
     }
 
-  "LlmDreamService" should "call narrative when topic picker returns candidates" in {
+  "LLMDreamService" should "call narrative when topic picker returns candidates" in {
     val completeCalls = new AtomicInteger(0)
     val cfg = stubCfg(autoDream = true, key = "sk-reflect")
     val cfgFn = () => cfg
@@ -109,7 +109,7 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
         ZIO.succeed("梦见自己在爬塔")
       }
     }
-    val dream = new LlmDreamService(
+    val dream = new LLMDreamService(
       client = client,
       social = idleSocial(cfgFn),
       preference = idlePreference(cfgFn),
@@ -148,7 +148,7 @@ class LlmDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
         ZIO.succeed("不该调用")
       }
     }
-    val dream = new LlmDreamService(
+    val dream = new LLMDreamService(
       client = client,
       social = idleSocial(cfgFn),
       preference = idlePreference(cfgFn),

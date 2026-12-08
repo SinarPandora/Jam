@@ -12,7 +12,7 @@ import o.lartifa.jam.llm.memory.social.{
   SocialSeatPrompt,
 }
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
-import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
@@ -34,7 +34,7 @@ final class TopicCardMemoryEngine(
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
   socialPool: SocialMemoryPool = SocialMemoryPool.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) extends MemoryEngine {
 
@@ -119,7 +119,7 @@ final class TopicCardMemoryEngine(
     } yield topicBits.copy(
       socialMemory = socialPack.body,
       socialHeaderOverride = socialPack.body.map(_ => SocialPromptFormatter.DefaultHeader),
-      preferredNamesByQq = socialPack.preferredNamesByQq,
+      preferredNamesByQQ = socialPack.preferredNamesByQQ,
       preferenceMemory = prefBody,
       preferenceHeaderOverride = prefBody.map(_ => PreferencePromptFormatter.DefaultHeader),
       netSenseMemory = netSenseBody,

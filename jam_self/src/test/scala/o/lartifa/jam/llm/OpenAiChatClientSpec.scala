@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
 
   private val client = new OpenAiChatClient(() =>
-    LlmChatConfig(
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",
@@ -189,7 +189,7 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     json should not include "\"temperature\""
   }
 
-  "LlmChatConfig reflect endpoints" should "fall back to main chat endpoint when reflect fields empty" in {
+  "LLMChatConfig reflect endpoints" should "fall back to main chat endpoint when reflect fields empty" in {
     val cfg = clientCfg.copy(
       baseUrl = "https://api.deepseek.com/v1",
       apiKey = "main-key",
@@ -209,8 +209,8 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     custom.resolvedReflectModel shouldBe "deepseek-v4-pro"
   }
 
-  private def clientCfg: LlmChatConfig =
-    LlmChatConfig(
+  private def clientCfg: LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",

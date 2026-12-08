@@ -144,7 +144,7 @@ private[llm] final class ReplyCoordinator(
     waitForThink: Boolean = false,
   ): Task[Option[ReplyToken]] =
     interruptMode match {
-      case LlmChatConfig.ReplyInterruptNewerApproved =>
+      case LLMChatConfig.ReplyInterruptNewerApproved =>
         tryBeginImmediate(chatKey, isDeep = isDeep, waitForThink = waitForThink)
       case _ =>
         ZIO.succeed {

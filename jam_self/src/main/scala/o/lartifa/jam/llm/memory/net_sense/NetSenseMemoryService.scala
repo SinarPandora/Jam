@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.net_sense
 
 import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord, NetSenseTermRecord}
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
-import o.lartifa.jam.llm.{ChatPromptBuilder, LlmChatConfig, LlmChatSessionGate, OpenAiChatClient}
+import o.lartifa.jam.llm.{ChatPromptBuilder, LLMChatConfig, LLMChatSessionGate, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, NetSensePool}
 import _root_.zio.{Task, ZIO}
@@ -16,12 +16,12 @@ class NetSenseMemoryService(
   pool: NetSensePool = NetSensePool.shared,
   topicPool: ChatTopicCardPool = ChatTopicCardPool.shared,
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
   recentMessages: (ChatInfo, Int) => Task[Seq[MessageRecord]] =
     (chat, limit) => JamContext.messagePool.lastsForChat(chat, limit, 1),
   activeChats: () => List[ChatInfo] =
-    () => LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey),
+    () => LLMChatSessionGate.snapshot.flatMap(ChatInfo.parseKey),
 ) {
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[NetSenseMemoryService]).debug(msg))

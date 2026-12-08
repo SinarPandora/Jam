@@ -47,8 +47,8 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
       outbound = out,
     )
 
-  private def baseConfig(waitForThink: Boolean): LlmChatConfig =
-    LlmChatConfig(
+  private def baseConfig(waitForThink: Boolean): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -125,7 +125,7 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
   }
 
   private def makeService(
-    cfg: LlmChatConfig,
+    cfg: LLMChatConfig,
     client: OpenAiChatClient,
     replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict],
   ): ChatFallbackService =

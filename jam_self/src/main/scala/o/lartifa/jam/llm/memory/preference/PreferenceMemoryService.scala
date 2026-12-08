@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.database.BotPreferenceRecord
 import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
-import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.pool.{BotPreferencePool, JamContext, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
 
@@ -20,7 +20,7 @@ class PreferenceMemoryService(
   socialPool: SocialMemoryPool = SocialMemoryPool.shared,
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
   embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) {
   private lazy val logger: HyLogger =

@@ -70,8 +70,8 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       timestamp = LocalDateTime.now(),
     )
 
-  private def baseConfig: LlmChatConfig =
-    LlmChatConfig(
+  private def baseConfig: LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -166,7 +166,7 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
   }
 
   private def makeService(
-    cfg: LlmChatConfig,
+    cfg: LLMChatConfig,
     gate: RecordingGate,
     history: Seq[MessageRecord],
     replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict],
@@ -192,7 +192,7 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
 
     )
 
-  private def stubClient(cfg: LlmChatConfig): OpenAiChatClient =
+  private def stubClient(cfg: LLMChatConfig): OpenAiChatClient =
     new OpenAiChatClient(() => cfg) {
       override def complete(
         system: String,

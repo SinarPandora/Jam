@@ -1,7 +1,7 @@
 package o.lartifa.jam.llm
 
 import com.typesafe.config.ConfigFactory
-import o.lartifa.jam.cool.qq.command.LlmMasterCommands
+import o.lartifa.jam.cool.qq.command.LLMMasterCommands
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
@@ -10,7 +10,7 @@ import org.scalatest.matchers.should.Matchers
 import zio.{Runtime, Task, Unsafe}
 
 /** 退役旧笔记 / 旧黑话命令后的主人入口回归。 */
-class LlmMasterCommandsRetireSpec extends AnyFlatSpec with Matchers {
+class LLMMasterCommandsRetireSpec extends AnyFlatSpec with Matchers {
 
   private def run[A](task: Task[A]): A =
     Unsafe.unsafe { implicit u =>
@@ -45,18 +45,18 @@ class LlmMasterCommandsRetireSpec extends AnyFlatSpec with Matchers {
     outbound = outbound,
   )
 
-  "LlmMasterCommands 记黑话" should "refuse when net-sense is disabled" in {
-    val base = LlmChatConfig.fromRoot(ConfigFactory.empty(), jamConfigPath = "")
+  "LLMMasterCommands 记黑话" should "refuse when net-sense is disabled" in {
+    val base = LLMChatConfig.fromRoot(ConfigFactory.empty(), jamConfigPath = "")
     val off = base.copy(
       topicCard = base.topicCard.copy(netSense = NetSenseSettings(enabled = false)),
     )
-    LlmChatConfig.installConfigForTest(off)
+    LLMChatConfig.installConfigForTest(off)
     try {
-      val cmd = LlmMasterCommands.commands
+      val cmd = LLMMasterCommands.commands
         .find(_.names.map(_.toLowerCase).contains("记黑话"))
         .getOrElse(fail("missing 记黑话"))
       run(cmd.task(groupMsg("!记黑话 词 义"), "记黑话", List("词", "义"))) shouldBe
         "网感词条未开启，现在记不了"
-    } finally LlmChatConfig.clearConfigForTest()
+    } finally LLMChatConfig.clearConfigForTest()
   }
 }

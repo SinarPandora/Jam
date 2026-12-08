@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.{BotPreferenceRecord, ChatTopicCardRecord}
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.preference.{
   PreferenceMatch,
   PreferenceMemoryService,
@@ -18,8 +18,8 @@ import java.time.{LocalDateTime, ZoneId, ZonedDateTime}
 
 class DreamTopicPickServiceSpec extends AnyFlatSpec with Matchers {
 
-  private def stubCfg(prefOn: Boolean = true): LlmChatConfig =
-    LlmChatConfig(
+  private def stubCfg(prefOn: Boolean = true): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk",

@@ -1,31 +1,31 @@
 package o.lartifa.jam.llm.memory
 
 import com.typesafe.config.ConfigFactory
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.topic_card.TopicCardMemoryEngine
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
 
-  "LlmChatConfig.readLegacyEngineName" should "ignore empty and topic_card aliases" in {
-    LlmChatConfig.readLegacyEngineName(ConfigFactory.empty()) shouldBe None
-    LlmChatConfig.readLegacyEngineName(
+  "LLMChatConfig.readLegacyEngineName" should "ignore empty and topic_card aliases" in {
+    LLMChatConfig.readLegacyEngineName(ConfigFactory.empty()) shouldBe None
+    LLMChatConfig.readLegacyEngineName(
       ConfigFactory.parseString("""memory { engine = "topic_card" }"""),
     ) shouldBe None
-    LlmChatConfig.readLegacyEngineName(
+    LLMChatConfig.readLegacyEngineName(
       ConfigFactory.parseString("""memory { engine = "topic-card" }"""),
     ) shouldBe None
   }
 
   it should "surface retired engine names for warning" in {
-    LlmChatConfig.readLegacyEngineName(
+    LLMChatConfig.readLegacyEngineName(
       ConfigFactory.parseString("""memory { engine = "mai_bot" }"""),
     ) shouldBe Some("mai_bot")
-    LlmChatConfig.readLegacyEngineName(
+    LLMChatConfig.readLegacyEngineName(
       ConfigFactory.parseString("""memory { engine = "neuron" }"""),
     ) shouldBe Some("neuron")
-    LlmChatConfig.readLegacyEngineName(
+    LLMChatConfig.readLegacyEngineName(
       ConfigFactory.parseString("""memory { engine = "weird" }"""),
     ) shouldBe Some("weird")
   }
@@ -35,8 +35,8 @@ class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
     MemoryEngines.current(() => cfg) shouldBe theSameInstanceAs(TopicCardMemoryEngine.shared)
   }
 
-  private def stubCfg(): LlmChatConfig =
-    LlmChatConfig(
+  private def stubCfg(): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",

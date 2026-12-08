@@ -14,10 +14,10 @@ final case class SocialPendingProfileRecord(
   name: String = "",
   aliases: String = "",
   facts: String = "",
-  introducerQq: Long = 0L,
+  introducerQQ: Long = 0L,
   relationHint: String = "",
   status: String = "pending",
-  claimedQq: Option[Long] = None,
+  claimedQQ: Option[Long] = None,
   createdAt: LocalDateTime,
   updatedAt: LocalDateTime,
 )

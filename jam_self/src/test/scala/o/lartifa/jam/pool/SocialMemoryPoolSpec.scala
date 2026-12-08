@@ -289,7 +289,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
           name = "阿明",
           aliases = List("大猫"),
           facts = List("很会画画"),
-          introducerQq = 101L,
+          introducerQQ = 101L,
           relationHint = "画友",
         ),
         now,

@@ -6,9 +6,9 @@ import org.scalatest.matchers.should.Matchers
 
 import java.nio.file.{Files, Paths}
 
-class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
+class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
 
-  "LlmChatConfig.fromRoot" should "parse shipped jam_config.conf across all 8 blocks" in {
+  "LLMChatConfig.fromRoot" should "parse shipped jam_config.conf across all 8 blocks" in {
     val confPath = Seq(
       "jam_self/conf/ssdl/config/jam_config.conf",
       "conf/ssdl/config/jam_config.conf",
@@ -16,13 +16,13 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     confPath shouldBe defined
 
     val root = ConfigFactory.parseFile(confPath.get.toFile).resolve()
-    val cfg = LlmChatConfig.fromRoot(root, confPath.get.toString)
+    val cfg = LLMChatConfig.fromRoot(root, confPath.get.toString)
 
     cfg.enabled shouldBe false
     cfg.baseUrl shouldBe "https://api.deepseek.com/v1"
     cfg.model shouldBe "deepseek-flash"
     cfg.thinking shouldBe false
-    cfg.thinkingParamStyle shouldBe LlmChatConfig.ThinkingStyleAuto
+    cfg.thinkingParamStyle shouldBe LLMChatConfig.ThinkingStyleAuto
     cfg.contextSize shouldBe 20
     cfg.maxTokens shouldBe 120
     cfg.maxTokensRich shouldBe 320
@@ -34,7 +34,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.contextSize shouldBe 20
     cfg.replyJudgePrompt should include("接话")
     cfg.replyRulesPrompt should include("静默背景")
-    cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    cfg.replyInterruptMode shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
     cfg.visionMaxBytes shouldBe 4 * 1024 * 1024
     cfg.visionDownloadMaxBytes shouldBe 20 * 1024 * 1024
     cfg.visionMozJpegPath shouldBe ""
@@ -205,13 +205,13 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |  }
         |}""".stripMargin
 
-    val cfg = LlmChatConfig.fromRoot(ConfigFactory.parseString(hocon), "/tmp/jam_config.conf")
+    val cfg = LLMChatConfig.fromRoot(ConfigFactory.parseString(hocon), "/tmp/jam_config.conf")
 
     cfg.enabled shouldBe true
     cfg.baseUrl shouldBe "https://example.com/v1"
     cfg.model shouldBe "chat-model"
     cfg.thinking shouldBe true
-    cfg.thinkingParamStyle shouldBe LlmChatConfig.ThinkingStyleOpenAI
+    cfg.thinkingParamStyle shouldBe LLMChatConfig.ThinkingStyleOpenAI
     cfg.temperature shouldBe 0.6
     cfg.timeoutMs shouldBe 15000
     cfg.maxTokens shouldBe 200
@@ -232,7 +232,7 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.softJunkGuard shouldBe false
     cfg.typingCharsPerSec shouldBe 20.0
     cfg.typingMaxMs shouldBe 1500
-    cfg.replyInterruptMode shouldBe LlmChatConfig.ReplyInterruptNewerApproved
+    cfg.replyInterruptMode shouldBe LLMChatConfig.ReplyInterruptNewerApproved
     cfg.immediateOnPrivate shouldBe false
     cfg.immediateOnAt shouldBe false
     cfg.debounceMs shouldBe 800

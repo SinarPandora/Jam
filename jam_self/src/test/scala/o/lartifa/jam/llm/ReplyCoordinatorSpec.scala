@@ -18,12 +18,12 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  "LlmChatConfig.normalizeReplyInterruptMode" should "default unknown values to immediate_only" in {
-    LlmChatConfig.normalizeReplyInterruptMode("") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
-    LlmChatConfig.normalizeReplyInterruptMode("unknown") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
-    LlmChatConfig.normalizeReplyInterruptMode("immediate_only") shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
-    LlmChatConfig.normalizeReplyInterruptMode("NEWER_APPROVED") shouldBe LlmChatConfig.ReplyInterruptNewerApproved
-    LlmChatConfig.normalizeReplyInterruptMode(" newer ") shouldBe LlmChatConfig.ReplyInterruptNewerApproved
+  "LLMChatConfig.normalizeReplyInterruptMode" should "default unknown values to immediate_only" in {
+    LLMChatConfig.normalizeReplyInterruptMode("") shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
+    LLMChatConfig.normalizeReplyInterruptMode("unknown") shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
+    LLMChatConfig.normalizeReplyInterruptMode("immediate_only") shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
+    LLMChatConfig.normalizeReplyInterruptMode("NEWER_APPROVED") shouldBe LLMChatConfig.ReplyInterruptNewerApproved
+    LLMChatConfig.normalizeReplyInterruptMode(" newer ") shouldBe LLMChatConfig.ReplyInterruptNewerApproved
   }
 
   it should "parse reply_interrupt_mode from jam_config.conf as immediate_only by default" in {
@@ -34,7 +34,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     path shouldBe defined
     val conf = ConfigFactory.parseFile(path.get.toFile).resolve()
     val raw = conf.getString("llm_chat.reply.interrupt_mode")
-    LlmChatConfig.normalizeReplyInterruptMode(raw) shouldBe LlmChatConfig.ReplyInterruptImmediateOnly
+    LLMChatConfig.normalizeReplyInterruptMode(raw) shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
   }
 
   "ReplyCoordinator (immediate_only)" should "keep an approved reply alive when chatter arrives" in {
@@ -45,7 +45,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        token <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        token <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ = token shouldBe defined
         _ <- coord
           .runWithRelease(chat, token) { handoff =>
@@ -73,21 +73,21 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
     val (secondDuringGen, secondDuringTyping, afterDone) = run {
       for {
-        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ = t1 shouldBe defined
         busyInside <- coord.isBusy(chat)
         _ = busyInside shouldBe true
         // 阶段一：还在生成中
-        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t2 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         // 阶段二：进入打字等待中
         _ <- coord.runWithRelease(chat, t1) { handoff =>
           handoff.scheduleSend(debouncer, 100L) {
             ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("reply-1"))).unit
           }
         }
-        t3 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t3 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- ZIO.sleep(Duration.fromMillis(140))
-        t4 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t4 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.releaseActive(chat, t4)
       } yield (t2, t3, t4)
     }
@@ -106,11 +106,11 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.runWithRelease(chat, t1)(_ => ZIO.fail(new RuntimeException("boom"))).ignore
         busy <- coord.isBusy(chat)
         _ = busy shouldBe false
-        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t2 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ = t2 shouldBe defined
         _ <- coord.releaseActive(chat, t2)
       } yield ()
@@ -127,7 +127,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.runWithRelease(chat, t1) { handoff =>
           handoff.scheduleSend(debouncer, 150L) {
             ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("stale"))).unit
@@ -156,7 +156,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
     run {
       for {
-        t1 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved)
+        t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptNewerApproved)
         _ <- coord.runWithRelease(chat, t1) { handoff =>
           handoff.scheduleSend(debouncer, 150L) {
             ZIO.when(coord.stillCurrent(chat, t1))(ZIO.succeed(sent.add("first"))).unit
@@ -167,7 +167,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
         _ <- coord.noteHuman(chat)
         _ = coord.stillCurrent(chat, t1) shouldBe true
         // 新的已通过裁判的回复才顶掉上一句
-        t2 <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved)
+        t2 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptNewerApproved)
         _ = t2 shouldBe defined
         _ <- coord.runWithRelease(chat, t2) { handoff =>
           handoff.scheduleSend(debouncer, 20L) {
@@ -205,7 +205,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
         _ <- coord.noteHuman(chat)
         busyAfterHuman <- coord.isBusy(chat)
         _ = busyAfterHuman shouldBe false
-        norm <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptImmediateOnly)
+        norm <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.runWithRelease(chat, norm) { handoff =>
           handoff.scheduleSend(debouncer, 10L) {
             ZIO.when(coord.stillCurrent(chat, norm))(ZIO.succeed(sent.add("normal"))).unit
@@ -252,14 +252,14 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
       for {
         deepTok <- coord.tryBeginNormal(
           chat,
-          LlmChatConfig.ReplyInterruptNewerApproved,
+          LLMChatConfig.ReplyInterruptNewerApproved,
           isDeep = true,
           waitForThink = true,
         )
         _ = deepTok shouldBe defined
         _ <- coord.isDeepThinking(chat).map(_ shouldBe true)
         imm <- coord.tryBeginImmediate(chat, isDeep = false, waitForThink = true)
-        newer <- coord.tryBeginNormal(chat, LlmChatConfig.ReplyInterruptNewerApproved, isDeep = false, waitForThink = true)
+        newer <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptNewerApproved, isDeep = false, waitForThink = true)
         d1 <- coord.deferDuringThink(chat, msg(1L, "普通跟帖1"), immediate = false)
         d2 <- coord.deferDuringThink(chat, msg(2L, "[CQ:at,qq=9] 艾特"), immediate = true)
         d3 <- coord.deferDuringThink(chat, msg(3L, "普通跟帖2"), immediate = false)

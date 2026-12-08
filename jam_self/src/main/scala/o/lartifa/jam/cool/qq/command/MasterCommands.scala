@@ -31,10 +31,10 @@ object MasterCommands {
     ListPlugins, EnablePlugin, DisablePlugin, UninstallPlugin,
     WakeUpNow, GoASleepNow, ShowRawMessage, BanChat, AllowChat, ShowBanList,
     EnableNXJL, DisableNXJL
-  ) ++ LlmMasterCommands.commands ++ JamPluginLoader.loadedComponents.masterCommands
+  ) ++ LLMMasterCommands.commands ++ JamPluginLoader.loadedComponents.masterCommands
 
   /** 群友可用的 bang 指令（不查主人名单） */
-  def publicCommands: List[PublicEverywhereCommand] = LlmPublicCommands.commands
+  def publicCommands: List[PublicEverywhereCommand] = LLMPublicCommands.commands
 
   private object Ping extends MasterEverywhereCommand("ping", "在吗") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =

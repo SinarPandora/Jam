@@ -13,7 +13,7 @@ import scala.util.matching.Regex
  */
 object SocialParticipantResolver {
 
-  private val AtQq: Regex = """\[CQ:at,(?:[^\[\]]*?,)?qq=(\d+)[^\]]*\]""".r
+  private val AtQQ: Regex = """\[CQ:at,(?:[^\[\]]*?,)?qq=(\d+)[^\]]*\]""".r
   private val SelfIntro: Regex =
     """(?:以后叫我|可以叫我|请叫我|叫我|我是|我叫)\s*([^\s，。！？,!?；;：:「」""''（）()]{2,16})""".r
 
@@ -33,7 +33,7 @@ object SocialParticipantResolver {
     speakerId: Long,
     relatedIds: List[Long],
     /** 点名句式精确命中的外号（按 QQ），供座位图高亮「也叫」 */
-    matchedAliasesByQq: Map[Long, List[String]] = Map.empty,
+    matchedAliasesByQQ: Map[Long, List[String]] = Map.empty,
   )
 
   def resolve(
@@ -63,7 +63,7 @@ object SocialParticipantResolver {
         .filter(_.nonEmpty)
         .distinct
     cqSources.foreach { src =>
-      AtQq.findAllMatchIn(src).foreach { m =>
+      AtQQ.findAllMatchIn(src).foreach { m =>
         m.group(1).toLongOption.foreach(add)
       }
     }
@@ -95,7 +95,7 @@ object SocialParticipantResolver {
     ResolvedPeople(
       speakerId = speaker,
       relatedIds = ordered.iterator.take(maxN).toList,
-      matchedAliasesByQq = matchedAliases.iterator.map { case (k, v) => k -> v.toList }.toMap,
+      matchedAliasesByQQ = matchedAliases.iterator.map { case (k, v) => k -> v.toList }.toMap,
     )
   }
 
@@ -149,8 +149,8 @@ object SocialParticipantResolver {
             }
           }
           .toList
-        val distinctQq = hits.map(_._1).distinct
-        if (distinctQq.size == 1) hits.headOption.foreach(out.add)
+        val distinctQQ = hits.map(_._1).distinct
+        if (distinctQQ.size == 1) hits.headOption.foreach(out.add)
       }
       out.toList
     }
@@ -207,10 +207,10 @@ object SocialParticipantResolver {
   }
 
   /** 从文本批量提取 [CQ:at,qq=...] 里的 QQ 号（排除指定集合）。 */
-  def extractAtQqIds(texts: Seq[String], exclude: Set[Long] = Set.empty): List[Long] = {
+  def extractAtQQIds(texts: Seq[String], exclude: Set[Long] = Set.empty): List[Long] = {
     val out = mutable.LinkedHashSet.empty[Long]
     texts.foreach { t =>
-      AtQq.findAllMatchIn(Option(t).getOrElse("")).foreach { m =>
+      AtQQ.findAllMatchIn(Option(t).getOrElse("")).foreach { m =>
         m.group(1).toLongOption.foreach { id =>
           if (id > 0 && !exclude.contains(id)) out.add(id)
         }
@@ -274,7 +274,7 @@ object SocialParticipantResolver {
   /**
    * 按候选称呼/外号做精准唯一绑定：先查已有档案，再查群成员列表；命中多个不同 QQ 则放弃。
    */
-  def resolveUniqueQqByNames(
+  def resolveUniqueQQByNames(
     names: Seq[String],
     profiles: Seq[SocialProfileRecord],
     members: Seq[GroupMemberInfo],

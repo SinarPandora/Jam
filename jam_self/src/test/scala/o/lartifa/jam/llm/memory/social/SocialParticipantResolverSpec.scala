@@ -131,7 +131,7 @@ class SocialParticipantResolverSpec extends AnyFlatSpec with Matchers {
       maxRelated = 3,
     )
     resolved.relatedIds.head shouldBe 814664044L
-    resolved.matchedAliasesByQq.get(814664044L) shouldBe Some(List("习"))
+    resolved.matchedAliasesByQQ.get(814664044L) shouldBe Some(List("习"))
     // 「大家好」仍不得靠子串误撞单字「好」
     SocialParticipantResolver
       .resolve(
@@ -158,7 +158,7 @@ class SocialParticipantResolverSpec extends AnyFlatSpec with Matchers {
     )
     resolved.relatedIds should not contain 301L
     resolved.relatedIds should not contain 302L
-    resolved.matchedAliasesByQq shouldBe empty
+    resolved.matchedAliasesByQQ shouldBe empty
   }
 
   "SocialFastDetector" should "detect address preference and forget intents" in {

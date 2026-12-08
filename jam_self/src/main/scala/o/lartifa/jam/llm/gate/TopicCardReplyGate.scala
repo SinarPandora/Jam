@@ -1,11 +1,11 @@
 package o.lartifa.jam.llm.gate
 
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 
 /** 话题卡开口硬门禁；是否接话另走 ReplyJudge。 */
 final class TopicCardReplyGate(
   state: SessionGateState = SessionGateState.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
 ) extends SharedReplyGate(state, () => cfg().replyGate)
 
 object TopicCardReplyGate {

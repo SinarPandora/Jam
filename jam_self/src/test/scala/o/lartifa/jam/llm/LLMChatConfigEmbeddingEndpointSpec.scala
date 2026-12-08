@@ -3,15 +3,15 @@ package o.lartifa.jam.llm
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-class LlmChatConfigEmbeddingEndpointSpec extends AnyFlatSpec with Matchers {
+class LLMChatConfigEmbeddingEndpointSpec extends AnyFlatSpec with Matchers {
 
   private def cfg(
     baseUrl: String = "https://api.deepseek.com/v1",
     apiKey: String = "chat-key",
     embeddingBaseUrl: String = "",
     embeddingApiKey: String = "",
-  ): LlmChatConfig =
-    LlmChatConfig(
+  ): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = baseUrl,
       apiKey = apiKey,

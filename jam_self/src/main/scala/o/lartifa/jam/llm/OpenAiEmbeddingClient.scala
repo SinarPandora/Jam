@@ -8,7 +8,7 @@ import zio.{Task, ZIO}
 /**
  * OpenAI 兼容 Embeddings 客户端（写入 pgvector 前的向量源）。
  */
-class OpenAiEmbeddingClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
+class OpenAiEmbeddingClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
 
   def embed(text: String): Task[Array[Float]] = ZIO.attemptBlocking {
     val c = cfg()

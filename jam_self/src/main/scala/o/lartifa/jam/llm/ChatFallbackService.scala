@@ -18,7 +18,7 @@ import zio.{Duration, Task, ZIO}
 class ChatFallbackService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
   embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   debouncer: ChatDebouncer = ChatDebouncer.shared,
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
@@ -26,8 +26,8 @@ class ChatFallbackService(
     ChatFallbackService.DefaultReplyJudge,
   echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict] =
     (event, hit, exclude) => GroupEchoFollow.decide(event, hit, excludeMessageIds = exclude),
-  sessionAllowed: ChatInfo => Boolean = chat => LlmChatSessionGate.isAllowed(chat),
-  thinkEnabled: () => Boolean = () => LlmThinkGate.isEnabled,
+  sessionAllowed: ChatInfo => Boolean = chat => LLMChatSessionGate.isAllowed(chat),
+  thinkEnabled: () => Boolean = () => LLMThinkGate.isEnabled,
   characterName: () => String = () => JamConfig.config.name,
   recentHistory: (ChatMessage, Int) => Task[Seq[MessageRecord]] =
     (event, limit) => JamContext.messagePool.lasts(event, limit, 1),
@@ -120,7 +120,7 @@ class ChatFallbackService(
               }
               .forkDaemon
               .unit
-          if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+          if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
             // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
             observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
           } else {
@@ -256,7 +256,7 @@ class ChatFallbackService(
       else {
         val chat = ChatInfo(event)
         if (!sessionAllowed(chat)) ZIO.unit
-        else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+        else if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
           ZIO.succeed(logDebug("看图已关，跳过带图消息的 SXDL 改写"))
         } else {
           val immediate = shouldReplyImmediately(event, c)
@@ -298,7 +298,7 @@ class ChatFallbackService(
 
   private def shouldReplyImmediately(
     event: ChatMessage,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     quotedRecords: Seq[MessageRecord] = Nil,
   ): Boolean =
     ChatFallbackService.classifyImmediateTrigger(event, c, characterName(), quotedRecords) !=
@@ -306,7 +306,7 @@ class ChatFallbackService(
 
   private def classifyTrigger(
     event: ChatMessage,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     quotedRecords: Seq[MessageRecord] = Nil,
   ): ChatFallbackService.ImmediateKind =
     ChatFallbackService.classifyImmediateTrigger(event, c, characterName(), quotedRecords)
@@ -327,7 +327,7 @@ class ChatFallbackService(
     if (src.isEmpty) ZIO.succeed((src, Nil))
     else {
       val replyIds = ReplyExpand.extractIds(src)
-      val atIds = ReplyExpand.extractAtQqIds(src)
+      val atIds = ReplyExpand.extractAtQQIds(src)
       if (replyIds.isEmpty && atIds.isEmpty) ZIO.succeed((src, Nil))
       else {
         val charName = characterName()
@@ -422,7 +422,7 @@ class ChatFallbackService(
   private def runImmediatePath(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     turnText: String,
     excludeIds: Set[Long],
     respectJudgeSkip: Boolean = false,
@@ -472,7 +472,7 @@ class ChatFallbackService(
     val event = pending.event
     val chat = ChatInfo(event)
     if (!c.enabled || c.apiKey.isBlank || !sessionAllowed(chat)) ZIO.unit
-    else if (!LlmVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
+    else if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
     else {
       val raw = Option(event.message).getOrElse("")
       expandRepliesWithQuotes(event, raw).flatMap { case (text, quotedRecords) =>
@@ -498,7 +498,7 @@ class ChatFallbackService(
   private def runInterjectionCycle(
     triggerEvent: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     skipGate: Boolean = false,
   ): Task[Unit] = {
     val chatKey = chat.serialize
@@ -509,7 +509,7 @@ class ChatFallbackService(
         ZIO.succeed(logDebug("思考进行中，暂缓后续群级插空，待思考结束后重跑"))
       case false =>
         val skipIfBusy =
-          if (c.replyInterruptMode == LlmChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
+          if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
@@ -624,7 +624,7 @@ class ChatFallbackService(
     triggerEvent: ChatMessage,
     history: Seq[MessageRecord],
     pending: Vector[InterjectionWindow.PendingEntry],
-    c: LlmChatConfig,
+    c: LLMChatConfig,
   ): Task[List[TopicLineGrouper.CandidateLine]] = {
     val cleanHist = ChatPromptBuilder.forPrompt(history)
     val nameOf = ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName())
@@ -743,7 +743,7 @@ class ChatFallbackService(
   private def forkMultiLineReply(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     approved: List[ApprovedLine],
     turnText: String,
     excludeIds: Set[Long],
@@ -793,7 +793,7 @@ class ChatFallbackService(
   private def judgeThenReply(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     turnText: String,
     excludeIds: Set[Long],
     skipGate: Boolean = false,
@@ -805,7 +805,7 @@ class ChatFallbackService(
         ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
       case false =>
         val skipIfBusy =
-          if (c.replyInterruptMode == LlmChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
+          if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
@@ -873,7 +873,7 @@ class ChatFallbackService(
   private def maybeEchoFollow(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     excludeIds: Set[Long],
     skipGate: Boolean,
   ): Task[Boolean] = {
@@ -908,7 +908,7 @@ class ChatFallbackService(
   private def sendEchoFollow(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     text: String,
   ): Task[Unit] = {
     val chatKey = chat.serialize
@@ -950,7 +950,7 @@ class ChatFallbackService(
       }
   }
 
-  private def asideHint(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[String] =
+  private def asideHint(event: ChatMessage, chat: ChatInfo, c: LLMChatConfig): Task[String] =
     if (c.attentionMs <= 0) ZIO.succeed("")
     else
       replyGate().lastReplied(chat).map { case (sender, at) =>
@@ -960,7 +960,7 @@ class ChatFallbackService(
   private def forkReply(
     event: ChatMessage,
     chat: ChatInfo,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     turnText: String,
     excludeIds: Set[Long],
     pace: Boolean,
@@ -1011,7 +1011,7 @@ class ChatFallbackService(
     verdict: Verdict,
     chatKey: String,
     immediate: Boolean,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
   ): Boolean =
     if (verdict != Verdict.Deep || !thinkEnabled()) false
     else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) {
@@ -1055,7 +1055,7 @@ class ChatFallbackService(
     }
 
   /** 与闲聊防抖不同键，避免互相取消。从本条人类消息起算。 */
-  private def armLull(event: ChatMessage, chat: ChatInfo, c: LlmChatConfig): Task[Unit] =
+  private def armLull(event: ChatMessage, chat: ChatInfo, c: LLMChatConfig): Task[Unit] =
     if (c.lullMs <= 0) ZIO.unit
     else
       debouncer.schedule(s"lull:${chat.serialize}", c.lullMs) {
@@ -1141,7 +1141,7 @@ class ChatFallbackService(
     event: ChatMessage,
     chat: ChatInfo,
     members: List[ChatInfo],
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     turnText: Option[String] = None,
     pace: Boolean = false,
     replyToken: Option[ReplyToken] = None,
@@ -1153,7 +1153,7 @@ class ChatFallbackService(
       triggerText <- expandReplies(event, rawTrigger)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       shownTrigger =
-        if (LlmVisionGate.isEnabled) ChatCurrentImages.redactCqImages(triggerText)
+        if (LLMVisionGate.isEnabled) ChatCurrentImages.redactCqImages(triggerText)
         else triggerText
       prompt = FocusCoplan.buildPrompt(
         persona = c.persona,
@@ -1164,7 +1164,7 @@ class ChatFallbackService(
         triggerSpeaker = ChatPromptBuilder.speakerOf(event),
       )
       images =
-        if (LlmVisionGate.isEnabled)
+        if (LLMVisionGate.isEnabled)
           ChatCurrentImages.extractAll(
             List(triggerText),
             c.visionMaxBytes,
@@ -1182,7 +1182,7 @@ class ChatFallbackService(
             ChatFallbackService.tokenBudget(
               c,
               rich = shouldReplyImmediately(event, c) || images.nonEmpty,
-              webSearch = LlmWebSearchGate.isEnabled,
+              webSearch = LLMWebSearchGate.isEnabled,
             ),
             80 * members.size,
           )
@@ -1193,7 +1193,7 @@ class ChatFallbackService(
         prompt.system,
         user,
         maxTokensOverride = Some(tokens),
-        webSearch = LlmWebSearchGate.isEnabled,
+        webSearch = LLMWebSearchGate.isEnabled,
         images = images.map(_.dataUrl),
         imageDetail = c.visionDetail,
         deepThink = deepThink,
@@ -1224,7 +1224,7 @@ class ChatFallbackService(
 
   private def runReply(
     event: ChatMessage,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     sxdlReference: String,
     turnText: Option[String] = None,
     excludeIds: Set[Long] = Set.empty,
@@ -1258,7 +1258,7 @@ class ChatFallbackService(
       histRaw = collapsedHistory.take(ctxSize)
       nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
-      visionOn = LlmVisionGate.isEnabled
+      visionOn = LLMVisionGate.isEnabled
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
         else currentText
@@ -1297,7 +1297,7 @@ class ChatFallbackService(
       // 黑话只走网感注入；旧 jargon_terms 通道已退役
       jargon = ""
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
-      searchOn = LlmWebSearchGate.isEnabled
+      searchOn = LLMWebSearchGate.isEnabled
       imageTexts = ChatFallbackService.visionImageTexts(
         visionOn = visionOn,
         replyScoped = replyScopedVision,
@@ -1343,7 +1343,7 @@ class ChatFallbackService(
         replyRules =
           if (omitPersonaAndStyle) ChatPromptBuilder.AskRules
           else c.replyRulesPrompt,
-        preferredNamesByQq = bits.preferredNamesByQq,
+        preferredNamesByQQ = bits.preferredNamesByQQ,
       )
       stallHard =
         if (omitPersonaAndStyle) ""
@@ -1437,7 +1437,7 @@ class ChatFallbackService(
 
   private def runMultiLineReply(
     event: ChatMessage,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     approved: List[ApprovedLine],
     turnText: String,
     excludeIds: Set[Long],
@@ -1460,7 +1460,7 @@ class ChatFallbackService(
       histRaw = collapsedHistory.take(ctxSize)
       nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
-      visionOn = LlmVisionGate.isEnabled
+      visionOn = LLMVisionGate.isEnabled
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
         else currentText
@@ -1484,7 +1484,7 @@ class ChatFallbackService(
       )
       jargon = ""
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
-      searchOn = LlmWebSearchGate.isEnabled
+      searchOn = LLMWebSearchGate.isEnabled
       imageTexts = ChatFallbackService.visionImageTexts(
         visionOn = visionOn,
         replyScoped = replyScopedVision,
@@ -1533,7 +1533,7 @@ class ChatFallbackService(
         replyRules = c.replyRulesPrompt,
         multiLineInstruction = Some(multiInstruction).filter(_.nonEmpty),
         multiLineMode = approved.sizeIs >= 2,
-        preferredNamesByQq = bits.preferredNamesByQq,
+        preferredNamesByQQ = bits.preferredNamesByQQ,
       )
       stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
       user = {
@@ -1647,7 +1647,7 @@ class ChatFallbackService(
     placeholder: String,
     justSaid: String,
     engine: MemoryEngine,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     replyToken: Option[ReplyToken],
     deepThink: Boolean,
   ): Task[Unit] = {
@@ -1712,7 +1712,7 @@ class ChatFallbackService(
     placeholder: String,
     justSaid: String,
     engine: MemoryEngine,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     replyToken: Option[ReplyToken],
     markLull: Boolean,
     deepThink: Boolean,
@@ -1769,7 +1769,7 @@ class ChatFallbackService(
 
   private[llm] def loadPersonaFacts(
     queryText: String,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     recentPlain: Seq[String] = Nil,
   ): Task[String] = {
     val inlineBody = ChatFallbackService.formatInlinePersonaFacts(c.personaFactsText)
@@ -1803,7 +1803,7 @@ class ChatFallbackService(
     }
   }
 
-  private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LlmChatConfig): Task[String] =
+  private def loadExpressionHabits(chat: ChatInfo, queryText: String, c: LLMChatConfig): Task[String] =
     if (!c.useExpression) ZIO.succeed("")
     else if (c.useVectorExpression && c.embeddingModel.nonEmpty && queryText.nonEmpty) {
       embedder
@@ -1824,7 +1824,7 @@ class ChatFallbackService(
         }
     } else ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
 
-  private def pickEmoji(cleaned: String, c: LlmChatConfig): Task[Option[String]] =
+  private def pickEmoji(cleaned: String, c: LLMChatConfig): Task[Option[String]] =
     if (cleaned.isEmpty || !c.appendEmoji) ZIO.succeed(None)
     else if (c.useVectorEmoji && c.embeddingModel.nonEmpty) {
       embedder
@@ -2046,14 +2046,14 @@ object ChatFallbackService {
    */
   def classifyImmediateTrigger(
     event: ChatMessage,
-    c: LlmChatConfig = LlmChatConfig.config,
+    c: LLMChatConfig = LLMChatConfig.config,
     characterName: String = JamConfig.config.name,
   ): ImmediateKind =
     classifyImmediateTrigger(event, c, characterName, Nil)
 
   def classifyImmediateTrigger(
     event: ChatMessage,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     characterName: String,
     quotedRecords: Seq[MessageRecord],
   ): ImmediateKind = {
@@ -2104,7 +2104,7 @@ object ChatFallbackService {
   }
 
   /** 短接用 maxTokens；点名 / 带图用 maxTokensRich；搜索至少 max(maxTokensRich, 240)。 */
-  def tokenBudget(c: LlmChatConfig, rich: Boolean, webSearch: Boolean): Int = {
+  def tokenBudget(c: LLMChatConfig, rich: Boolean, webSearch: Boolean): Int = {
     val base = if (rich) math.max(c.maxTokens, c.maxTokensRich) else c.maxTokens
     if (webSearch) math.max(base, math.max(c.maxTokensRich, 240)) else base
   }
@@ -2132,7 +2132,7 @@ object ChatFallbackService {
    */
   def isImmediateTrigger(
     event: ChatMessage,
-    c: LlmChatConfig = LlmChatConfig.config,
+    c: LLMChatConfig = LLMChatConfig.config,
     characterName: String = JamConfig.config.name,
   ): Boolean =
     classifyImmediateTrigger(event, c, characterName) != ImmediateKind.None

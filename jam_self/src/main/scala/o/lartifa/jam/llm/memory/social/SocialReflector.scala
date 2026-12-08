@@ -55,7 +55,7 @@ object SocialReflector {
     batch: List[IncomingLine],
     known: Seq[SocialProfileRecord],
     botSelfId: Long = 0L,
-    activeFactsByQq: Map[Long, List[SocialProfileFactRecord]] = Map.empty,
+    activeFactsByQQ: Map[Long, List[SocialProfileFactRecord]] = Map.empty,
   ): Prompt = {
     val lines =
       if (batch.isEmpty) "(本批无有效发言)"
@@ -84,7 +84,7 @@ object SocialReflector {
             val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
             val autoFactsNote = {
               val autoBits =
-                activeFactsByQq
+                activeFactsByQQ
                   .getOrElse(p.qqId, Nil)
                   .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
                   .take(6)
@@ -124,7 +124,7 @@ object SocialReflector {
   def parseDelta(
     raw: String,
     settings: SocialSettings,
-    allowedQqIds: Set[Long] = Set.empty,
+    allowedQQIds: Set[Long] = Set.empty,
   ): Option[SocialDelta] = {
     val cleaned = stripJson(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
     if (cleaned.isEmpty) None
@@ -141,18 +141,18 @@ object SocialReflector {
       parsedOpt.flatMap {
         case obj: JObject =>
           val profiles = (obj \ "profiles") match {
-            case JArray(arr) => arr.flatMap(parseProfile(_, settings, allowedQqIds))
+            case JArray(arr) => arr.flatMap(parseProfile(_, settings, allowedQQIds))
             case _           => Nil
           }
           val relations = (obj \ "relations") match {
-            case JArray(arr) => arr.flatMap(parseRelation(_, allowedQqIds))
+            case JArray(arr) => arr.flatMap(parseRelation(_, allowedQQIds))
             case _           => Nil
           }
           val pending = (obj \ "pending_people") match {
-            case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+            case JArray(arr) => arr.flatMap(parsePending(_, allowedQQIds))
             case _ =>
               (obj \ "pendingPeople") match {
-                case JArray(arr) => arr.flatMap(parsePending(_, allowedQqIds))
+                case JArray(arr) => arr.flatMap(parsePending(_, allowedQQIds))
                 case _           => Nil
               }
           }
@@ -277,7 +277,10 @@ object SocialReflector {
             .distinct
         case _ => Nil
       }
-      val rawIntro = longOf(v \ "introducer_qq").orElse(longOf(v \ "introducerQq")).getOrElse(0L)
+      val rawIntro = longOf(v \ "introducer_qq")
+        .orElse(longOf(v \ "introducerQQ"))
+        .orElse(longOf(v \ "introducerQq"))
+        .getOrElse(0L)
       val introducer =
         if (rawIntro > 0 && (allowed.isEmpty || allowed.contains(rawIntro))) rawIntro
         else 0L
@@ -293,7 +296,7 @@ object SocialReflector {
             name = name,
             aliases = aliases,
             facts = facts,
-            introducerQq = introducer,
+            introducerQQ = introducer,
             relationHint = relationHint,
           ),
         )
