@@ -1106,4 +1106,127 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       groupBFacts should not contain "爱玩中二设定，常自称快乐触手或法王手下"
     }
   }
+
+  it should "inject OpenPickKnown rosterHint from chat evidence without loading group members" in {
+    withSocialEngine { (_, socialPool, chat) =>
+      val cfg = baseCfg(socialEnabled = true)
+      val now = LocalDateTime.of(2026, 12, 3, 15, 0)
+      val memberCalls = new AtomicInteger(0)
+      run(socialPool.touchSpeaker(1001L, "喵君", now))
+      run(socialPool.touchSpeaker(2002L, "花匠", now))
+      run(socialPool.touchSpeaker(3003L, "真葱", now))
+      run(
+        socialPool.applyDelta(
+          SocialDelta(
+            profiles = List(
+              SocialProfileDelta(
+                qqId = 1001L,
+                preferredName = Some("喵君"),
+                facts = List(
+                  SocialFactDraft(
+                    qqId = 1001L,
+                    kind = SocialKinds.Impression,
+                    content = "本群爱插科打诨",
+                    scope = SocialKinds.ScopeChat,
+                    sourceChat = chat.serialize,
+                  ),
+                ),
+              ),
+              SocialProfileDelta(
+                qqId = 2002L,
+                preferredName = Some("花匠"),
+                facts = List(
+                  SocialFactDraft(
+                    qqId = 2002L,
+                    kind = SocialKinds.Impression,
+                    content = "本群爱养花",
+                    scope = SocialKinds.ScopeChat,
+                    sourceChat = chat.serialize,
+                  ),
+                ),
+              ),
+              // 仅全局证据：开放挑人不应纳入
+              SocialProfileDelta(
+                qqId = 3003L,
+                preferredName = Some("真葱"),
+                facts = List(
+                  SocialFactDraft(
+                    qqId = 3003L,
+                    kind = SocialKinds.Preference,
+                    content = "喜欢香菜",
+                    scope = SocialKinds.ScopeGlobal,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SocialSettings(enabled = true),
+          now,
+        ),
+      )
+      val svc = new SocialMemoryService(
+        pool = socialPool,
+        topicPool = new ChatTopicCardPool(null) {
+          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+            ZIO.succeed(Nil)
+        },
+        chatClient = new OpenAiChatClient(() => cfg) {
+          override def complete(
+            system: String,
+            user: String,
+            maxTokensOverride: Option[Int],
+            webSearch: Boolean,
+            images: List[String],
+            imageDetail: String,
+            reflect: Boolean,
+            deepThink: Boolean,
+          ): Task[String] =
+            ZIO.fail(new IllegalStateException("测试禁止发起真实 HTTP 请求"))
+        },
+        cfg = () => cfg,
+        groupMembersLookup = _ => {
+          memberCalls.incrementAndGet()
+          ZIO.succeed(
+            List(
+              GroupMemberInfo(userId = 1001L, nickname = "喵君", card = ""),
+              GroupMemberInfo(userId = 2002L, nickname = "花匠", card = ""),
+              GroupMemberInfo(userId = 3003L, nickname = "真葱", card = ""),
+              GroupMemberInfo(userId = 9999L, nickname = "路人甲", card = ""),
+            ),
+          )
+        },
+        botSelfId = () => 9L,
+        botName = () => "艾尔菲斯",
+      )
+
+      val openEvent = groupMsg(10L, "群里你最喜欢谁", 1001L, chat.chatId)
+      val openSeat = run(svc.buildSeatMap(chat, openEvent, Nil, "群里你最喜欢谁")).body.get
+      openSeat should include("本群认识人候选")
+      openSeat should include("喵君")
+      openSeat should include("花匠")
+      openSeat should not include "真葱"
+      openSeat should not include "路人甲"
+      memberCalls.get() shouldBe 0
+
+      // 空池：别群说话，本群无 chat 域证据
+      val otherChat = ChatInfo("group", 999L)
+      val emptyEvent = groupMsg(11L, "群里谁最烦", 1001L, otherChat.chatId)
+      val emptySeat = run(svc.buildSeatMap(otherChat, emptyEvent, Nil, "群里谁最烦")).body.get
+      emptySeat should include("本群还没记下几个")
+      memberCalls.get() shouldBe 0
+
+      // 已具名：句中解析到第三人，不注入开放全池
+      val namedEvent = groupMsg(12L, "群里谁最烦真葱", 1001L, chat.chatId)
+      val namedSeat = run(svc.buildSeatMap(chat, namedEvent, Nil, "群里谁最烦真葱")).body.get
+      namedSeat should not include "本群认识人候选"
+      namedSeat should not include "本群还没记下几个"
+      memberCalls.get() shouldBe 0
+
+      // ListKnown 仍可拉成员表，且与 OpenPick 不抢答
+      val listEvent = groupMsg(13L, "群里都有谁", 1001L, chat.chatId)
+      val listSeat = run(svc.buildSeatMap(chat, listEvent, Nil, "群里都有谁")).body.get
+      listSeat should include("你在本群认识")
+      memberCalls.get() should be > 0
+    }
+  }
 }

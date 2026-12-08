@@ -3,6 +3,7 @@ package o.lartifa.jam.llm.memory.social
 import o.lartifa.jam.database.SocialProfileRecord
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 
+import java.time.ZoneOffset
 import scala.util.matching.Regex
 
 /**
@@ -15,6 +16,8 @@ object SocialRosterQuery {
     case object ListKnown extends Intent
     final case class CountByKeyword(keyword: String) extends Intent
     final case class PresenceByKeyword(keyword: String) extends Intent
+    /** 开放挑人：只注入本群认识人候选，不拉全员表。 */
+    case object OpenPickKnown extends Intent
   }
 
   private val HowManyPeople: Regex =
@@ -27,6 +30,25 @@ object SocialRosterQuery {
     """认识(?:几个|多少个|多少)\s*(?:叫|是)\s*([^\s，。！？,.!?、@]{1,16})""".r
   private val PresencePat: Regex =
     """([^\s，。！？,.!?、@]{1,16})\s*(?:在不在(?:群里|群|本群|这群)|还在群(?:里)?吗|在群里吗|在不在群)""".r
+
+  /** 开放挑人必须带群域提示；裸「你最喜欢谁」不命中。 */
+  private val GroupDomainHint: Regex =
+    """(?:群里|群里的|本群|这群|这个群|群友)""".r
+  // A 偏好极值
+  private val OpenPickA: Regex =
+    """(?:你)?最(?:喜欢|讨厌|烦|熟|恨|爱)(?:的)?谁""".r
+  // B 属性极值 / 开放评选
+  private val OpenPickB: Regex =
+    """谁最[^\s，。！？,.!?]{1,8}|哪个最[^\s，。！？,.!?]{1,8}""".r
+  // C 未具名强迫二选一
+  private val OpenPickC: Regex =
+    """只能救一个|只能选一个|二选一|选一个当|挑一个当""".r
+  // D Top-N / 亲疏排序
+  private val OpenPickD: Regex =
+    """最熟的(?:三|四|五|几|\d+)个|最喜欢的(?:三|几|\d+)个|谁排第[一二三四五六七八九十\d]+""".r
+  // E 弱纳入（宜严）
+  private val OpenPickE: Regex =
+    """有没有你会(?:信|相信)的人|你会跟谁吐槽""".r
 
   def detect(text: String): Option[Intent] = {
     val t = Option(text).map(_.trim).getOrElse("")
@@ -43,8 +65,19 @@ object SocialRosterQuery {
             .findFirstMatchIn(t)
             .flatMap(m => cleanKeyword(m.group(1)).map(Intent.PresenceByKeyword.apply))
         }
+        .orElse {
+          if (isOpenPickKnown(t)) Some(Intent.OpenPickKnown) else None
+        }
     }
   }
+
+  private def isOpenPickKnown(t: String): Boolean =
+    GroupDomainHint.findFirstIn(t).isDefined &&
+      (OpenPickA.findFirstIn(t).isDefined ||
+        OpenPickB.findFirstIn(t).isDefined ||
+        OpenPickC.findFirstIn(t).isDefined ||
+        OpenPickD.findFirstIn(t).isDefined ||
+        OpenPickE.findFirstIn(t).isDefined)
 
   private def cleanKeyword(raw: String): Option[String] = {
     val trimmed = Option(raw).map(_.trim).getOrElse("")
@@ -85,6 +118,40 @@ object SocialRosterQuery {
       .sortBy(_.preferredName)
   }
 
+  /**
+   * 开放挑人候选：只从来源为本群 chat 域证据的档案组装，不看成员表。
+   * 展示名首选名优先，无首选名再退别名；排序按好感→熟度→最近见过。
+   */
+  def fromChatProfiles(
+    profiles: Seq[SocialProfileRecord],
+    botSelfId: Long,
+  ): List[KnownMember] =
+    profiles.iterator
+      .filter(p => p.qqId > 0 && p.qqId != botSelfId)
+      .toList
+      .sortBy { p =>
+        val seen =
+          Option(p.lastSeenAt)
+            .map(t => -t.toEpochSecond(ZoneOffset.UTC))
+            .getOrElse(0L)
+        (-p.affinity, -p.familiarity, seen, Option(p.preferredName).map(_.trim).getOrElse(""))
+      }
+      .map { p =>
+        val aliases = SocialAliasCodec.decode(p.aliases)
+        val preferred =
+          Option(p.preferredName)
+            .map(_.trim)
+            .filter(_.nonEmpty)
+            .orElse(aliases.headOption.map(_.trim).filter(_.nonEmpty))
+            .getOrElse(s"用户${p.qqId}")
+        KnownMember(
+          qqId = p.qqId,
+          preferredName = preferred,
+          aliases = aliases,
+          groupCard = "",
+        )
+      }
+
   def format(
     intent: Intent,
     known: Seq[KnownMember],
@@ -111,6 +178,12 @@ object SocialRosterQuery {
         else {
           val names = hit.map(displayName).mkString("、")
           clip(s"有：你认识的本群群友里对得上「$keyword」的是 $names$disclaimer", maxChars)
+        }
+      case Intent.OpenPickKnown =>
+        if (known.isEmpty) "本群还没记下几个"
+        else {
+          val names = known.map(_.preferredName).map(_.trim).filter(_.nonEmpty).mkString("、")
+          clip(s"本群认识人候选（开放挑选优先从这里点名）：$names", maxChars)
         }
     }
   }

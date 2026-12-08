@@ -52,6 +52,38 @@ class SocialRosterQuerySpec extends AnyFlatSpec with Matchers {
     SocialRosterQuery.detect("你这是几个意思") shouldBe None
   }
 
+  it should "hit OpenPickKnown only with group-domain hint across families A–E" in {
+    // A 偏好极值
+    SocialRosterQuery.detect("群里你最喜欢谁") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("本群最讨厌谁") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("这群你最熟谁") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    // B 属性评选
+    SocialRosterQuery.detect("群里谁最烦") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("群友谁最能打") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    // C 未具名二选一
+    SocialRosterQuery.detect("群里只能救一个救谁") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("本群选一个当队长") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    // D Top-N
+    SocialRosterQuery.detect("群里你最熟的三个") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("这群谁排第二") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    // E 窄
+    SocialRosterQuery.detect("群里有没有你会信的人") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+    SocialRosterQuery.detect("本群你会跟谁吐槽") shouldBe Some(SocialRosterQuery.Intent.OpenPickKnown)
+
+    // 无群域提示不命中
+    SocialRosterQuery.detect("你最喜欢谁") shouldBe None
+    SocialRosterQuery.detect("谁最烦") shouldBe None
+    SocialRosterQuery.detect("只能救一个") shouldBe None
+    SocialRosterQuery.detect("你最熟的三个") shouldBe None
+  }
+
+  it should "not steal ListKnown / Count / Presence when OpenPick patterns also appear" in {
+    SocialRosterQuery.detect("群里都有谁") shouldBe Some(SocialRosterQuery.Intent.ListKnown)
+    SocialRosterQuery.detect("群里有哪些人你最喜欢") shouldBe Some(SocialRosterQuery.Intent.ListKnown)
+    SocialRosterQuery.detect("群里有几个杯子") shouldBe Some(SocialRosterQuery.Intent.CountByKeyword("杯子"))
+    SocialRosterQuery.detect("猫头鹰在不在群里") shouldBe Some(SocialRosterQuery.Intent.PresenceByKeyword("猫头鹰"))
+  }
+
   it should "intersect known profiles with group members and exclude bot" in {
     val known = SocialRosterQuery.intersectKnownInGroup(
       profiles = List(
@@ -82,6 +114,27 @@ class SocialRosterQuerySpec extends AnyFlatSpec with Matchers {
     val clipped = SocialRosterQuery.format(SocialRosterQuery.Intent.ListKnown, many, maxChars = 120)
     clipped.length should be <= 121
     clipped should endWith("…")
+  }
+
+  it should "format OpenPickKnown with preferred names and allow empty pool" in {
+    SocialRosterQuery.format(SocialRosterQuery.Intent.OpenPickKnown, Nil) shouldBe "本群还没记下几个"
+
+    val known = SocialRosterQuery.fromChatProfiles(
+      profiles = List(
+        profile(1L, "喵君", aliases = "主人").copy(affinity = 80, familiarity = 90),
+        profile(2L, "", aliases = "花匠").copy(affinity = 10, familiarity = 20),
+        profile(9L, "艾尔菲斯"),
+      ),
+      botSelfId = 9L,
+    )
+    known.map(_.qqId) shouldBe List(1L, 2L)
+    known.map(_.preferredName) shouldBe List("喵君", "花匠")
+
+    val text = SocialRosterQuery.format(SocialRosterQuery.Intent.OpenPickKnown, known)
+    text should include("本群认识人候选")
+    text should include("喵君")
+    text should include("花匠")
+    text should not include "艾尔菲斯"
   }
 
   "SocialPromptFormatter" should "preserve rosterHint and render selfAliases even when seat context is long" in {

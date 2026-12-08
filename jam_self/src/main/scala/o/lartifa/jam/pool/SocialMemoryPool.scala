@@ -184,6 +184,52 @@ class SocialMemoryPool(
       }
       .map(_.toList)
 
+  /**
+   * 本群认识人 QQ：存在本群 chat 域 active 事实，或本群 chat 域关系的一端。
+   * 不含仅有全局证据、也不用成员表证明「在群」。
+   */
+  def listQqIdsKnownInChat(chat: ChatInfo): Task[List[Long]] = {
+    val key = SocialScopeGuard.chatKey(chat)
+    if (key.isEmpty) ZIO.succeed(Nil)
+    else {
+      val status = SocialKinds.StatusActive
+      val scope = SocialKinds.ScopeChat
+      for {
+        fromFacts <- transactor
+          .connect {
+            sql"""
+              SELECT DISTINCT qq_id
+              FROM social_profile_facts
+              WHERE status = $status
+                AND scope = $scope
+                AND source_chat = $key
+            """.query[Long]
+          }
+          .map(_.toList)
+        fromRelA <- transactor
+          .connect {
+            sql"""
+              SELECT DISTINCT user_a
+              FROM social_relations
+              WHERE scope = $scope
+                AND source_chat = $key
+            """.query[Long]
+          }
+          .map(_.toList)
+        fromRelB <- transactor
+          .connect {
+            sql"""
+              SELECT DISTINCT user_b
+              FROM social_relations
+              WHERE scope = $scope
+                AND source_chat = $key
+            """.query[Long]
+          }
+          .map(_.toList)
+      } yield (fromFacts ++ fromRelA ++ fromRelB).filter(_ > 0).distinct
+    }
+  }
+
   def listRelationsAmong(
     qqIds: Iterable[Long],
     minEvidence: Int,
