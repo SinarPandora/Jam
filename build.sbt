@@ -33,25 +33,6 @@ lazy val commonTestSettings: Seq[Setting[?]] = Seq(
   testOptions += Tests.Argument(TestFrameworks.JUnit, "-q", "-v"),
 )
 
-lazy val javaLibSettings: Seq[Setting[?]] = Seq(
-  crossPaths := false,
-  autoScalaLibrary := false,
-) ++ Lombok.settings ++ Seq(
-  libraryDependencies += "junit" % "junit" % "4.13.2" % Test,
-  libraryDependencies += "com.github.sbt" % "junit-interface" % "0.13.3" % Test,
-  testOptions += Tests.Argument(TestFrameworks.JUnit, "-q", "-v"),
-)
-
-lazy val one_bot_protocol = (project in file("one_bot_protocol"))
-  .settings(javaLibSettings*)
-  .settings(
-    name := "one_bot_protocol",
-    libraryDependencies ++= Seq(
-      "cn.hutool" % "hutool-all" % "5.8.2",
-      "com.github.hydevelop" % "HyLogger" % "4.0.254",
-    ),
-  )
-
 lazy val jam_utils = (project in file("jam_utils"))
   .settings(commonTestSettings*)
   .settings(
@@ -153,7 +134,6 @@ lazy val jam_self = (project in file("jam_self"))
     Universal / mappings ++= {
       val jars = Seq(
         (LocalProject("cool_apis") / Compile / packageBin).value,
-        (LocalProject("poket_memo") / Compile / packageBin).value,
       )
       jars.map(j => j -> s"plugins/${j.name}")
     },
@@ -181,16 +161,13 @@ def jamPlugin(id: String): Project =
     )
 
 lazy val cool_apis = jamPlugin("cool_apis")
-lazy val poket_memo = jamPlugin("poket_memo")
 
 lazy val root = (project in file("."))
   .aggregate(
-    one_bot_protocol,
     jam_utils,
     one_bot_runtime,
     jam_self,
     cool_apis,
-    poket_memo,
   )
   .settings(
     name := "Jam",

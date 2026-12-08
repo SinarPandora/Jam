@@ -13,13 +13,7 @@ trait Tables
   extends MessageRecordsTable
     with VariablesTable
     with WebPicturesTable
-    with PluginsTable
-    with BwyGroupTable
-    with BwyGroupMemberTable
-    with BwyNotificationTable
-    with BwyProjectTable
-    with BwyGroupProjectTable
-    with BwySessionHistoryTable {
+    with PluginsTable {
   val profile: slick.jdbc.JdbcProfile
 
   import profile.api.*

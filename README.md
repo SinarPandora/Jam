@@ -5,7 +5,7 @@
 > QQBot  
 > 协议端：**NapCat**（OneBot v11 HTTP 反向）  
 > 客户端：自有 `one_bot_runtime`（ZIO HTTP + BotApi）+ `jam_self` 薄壳 `JamBot`  
-> 已退役：`one_bot_legacy` / `picq_bot_x_fork` / `PicqHttpServer`
+> 已退役并移出仓库：`one_bot_legacy` / `one_bot_protocol` / `picq_bot_x_fork` / `PicqHttpServer` / 空壳插件 `poket_memo`
 
 ## Getting Started 使用指南
 
