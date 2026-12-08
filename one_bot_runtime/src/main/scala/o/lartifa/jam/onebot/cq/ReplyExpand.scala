@@ -71,7 +71,8 @@ object ReplyExpand {
 
   /**
    * 把 `[CQ:at,…]` 换成 `@名字`：
-   * 优先 CQ 自带 name、其次 resolveName，都没有则 `@QQ号`。
+   * 优先 resolveName（闲聊侧应传入社交首选称呼）、其次 CQ 自带 name、都没有则 `@QQ号`。
+   * CQ `name=` 往往是群名片，不能压过已知首选称呼。
    */
   def expandMentions(message: String, resolveName: Long => Option[String]): String = {
     val src = Option(message).getOrElse("")
@@ -84,8 +85,8 @@ object ReplyExpand {
           val qq = AtQQParam.findFirstMatchIn(params).flatMap(_.group(1).toLongOption)
           val fromCq = AtNameParam.findFirstMatchIn(params).map(_.group(1).trim).filter(_.nonEmpty)
           val label =
-            fromCq
-              .orElse(qq.flatMap(resolveName).map(_.trim).filter(_.nonEmpty))
+            qq.flatMap(resolveName).map(_.trim).filter(_.nonEmpty)
+              .orElse(fromCq)
               .orElse(qq.map(_.toString))
               .getOrElse("有人")
           java.util.regex.Matcher.quoteReplacement("@" + label)

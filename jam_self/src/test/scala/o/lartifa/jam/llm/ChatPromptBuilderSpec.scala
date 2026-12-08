@@ -148,6 +148,23 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     ) shouldBe "习子"
   }
 
+  it should "remind the model that group card is not the person's name" in {
+    ChatPromptBuilder.DefaultRules should include("群名片长什么样不等于对方是谁")
+  }
+
+  "ChatFallbackService.senderNameResolver" should "prefer preferred_name over history sender_name" in {
+    val xizi = 814664044L
+    val history = Seq(record(1, xizi, "嗨", senderName = "神父今天填坑了吗"))
+    val nameOf = ChatFallbackService.senderNameResolver(
+      history,
+      selfId = 90001L,
+      characterName = "艾尔菲斯",
+      preferredNamesByQQ = Map(xizi -> "习子"),
+    )
+    nameOf(xizi) shouldBe Some("习子")
+    nameOf(90001L) shouldBe Some("艾尔菲斯")
+  }
+
   it should "inject event memory block when provided" in {
     val built = ChatPromptBuilder.build(
       persona = "人设A",

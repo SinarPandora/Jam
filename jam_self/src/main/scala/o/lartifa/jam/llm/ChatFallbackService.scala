@@ -9,7 +9,14 @@ import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonaFactsPool, SemanticEmojiPool}
+import o.lartifa.jam.pool.{
+  ExpressionJargonPool,
+  JamContext,
+  MessagePool,
+  PersonaFactsPool,
+  SemanticEmojiPool,
+  SocialMemoryPool,
+}
 import zio.{Duration, Task, ZIO}
 
 /**
@@ -34,7 +41,7 @@ class ChatFallbackService(
   lookupMessageById: Long => Task[Option[MessageRecord]] =
     id => ChatFallbackService.defaultLookupMessage(id),
   lookupSenderName: (ChatInfo, Long) => Task[Option[String]] =
-    (chat, senderId) => JamContext.messagePool.findLatestSenderName(chat, senderId),
+    (chat, senderId) => ChatFallbackService.defaultLookupSenderName(chat, senderId),
   recordBotReply: (ChatMessage, String) => Task[Boolean] =
     ChatFallbackService.DefaultRecordBotReply,
   recordReplyPlaceholder: (ChatMessage, String) => Task[Boolean] =
@@ -341,20 +348,24 @@ class ChatFallbackService(
                 val who = Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse("")
                 if (who.nonEmpty) Some(record.senderId -> who) else None
             }.flatten.toMap
-          unknown = atIds.filter(id => id > 0 && id != event.selfId && !fromReplies.contains(id))
-          lookedUp <- ZIO.foreach(unknown)(id => lookupSenderName(chat, id).map(id -> _))
+          // 引用发言人 + @ 目标都查一遍：有首选称呼时盖过群名片
+          nameIds =
+            (atIds ++ fromReplies.keysIterator.toList).filter(id => id > 0 && id != event.selfId).distinct
+          lookedUp <- ZIO.foreach(nameIds)(id => lookupSenderName(chat, id).map(id -> _))
         } yield {
-          val fromDb = lookedUp.iterator.collect { case (id, Some(name)) => id -> name }.toMap
+          val fromLookup = lookedUp.iterator.collect { case (id, Some(name)) => id -> name }.toMap
           val nameOf: Long => Option[String] = { id =>
             if (id == event.selfId && charName.nonEmpty) Some(charName)
-            else fromReplies.get(id).orElse(fromDb.get(id))
+            else fromLookup.get(id).orElse(fromReplies.get(id))
           }
           val expanded = ReplyExpand.expandForChat(
             src,
             id =>
               foundById.get(id).flatten.map { record =>
                 val who =
-                  Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${record.senderId}")
+                  nameOf(record.senderId)
+                    .orElse(Option(record.senderName).map(_.trim).filter(_.nonEmpty))
+                    .getOrElse(s"用户${record.senderId}")
                 ReplyExpand.formatQuote(who, Option(record.message).getOrElse(""))
               },
             nameOf,
@@ -396,10 +407,8 @@ class ChatFallbackService(
                       if (selfId > 0L && q.senderId == selfId)
                         nameOf(selfId).getOrElse("你")
                       else
-                        Option(q.senderName)
-                          .map(_.trim)
-                          .filter(_.nonEmpty)
-                          .orElse(nameOf(q.senderId))
+                        nameOf(q.senderId)
+                          .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
                           .getOrElse(s"用户${q.senderId}")
                     ReplyExpand.formatQuote(who, ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf))
                   },
@@ -627,9 +636,17 @@ class ChatFallbackService(
     c: LLMChatConfig,
   ): Task[List[TopicLineGrouper.CandidateLine]] = {
     val cleanHist = ChatPromptBuilder.forPrompt(history)
-    val nameOf = ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName())
     val chronologicalHist = cleanHist.reverse
-    expandHistoryRecords(chronologicalHist, history, nameOf, triggerEvent.selfId).map { expandedHist =>
+    val nameIds =
+      cleanHist.iterator
+        .flatMap { r =>
+          r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
+        }
+        .toList
+    ChatFallbackService.preferredNamesByQQ(nameIds).flatMap { preferred =>
+      val nameOf =
+        ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName(), preferred)
+      expandHistoryRecords(chronologicalHist, history, nameOf, triggerEvent.selfId).map { expandedHist =>
       val histById = cleanHist.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
       val fromHist = expandedHist.map { r =>
         val raw = Option(r.rawMessage).filter(_.nonEmpty).getOrElse(Option(r.message).getOrElse(""))
@@ -643,7 +660,12 @@ class ChatFallbackService(
         TopicLineGrouper.LineMessage(
           messageId = r.messageId,
           senderId = r.senderId,
-          senderName = ChatPromptBuilder.speakerLabel(r.senderId, triggerEvent.selfId, Option(r.senderName).getOrElse("")),
+          senderName = ChatPromptBuilder.speakerLabel(
+            r.senderId,
+            triggerEvent.selfId,
+            Option(r.senderName).getOrElse(""),
+            preferred.getOrElse(r.senderId, ""),
+          ),
           rawText = raw,
           expandedText = Option(r.message).getOrElse(""),
           timestampMs = tsMs,
@@ -688,6 +710,7 @@ class ChatFallbackService(
         characterName = characterName(),
         maxLines = c.judgeMaxLines,
       )
+      }
     }
   }
 
@@ -1256,7 +1279,17 @@ class ChatFallbackService(
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
       histRaw = collapsedHistory.take(ctxSize)
-      nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
+      preferredNames <- ChatFallbackService.preferredNamesByQQ(
+        histRaw.iterator.flatMap { r =>
+          r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
+        }.toList,
+      )
+      nameOf = ChatFallbackService.senderNameResolver(
+        cleanHistory,
+        event.selfId,
+        characterName(),
+        preferredNames,
+      )
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
       visionOn = LLMVisionGate.isEnabled
       justSaid =
@@ -1458,7 +1491,17 @@ class ChatFallbackService(
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
       histRaw = collapsedHistory.take(ctxSize)
-      nameOf = ChatFallbackService.senderNameResolver(cleanHistory, event.selfId, characterName())
+      preferredNames <- ChatFallbackService.preferredNamesByQQ(
+        histRaw.iterator.flatMap { r =>
+          r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
+        }.toList,
+      )
+      nameOf = ChatFallbackService.senderNameResolver(
+        cleanHistory,
+        event.selfId,
+        characterName(),
+        preferredNames,
+      )
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
       visionOn = LLMVisionGate.isEnabled
       justSaid =
@@ -2003,12 +2046,53 @@ object ChatFallbackService {
       .exists(r => selfId > 0 && r.senderId == selfId)
 
   /**
-   * 从近期消息记录拼 QQ→称呼；机器人自己用角色名。
+   * `@` / 引用展开用人名：有社交首选称呼优先，否则退回最近一条非空 `sender_name`（群名片）。
+   */
+  def defaultLookupSenderName(
+    chat: ChatInfo,
+    senderId: Long,
+    socialPool: SocialMemoryPool = SocialMemoryPool.shared,
+    messagePool: MessagePool = JamContext.messagePool,
+  ): Task[Option[String]] =
+    if (senderId <= 0L) ZIO.succeed(None)
+    else
+      socialPool
+        .getProfile(senderId)
+        .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)))
+        .catchAll(_ => ZIO.succeed(None))
+        .flatMap {
+          case some @ Some(_) => ZIO.succeed(some)
+          case None           => messagePool.findLatestSenderName(chat, senderId)
+        }
+
+  /** 批量取首选称呼，失败时当没有。 */
+  def preferredNamesByQQ(
+    qqIds: Iterable[Long],
+    socialPool: SocialMemoryPool = SocialMemoryPool.shared,
+  ): Task[Map[Long, String]] = {
+    val ids = qqIds.iterator.filter(_ > 0).toList.distinct
+    if (ids.isEmpty) ZIO.succeed(Map.empty)
+    else
+      socialPool
+        .getProfiles(ids)
+        .map { profiles =>
+          profiles.iterator
+            .flatMap { case (k, v) =>
+              Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
+            }
+            .toMap
+        }
+        .catchAll(_ => ZIO.succeed(Map.empty))
+  }
+
+  /**
+   * 从近期消息记录拼 QQ→称呼；有 `preferredNamesByQQ` 时盖过群名片；机器人自己用角色名。
    */
   def senderNameResolver(
     history: Seq[MessageRecord],
     selfId: Long,
     characterName: String,
+    preferredNamesByQQ: Map[Long, String] = Map.empty,
   ): Long => Option[String] = {
     val fromHist =
       history.iterator
@@ -2017,10 +2101,16 @@ object ChatFallbackService {
           who.map(r.senderId -> _)
         }
         .toMap
+    val preferred =
+      preferredNamesByQQ.iterator
+        .flatMap { case (id, name) =>
+          Option(name).map(_.trim).filter(_.nonEmpty).map(id -> _)
+        }
+        .toMap
     val selfName = Option(characterName).map(_.trim).filter(_.nonEmpty)
     (id: Long) =>
-      if (selfId > 0 && id == selfId) selfName.orElse(fromHist.get(id))
-      else fromHist.get(id)
+      if (selfId > 0 && id == selfId) selfName.orElse(preferred.get(id)).orElse(fromHist.get(id))
+      else preferred.get(id).orElse(fromHist.get(id))
   }
 
   /**
