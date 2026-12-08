@@ -440,8 +440,13 @@ final class TopicCardMemoryEngine(
         logDebug(
           s"topic_card 近景裁簇：${cards.size}→${clustered.size}（slack=${s.freshestClusterSlackMinutes}m，保留：${clustered.map(_.title).mkString("、")}）",
         )
+      val kept = NearIdleCut.keepCards(clustered, now, s.nearIdleHours)
+      if (kept.size < clustered.size)
+        logDebug(
+          s"topic_card 近景闲置硬切：${clustered.size}→${kept.size}（near_idle_hours=${s.nearIdleHours}）",
+        )
       MemoryPromptBits(
-        eventMemory = TopicCardRanker.formatCardsForPrompt(clustered, now, s.maxPromptChars),
+        eventMemory = TopicCardRanker.formatCardsForPrompt(kept, now, s.maxPromptChars),
       )
     }
 

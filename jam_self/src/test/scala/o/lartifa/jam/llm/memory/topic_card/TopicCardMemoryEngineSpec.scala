@@ -207,9 +207,9 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
         |]""".stripMargin
     withEngine(ZIO.succeed(json), now, topic = quietTopic(batchSize = 3, batchIdleMs = 60_000L)) {
       (engine, pool, chat) =>
-        // 水词和纯表情包不应计入批次
+        // 水词不应计入批次（纯图自 JAM-196 起会计入，这里改用仍过滤的水词）
         run(engine.observeIncoming(groupMsg(1, "哈哈", 1L, chat.chatId), "哈哈"))
-        run(engine.observeIncoming(groupMsg(2, "[CQ:image,file=a.jpg]", 1L, chat.chatId), "[CQ:image,file=a.jpg]"))
+        run(engine.observeIncoming(groupMsg(2, "嗯", 1L, chat.chatId), "嗯"))
         run(pool.listLatest(chat, 10)) shouldBe empty
 
         // 连续 3 条有效发言，Bot 全程沉默，第 3 条满批自动触发 reflect 写库
@@ -395,6 +395,77 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       run(ZIO.sleep(Duration.fromMillis(350)))
       val cards = run(pool.listLatest(chat, 10))
       cards.map(_.title) should contain("慢速话题")
+    }
+  }
+
+  it should "drop stale topic cards from near view when near_idle_hours elapsed" in {
+    val now = LocalDateTime.of(2026, 12, 8, 17, 0)
+    withEngine(
+      ZIO.succeed("[]"),
+      now,
+      topic = quietTopic().copy(nearIdleHours = 24, recallTopK = 3),
+    ) { (engine, pool, chat) =>
+      run(
+        pool.insertCard(
+          chat = chat,
+          title = "三天前旧话",
+          summary = "隔了很久的话题",
+          participants = "甲",
+          messageCount = 3,
+          firstMsgId = 1L,
+          lastMsgId = 3L,
+          embeddingLiteral = None,
+          startedAt = now.minusHours(72),
+          lastActiveAt = now.minusHours(50),
+        ),
+      )
+      val bits = run(
+        engine.loadForPrompt(
+          chat,
+          groupMsg(10, "在吗", 1L, chat.chatId),
+          recentLines = Nil,
+          currentText = "在吗",
+        ),
+      )
+      bits.isRecap shouldBe false
+      bits.eventMemory shouldBe ""
+      // 库里的卡还在，只是不注入
+      run(pool.listLatest(chat, 10)).map(_.title) should contain("三天前旧话")
+    }
+  }
+
+  it should "still inject stale cards on recap path despite near_idle_hours" in {
+    val now = LocalDateTime.of(2026, 12, 8, 17, 0)
+    withEngine(
+      ZIO.succeed("[]"),
+      now,
+      topic = quietTopic().copy(nearIdleHours = 24),
+    ) { (engine, pool, chat) =>
+      val yesterdayNoon = LocalDateTime.of(2026, 12, 7, 12, 10)
+      run(
+        pool.insertCard(
+          chat = chat,
+          title = "昨天午饭",
+          summary = "聊了吃什么",
+          participants = "甲",
+          messageCount = 4,
+          firstMsgId = 1L,
+          lastMsgId = 4L,
+          embeddingLiteral = None,
+          startedAt = yesterdayNoon.minusMinutes(20),
+          lastActiveAt = yesterdayNoon,
+        ),
+      )
+      val bits = run(
+        engine.loadForPrompt(
+          chat,
+          groupMsg(100, "昨天中午讨论了什么总结一下", 1L, chat.chatId),
+          recentLines = Nil,
+          currentText = "昨天中午讨论了什么总结一下",
+        ),
+      )
+      bits.isRecap shouldBe true
+      bits.eventMemory should include("昨天午饭")
     }
   }
 }
