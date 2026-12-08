@@ -314,7 +314,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
       def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
     }
     val cfg = baseConfig
-    val groupId = 9205L
+    val groupId = 9288L
     val now = java.time.LocalDateTime.now()
     val botPrev = o.lartifa.jam.database.MessageRecord(
       id = 10L,
@@ -355,6 +355,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
     val service = new ChatFallbackService(
       client = client,
       cfg = () => cfg,
+      debouncer = new ChatDebouncer(),
       memoryEngine = () => noopMemory,
       replyGate = () => alwaysOpenGate,
       replyJudge = (_, _, _, _, _) => ZIO.succeed(Verdict.Short),
@@ -365,20 +366,20 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
       lookupMessageById = id => ZIO.succeed(if (id == 1679429553L) Some(botPrev) else None),
       lookupSenderName = (_, _) => ZIO.succeed(None),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-
       recordBotReplyWithId = Some(( _, text, msgId) => ZIO.succeed { recordedIds.add((text, msgId)); true }),
     )
 
     run {
       for {
         _ <- service.maybeReply(makeGroupMsg(5004L, "[CQ:at,qq=9] 锅都给你背", 11L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 1 && recordedIds.size() >= 1)
+        // 并行套件下生成链路更慢；超时只返回 Unit，必须把等待拉长以免误报空发送
+        _ <- awaitUntil(sent.size() >= 1 && recordedIds.size() >= 1, timeoutMs = 8000L)
       } yield ()
     }
 
     sent.asScala.toList shouldBe List("看穿你们啦")
     recordedIds.asScala.toList shouldBe List(("看穿你们啦", 778899L))
-    capturedUsers.asScala.head should include("[引用]艾尔菲斯：断两个月了那还能补上吗")
-    capturedUsers.asScala.head should not include "看穿敷衍过去"
+    capturedUsers.asScala.headOption.getOrElse("") should include("[引用]艾尔菲斯：断两个月了那还能补上吗")
+    capturedUsers.asScala.headOption.getOrElse("") should not include "看穿敷衍过去"
   }
 }

@@ -5,7 +5,7 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip}
+import o.lartifa.jam.llm.gate.{Engage, ReplyGate, ReplyGates, Skip}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -67,6 +67,21 @@ class ChatFallbackService(
   private val coordinator: ReplyCoordinator = new ReplyCoordinator(
     debouncer,
     onAfterThink = pending => scheduleRerunAfterThink(pending),
+  )
+  private lazy val decisionModule: ReplyDecisionModule = new ReplyDecisionModule(
+    replyGate = replyGate,
+    replyJudge = replyJudge,
+    echoFollowJudge = echoFollowJudge,
+    replyLinesJudge = replyLinesJudge,
+    memoryEngine = memoryEngine,
+    recentHistory = recentHistory,
+    thinkEnabled = thinkEnabled,
+    client = client,
+    cfg = cfg,
+    buildCandidateLines = buildCandidateLines,
+    asideHint = asideHint,
+    usesDefaultReplyJudge = replyJudge eq ChatFallbackService.DefaultReplyJudge,
+    usesDefaultReplyLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge,
   )
 
   /**
@@ -164,7 +179,7 @@ class ChatFallbackService(
                           c,
                           expanded,
                           Set(event.messageId),
-                          respectJudgeSkip = triggerKind == ChatFallbackService.ImmediateKind.NameOnly,
+                          kind = triggerKind,
                         )
                     else if (!shortHail && c.interjectionBudgetEnabled && event.isInstanceOf[GroupMessage]) {
                       val now = System.currentTimeMillis()
@@ -233,7 +248,7 @@ class ChatFallbackService(
                               c,
                               joinedExpanded,
                               ids,
-                              respectJudgeSkip = lastKind == ChatFallbackService.ImmediateKind.NameOnly,
+                              kind = lastKind,
                             )
                           else judgeThenReply(last, chat, c, joinedExpanded, ids)
                         }
@@ -434,38 +449,34 @@ class ChatFallbackService(
     c: LLMChatConfig,
     turnText: String,
     excludeIds: Set[Long],
-    respectJudgeSkip: Boolean = false,
+    kind: ChatFallbackService.ImmediateKind,
   ): Task[Unit] = {
     val chatKey = chat.serialize
-    asideHint(event, chat, c).flatMap { hint =>
-      judged(event, chat, lull = false, turnText, excludeIds, hint).flatMap { verdict =>
-        if (respectJudgeSkip && verdict == Verdict.Skip)
-          ZIO.succeed(logDebug("仅提名字，裁判判定不回"))
-        else {
-          // 直接点名时即使裁判 Skip 也按短回复应一声
-          val effective = if (verdict == Verdict.Skip) Verdict.Short else verdict
-          val deep = useDeepThink(effective, chatKey, immediate = true, c)
-          coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
-            case Some(token) =>
-              ZIO.succeed(
-                interjectionWindow.markHandledUpTo(chatKey, event.messageId, System.currentTimeMillis()),
-              ) *>
-                forkReply(
-                  event,
-                  chat,
-                  c,
-                  turnText,
-                  excludeIds,
-                  pace = false,
-                  token = token,
-                  deepThink = deep,
-                  immediateTrigger = true,
-                )
-            case None =>
-              coordinator.deferDuringThink(chatKey, event, immediate = true).unit
-          }
+    decisionModule.decideImmediate(event, chat, c, turnText, excludeIds, kind).flatMap {
+      case ReplyDecision.Skip(reason) =>
+        ZIO.succeed(logDebug(reason))
+      case ReplyDecision.Single(_, deep, text, _) =>
+        coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
+          case Some(token) =>
+            ZIO.succeed(
+              interjectionWindow.markHandledUpTo(chatKey, event.messageId, System.currentTimeMillis()),
+            ) *>
+              forkReply(
+                event,
+                chat,
+                c,
+                text,
+                excludeIds,
+                pace = false,
+                token = token,
+                deepThink = deep,
+                immediateTrigger = true,
+              )
+          case None =>
+            coordinator.deferDuringThink(chatKey, event, immediate = true).unit
         }
-      }
+      case other =>
+        ZIO.succeed(logDebug(s"立刻回路径未预期判决：$other"))
     }
   }
 
@@ -493,7 +504,10 @@ class ChatFallbackService(
             c,
             text,
             Set(event.messageId),
-            respectJudgeSkip = kind == ChatFallbackService.ImmediateKind.NameOnly,
+            kind =
+              if (kind == ChatFallbackService.ImmediateKind.None)
+                ChatFallbackService.ImmediateKind.Direct
+              else kind,
           )
         else if (c.interjectionBudgetEnabled && event.isInstanceOf[GroupMessage])
           runInterjectionCycle(event, chat, c, skipGate = true)
@@ -503,7 +517,7 @@ class ChatFallbackService(
     }
   }
 
-  /** 群级多线插空周期：先过门禁/复读，再整理候选线→多线裁判→预算硬顶裁剪→分线生成发送。 */
+  /** 群级多线插空周期：调度/忙检查在外；判决进 ReplyDecisionModule，再占坑发送。 */
   private def runInterjectionCycle(
     triggerEvent: ChatMessage,
     chat: ChatInfo,
@@ -524,107 +538,58 @@ class ChatFallbackService(
           case true =>
             ZIO.succeed(logDebug("当前已有回复在生成或待发，保留窗口等待下轮"))
           case false =>
-            maybeEchoFollow(triggerEvent, chat, c, excludeIds, skipGate).flatMap {
-              case true =>
-                ZIO.succeed(
-                  interjectionWindow.markHandledUpTo(chatKey, triggerEvent.messageId, System.currentTimeMillis()),
-                )
-              case false =>
-                val nowMs = System.currentTimeMillis()
-                (if (skipGate) ZIO.succeed(Engage)
-                 else replyGate().decide(triggerEvent, chat, nowMs)).flatMap {
-                  case Skip(reason) =>
-                    ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
-                  case Engage =>
-                    val windowSnap = interjectionWindow.snapshot(chatKey)
-                    val engine = memoryEngine()
-                    val fetchLimit = math.min(200, engine.dialogueContextSize * 3 + 8)
-                    for {
-                      history <- recentHistory(triggerEvent, fetchLimit).catchAll(_ => ZIO.succeed(Seq.empty))
-                      candidates <- buildCandidateLines(triggerEvent, history, windowSnap.pending, c)
-                      _ <-
-                        if (candidates.isEmpty) {
-                          val maxId = (windowSnap.pending.map(_.messageId) :+ triggerEvent.messageId).filter(_ > 0L).maxOption.getOrElse(0L)
-                          ZIO.succeed(interjectionWindow.markHandledUpTo(chatKey, maxId, nowMs)) *>
-                            ZIO.succeed(logDebug("无有效候选线，跳过裁判"))
-                        } else {
-                          val anchorEvent = windowSnap.pending.lastOption.map(_.event).getOrElse(triggerEvent)
-                          val latestTurnText = candidates.last.summaryLine
-                          val legacyTurnText = windowSnap.pending.lastOption
-                            .map(_.expandedText)
-                            .filter(_.nonEmpty)
-                            .getOrElse(Option(anchorEvent.message).getOrElse(latestTurnText))
-                          for {
-                            hint <- asideHint(anchorEvent, chat, c)
-                            silence <- buildSilenceWithMemory(anchorEvent, chat, latestTurnText, hint)
-                            judgments <- judgeCandidateLines(
-                              anchorEvent,
-                              candidates,
-                              silence,
-                              excludeIds,
-                              history,
-                              legacyTurnText,
-                            )
-                            maxId = (windowSnap.pending.map(_.messageId) :+ triggerEvent.messageId).filter(_ > 0L).maxOption.getOrElse(0L)
-                            _ <- ZIO.succeed(interjectionWindow.markHandledUpTo(chatKey, maxId, System.currentTimeMillis()))
-                            approved = ReplyBudgetEnforcer.enforce(
-                              candidates,
-                              judgments,
-                              maxDeep = c.maxDeepLines,
-                              maxLight = c.maxLightLines,
-                            )
-                            _ <-
-                              if (approved.isEmpty)
-                                ZIO.succeed(logDebug("接话裁判：全部线不回"))
-                              else {
-                                val wantsThink = approved.exists(_.action == LineAction.Deep(think = true))
-                                val deep =
-                                  if (wantsThink) useDeepThink(Verdict.Deep, chatKey, immediate = false, c)
-                                  else false
-                                val effectiveApproved =
-                                  if (deep) approved
-                                  else
-                                    approved.map {
-                                      case ApprovedLine(l, LineAction.Deep(true)) =>
-                                        ApprovedLine(l, LineAction.Deep(false))
-                                      case other => other
-                                    }
-                                coordinator
-                                  .tryBeginNormal(
-                                    chatKey,
-                                    c.replyInterruptMode,
-                                    isDeep = deep,
-                                    waitForThink = c.waitForThink,
-                                  )
-                                  .flatMap {
-                                    case None =>
-                                      (if (c.waitForThink)
-                                         coordinator.deferDuringThink(chatKey, anchorEvent, immediate = false)
-                                       else ZIO.succeed(false)).flatMap {
-                                        case true =>
-                                          ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑"))
-                                        case false =>
-                                          ZIO.succeed(logDebug("已有回复在生成或待发，跳过本轮多线开口"))
-                                      }
-                                    case Some(token) =>
-                                      forkMultiLineReply(
-                                        anchorEvent,
-                                        chat,
-                                        c,
-                                        effectiveApproved,
-                                        latestTurnText,
-                                        excludeIds,
-                                        pace = true,
-                                        token = token,
-                                        deepThink = deep,
-                                      )
-                                  }
-                              }
-                          } yield ()
-                        }
-                    } yield ()
-                }
-            }
+            val windowSnap = interjectionWindow.snapshot(chatKey)
+            decisionModule
+              .decideInterjection(triggerEvent, chat, c, windowSnap.pending, skipGate)
+              .flatMap { outcome =>
+                val mark =
+                  outcome.markHandledUpToMsgId match {
+                    case Some(id) =>
+                      ZIO.succeed(
+                        interjectionWindow.markHandledUpTo(chatKey, id, System.currentTimeMillis()),
+                      )
+                    case None => ZIO.unit
+                  }
+                mark *> (outcome.decision match {
+                  case ReplyDecision.Skip(reason) =>
+                    ZIO.succeed(logDebug(reason))
+                  case ReplyDecision.EchoFollow(text) =>
+                    sendEchoFollow(triggerEvent, chat, c, text)
+                  case ReplyDecision.Multi(approved, turnText, deep, anchorEvent) =>
+                    coordinator
+                      .tryBeginNormal(
+                        chatKey,
+                        c.replyInterruptMode,
+                        isDeep = deep,
+                        waitForThink = c.waitForThink,
+                      )
+                      .flatMap {
+                        case None =>
+                          (if (c.waitForThink)
+                             coordinator.deferDuringThink(chatKey, anchorEvent, immediate = false)
+                           else ZIO.succeed(false)).flatMap {
+                            case true =>
+                              ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑"))
+                            case false =>
+                              ZIO.succeed(logDebug("已有回复在生成或待发，跳过本轮多线开口"))
+                          }
+                        case Some(token) =>
+                          forkMultiLineReply(
+                            anchorEvent,
+                            chat,
+                            c,
+                            approved,
+                            turnText,
+                            excludeIds,
+                            pace = true,
+                            token = token,
+                            deepThink = deep,
+                          )
+                      }
+                  case other =>
+                    ZIO.succeed(logDebug(s"插话路径未预期判决：$other"))
+                })
+              }
         }
     }
   }
@@ -714,55 +679,6 @@ class ChatFallbackService(
     }
   }
 
-  private def buildSilenceWithMemory(
-    event: ChatMessage,
-    chat: ChatInfo,
-    turnText: String,
-    extraHint: String,
-  ): Task[String] =
-    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val baseSilence =
-        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      memoryEngine()
-        .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-        .catchAll(_ => ZIO.succeed(""))
-        .map { memoryHint =>
-          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        }
-    }
-
-  private def judgeCandidateLines(
-    event: ChatMessage,
-    candidates: List[TopicLineGrouper.CandidateLine],
-    silenceHint: String,
-    excludeIds: Set[Long],
-    history: Seq[MessageRecord],
-    latestTurnText: String,
-  ): Task[Map[String, LineAction]] = {
-    val usesDefaultLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge
-    val usesDefaultSingleJudge = replyJudge eq ChatFallbackService.DefaultReplyJudge
-    if (usesDefaultLinesJudge && !usesDefaultSingleJudge) {
-      // 兼容单测中只覆写了旧版单句 replyJudge 的注入边界
-      replyJudge(event, false, silenceHint, latestTurnText, excludeIds).map {
-        case Verdict.Skip  => Map(candidates.last.id -> LineAction.Skip)
-        case Verdict.Short => Map(candidates.last.id -> LineAction.Deep(think = false))
-        case Verdict.Deep  => Map(candidates.last.id -> LineAction.Deep(think = true))
-      }
-    } else if (usesDefaultLinesJudge) {
-      ReplyJudge.decideLines(
-        event = event,
-        candidates = candidates,
-        silenceHint = silenceHint,
-        excludeMessageIds = excludeIds,
-        historyOverride = Some(history),
-        client = client,
-        cfg = cfg,
-      )
-    } else {
-      replyLinesJudge(event, candidates, silenceHint, excludeIds, history)
-    }
-  }
-
   private def forkMultiLineReply(
     event: ChatMessage,
     chat: ChatInfo,
@@ -812,7 +728,7 @@ class ChatFallbackService(
     debouncer.schedule(workKey, 0L)(work)
   }
 
-  /** 非立即消息：先过门禁和裁判；确定要回后才按策略占住这一轮，不让无关闲聊先打断旧回复。 */
+  /** 非立即消息：忙/思考检查在外；判决进 ReplyDecisionModule，再占坑发送。 */
   private def judgeThenReply(
     event: ChatMessage,
     chat: ChatInfo,
@@ -834,96 +750,45 @@ class ChatFallbackService(
           case true =>
             ZIO.succeed(logDebug("当前已有回复在生成或待发，跳过这句"))
           case false =>
-            // 群复读跟读与接话裁判互斥：同文路径只走跟/不跟，不回落闲聊
-            maybeEchoFollow(event, chat, c, excludeIds, skipGate).flatMap {
-              case true  => ZIO.unit
-              case false =>
-                (if (skipGate) ZIO.succeed(Engage)
-                 else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
-                  case Skip(reason) =>
-                    ZIO.succeed(logDebug(s"LLM 闲聊门禁跳过：$reason"))
-                  case Engage =>
-                    asideHint(event, chat, c).flatMap { hint =>
-                      judged(
+            decisionModule.decideNormal(event, chat, c, turnText, excludeIds, skipGate).flatMap {
+              case ReplyDecision.Skip(reason) =>
+                ZIO.succeed(logDebug(reason))
+              case ReplyDecision.EchoFollow(text) =>
+                sendEchoFollow(event, chat, c, text)
+              case ReplyDecision.Single(_, deep, text, _) =>
+                coordinator
+                  .tryBeginNormal(
+                    chatKey,
+                    c.replyInterruptMode,
+                    isDeep = deep,
+                    waitForThink = c.waitForThink,
+                  )
+                  .flatMap {
+                    case None =>
+                      (if (c.waitForThink)
+                         coordinator.deferDuringThink(chatKey, event, immediate = false)
+                       else ZIO.succeed(false)).flatMap {
+                        case true =>
+                          ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
+                        case false =>
+                          ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
+                      }
+                    case Some(token) =>
+                      forkReply(
                         event,
                         chat,
-                        lull = false,
-                        turnText,
+                        c,
+                        text,
                         excludeIds,
-                        hint,
-                        attachMemoryHint = true,
-                      ).flatMap {
-                        case Verdict.Skip =>
-                          ZIO.succeed(logDebug("接话裁判：不回"))
-                        case verdict =>
-                          val deep = useDeepThink(verdict, chatKey, immediate = false, c)
-                          coordinator
-                            .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = deep, waitForThink = c.waitForThink)
-                            .flatMap {
-                              case None =>
-                                (if (c.waitForThink)
-                                   coordinator.deferDuringThink(chatKey, event, immediate = false)
-                                 else ZIO.succeed(false)).flatMap {
-                                  case true =>
-                                    ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
-                                  case false =>
-                                    ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
-                                }
-                              case Some(token) =>
-                                forkReply(
-                                  event,
-                                  chat,
-                                  c,
-                                  turnText,
-                                  excludeIds,
-                                  pace = true,
-                                  token = token,
-                                  deepThink = deep,
-                                )
-                            }
-                      }
-                    }
-                }
+                        pace = true,
+                        token = token,
+                        deepThink = deep,
+                      )
+                  }
+              case other =>
+                ZIO.succeed(logDebug(s"普通路径未预期判决：$other"))
             }
         }
-    }
-  }
-
-  /**
-   * 尝试走群复读跟读支路。
-   * @return true 表示本条已由跟读路径处理完毕（含静默），调用方勿再跑接话裁判。
-   */
-  private def maybeEchoFollow(
-    event: ChatMessage,
-    chat: ChatInfo,
-    c: LLMChatConfig,
-    excludeIds: Set[Long],
-    skipGate: Boolean,
-  ): Task[Boolean] = {
-    if (!c.echoFollowEnabled || !event.isInstanceOf[GroupMessage]) ZIO.succeed(false)
-    else {
-      val raw = Option(event.message).getOrElse("")
-      recentHistory(event, math.max(8, c.echoFollowMinHumans + 4)).flatMap { hist =>
-        GroupEchoFollow.classify(event, hist, raw, c) match {
-          case None =>
-            ZIO.succeed(false)
-          case Some(Left(())) =>
-            ZIO.succeed(logDebug("群复读硬过滤未过，静默")).as(true)
-          case Some(Right(hit)) =>
-            (if (skipGate) ZIO.succeed(Engage)
-             else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
-              case Skip(reason) =>
-                ZIO.succeed(logDebug(s"群复读门禁跳过：$reason")).as(true)
-              case Engage =>
-                echoFollowJudge(event, hit, excludeIds).flatMap {
-                  case GroupEchoFollow.Verdict.Skip =>
-                    ZIO.succeed(logDebug("群复读判定：不跟")).as(true)
-                  case GroupEchoFollow.Verdict.Follow =>
-                    sendEchoFollow(event, chat, c, hit.text).as(true)
-                }
-            }
-        }
-      }
     }
   }
 
