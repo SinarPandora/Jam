@@ -1,6 +1,6 @@
 package o.lartifa.jam.llm.memory.net_sense
 
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -10,8 +10,8 @@ import org.scalatest.matchers.should.Matchers
  */
 class ComNetSenseGateSpec extends AnyFlatSpec with Matchers {
 
-  private def cfg(netSenseEnabled: Boolean): LlmChatConfig =
-    LlmChatConfig(
+  private def cfg(netSenseEnabled: Boolean): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk",
@@ -53,7 +53,7 @@ class ComNetSenseGateSpec extends AnyFlatSpec with Matchers {
       topicCard = TopicCardSettings(netSense = NetSenseSettings(enabled = netSenseEnabled)),
     )
 
-  private def usesComNetSense(c: LlmChatConfig): Boolean =
+  private def usesComNetSense(c: LLMChatConfig): Boolean =
     c.topicCard.netSense.enabled
 
   "usesComNetSense" should "follow net_sense.enabled only" in {

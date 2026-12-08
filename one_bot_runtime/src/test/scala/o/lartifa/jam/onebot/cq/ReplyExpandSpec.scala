@@ -41,9 +41,9 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
       "[CQ:reply,id=404] 评价一下"
   }
 
-  "ReplyExpand.extractAtQqIds" should "collect at targets in order" in {
-    ReplyExpand.extractAtQqIds("[CQ:at,qq=11] hi [CQ:at,qq=22,name=葱]") shouldBe List(11L, 22L)
-    ReplyExpand.extractAtQqIds("无 at") shouldBe Nil
+  "ReplyExpand.extractAtQQIds" should "collect at targets in order" in {
+    ReplyExpand.extractAtQQIds("[CQ:at,qq=11] hi [CQ:at,qq=22,name=葱]") shouldBe List(11L, 22L)
+    ReplyExpand.extractAtQQIds("无 at") shouldBe Nil
   }
 
   "ReplyExpand.containsAtBot / atsOthersNotBot" should "distinguish bot and others" in {

@@ -71,7 +71,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
   }
 
   "ChatFallbackService.tokenBudget" should "raise rich and search ceilings" in {
-    val c = LlmChatConfig(
+    val c = LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",

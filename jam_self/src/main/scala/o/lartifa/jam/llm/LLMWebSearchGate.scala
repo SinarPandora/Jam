@@ -4,12 +4,12 @@ import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 /**
- * LLM 闲聊全局看图开关：默认关，主人 `!开看图` / `!关看图` 控制。
- * 打开后把当前这句和最近聊天里的图送给模型（DeepSeek flash vision）。
+ * LLM 闲聊全局网络搜索开关：默认关，主人 `!开搜索` / `!关搜索` 控制。
+ * 持久化键与 BanList / 会话白名单同套路。
  */
-object LlmVisionGate {
+object LLMWebSearchGate {
 
-  val PersistKey: String = "Llm_Vision_Enabled"
+  val PersistKey: String = "Llm_Web_Search_Enabled"
 
   @volatile private var enabled: Boolean = false
 
@@ -21,7 +21,7 @@ object LlmVisionGate {
         JamContext.loggerFactory
           .get()
           .system
-          .log(s"闲聊看图：${if (enabled) "开" else "关"}")
+          .log(s"闲聊网络搜索：${if (enabled) "开" else "关"}")
       }
 
   def isEnabled: Boolean = enabled

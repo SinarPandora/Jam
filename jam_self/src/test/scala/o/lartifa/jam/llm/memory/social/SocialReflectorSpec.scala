@@ -23,7 +23,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
         |  ],
         |  "relations":[{"user_a":101,"user_b":202,"relation":"常一起聊游戏"}]
         |}""".stripMargin
-    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L, 202L)).get
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(101L, 202L)).get
     delta.profiles should have size 1
     val p = delta.profiles.head
     p.qqId shouldBe 101L
@@ -40,7 +40,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
   it should "drop bot-global master/admin misattribution facts" in {
     val raw =
       """{"profiles":[{"qq_id":101,"facts":[{"kind":"address","content":"他是你的主人"}]}],"relations":[]}"""
-    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(101L)).get
     delta.profiles.head.facts shouldBe empty
   }
 
@@ -57,7 +57,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
   it should "filter qq ids outside allowed set" in {
     val raw =
       """{"profiles":[{"qq_id":999,"familiarity_delta":1}],"relations":[{"user_a":999,"user_b":101,"relation":"x"}]}"""
-    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(101L)).get
     delta.profiles shouldBe empty
     delta.relations shouldBe empty
   }
@@ -72,21 +72,21 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
         |    {"name":"路人乙","facts":["爱喝咖啡"],"introducer_qq":999}
         |  ]
         |}""".stripMargin
-    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(101L)).get
     delta.pendingPeople should have size 2
     val first = delta.pendingPeople.head
     first.name shouldBe "阿明"
     first.aliases shouldBe List("大猫")
     first.facts shouldBe List("很会画画")
-    first.introducerQq shouldBe 101L
+    first.introducerQQ shouldBe 101L
     first.relationHint shouldBe "画友"
-    delta.pendingPeople(1).introducerQq shouldBe 0L
+    delta.pendingPeople(1).introducerQQ shouldBe 0L
   }
 
   it should "parse retire_facts and render active auto facts in buildBatchPrompt" in {
     val raw =
       """{"profiles":[{"qq_id":101,"retire_facts":["失业","作息乱"],"facts":[{"kind":"impression","content":"找到新工作"}]}],"relations":[]}"""
-    val delta = SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(101L)).get
+    val delta = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(101L)).get
     delta.profiles.head.retireFacts shouldBe List("失业", "作息乱")
     delta.profiles.head.facts.map(_.content) shouldBe List("找到新工作")
 
@@ -111,7 +111,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     val prompt = SocialReflector.buildBatchPrompt(
       Nil,
       Seq(rec),
-      activeFactsByQq = Map(101L -> List(fact)),
+      activeFactsByQQ = Map(101L -> List(fact)),
     )
     prompt.user should include("已知印象：最近处于失业状态")
   }

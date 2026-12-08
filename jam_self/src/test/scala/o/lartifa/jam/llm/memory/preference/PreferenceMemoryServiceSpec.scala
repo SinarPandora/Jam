@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.preference
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardSettings}
-import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
 import o.lartifa.jam.pool.{BotPreferencePool, SocialMemoryPool}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -20,8 +20,8 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  private def baseCfg(embeddingModel: String = "bge-m3"): LlmChatConfig =
-    LlmChatConfig(
+  private def baseCfg(embeddingModel: String = "bge-m3"): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",

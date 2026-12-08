@@ -80,8 +80,8 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       outbound = out,
     )
 
-  private def baseConfig: LlmChatConfig =
-    LlmChatConfig(
+  private def baseConfig: LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",

@@ -46,8 +46,8 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
       outbound = out,
     )
 
-  private def baseConfig: LlmChatConfig =
-    LlmChatConfig(
+  private def baseConfig: LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -124,7 +124,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
   }
 
   private def makeService(
-    cfg: LlmChatConfig,
+    cfg: LLMChatConfig,
     client: OpenAiChatClient,
     replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict],
   ): ChatFallbackService =

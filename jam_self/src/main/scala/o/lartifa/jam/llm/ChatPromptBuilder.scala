@@ -165,7 +165,7 @@ object ChatPromptBuilder {
     clockHint: String = ClockHint.line(),
     multiLineInstruction: Option[String] = None,
     multiLineMode: Boolean = false,
-    preferredNamesByQq: Map[Long, String] = Map.empty,
+    preferredNamesByQQ: Map[Long, String] = Map.empty,
   ): BuiltPrompt = {
     val personHeader = personHeaderOverride
       .map(_.trim)
@@ -234,7 +234,7 @@ object ChatPromptBuilder {
          |""".stripMargin.trim
 
     val lines = forPrompt(history).reverseIterator
-      .map(formatRecord(_, botSelfId, redactHistoryImages, preferredNamesByQq))
+      .map(formatRecord(_, botSelfId, redactHistoryImages, preferredNamesByQQ))
       .toList
     val dialogue =
       if (lines.isEmpty) "(暂无更早的聊天记录)"
@@ -243,7 +243,7 @@ object ChatPromptBuilder {
     val who = speakerOf(
       current,
       botSelfId,
-      preferredNamesByQq.getOrElse(current.senderId, ""),
+      preferredNamesByQQ.getOrElse(current.senderId, ""),
     )
     val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
     val multiBlock = multiLineInstruction
@@ -302,13 +302,13 @@ object ChatPromptBuilder {
     record: MessageRecord,
     botSelfId: Long,
     redactImages: Boolean = false,
-    preferredNamesByQq: Map[Long, String] = Map.empty,
+    preferredNamesByQQ: Map[Long, String] = Map.empty,
   ): String = {
     val who = speakerLabel(
       record.senderId,
       botSelfId,
       Option(record.senderName).getOrElse(""),
-      preferredNamesByQq.getOrElse(record.senderId, ""),
+      preferredNamesByQQ.getOrElse(record.senderId, ""),
     )
     val raw = Option(record.message).getOrElse("").replace('\n', ' ').trim
     val shown = if (redactImages) ChatCurrentImages.redactCqImages(raw) else raw

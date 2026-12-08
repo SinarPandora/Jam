@@ -6,7 +6,7 @@ import org.scalatest.matchers.should.Matchers
 class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
 
   private val client = new OpenAiEmbeddingClient(() =>
-    LlmChatConfig(
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",

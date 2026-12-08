@@ -11,7 +11,7 @@ import org.scalatest.matchers.should.Matchers
 /**
  * 群友可用的 `！ask` 指令边界。
  */
-class LlmPublicCommandsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
+class LLMPublicCommandsSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach {
 
   private val outbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = 1L
@@ -28,13 +28,13 @@ class LlmPublicCommandsSpec extends AnyFlatSpec with Matchers with BeforeAndAfte
   override def beforeEach(): Unit = MasterCommandShell.clear()
   override def afterEach(): Unit = MasterCommandShell.clear()
 
-  "LlmPublicCommands" should "register ask" in {
-    LlmPublicCommands.commands.flatMap(_.names) should contain("ask")
+  "LLMPublicCommands" should "register ask" in {
+    LLMPublicCommands.commands.flatMap(_.names) should contain("ask")
     MasterCommands.publicCommands.flatMap(_.names) should contain("ask")
   }
 
   it should "reply usage when question is empty" in {
-    val cmd = LlmPublicCommands.commands.head
+    val cmd = LLMPublicCommands.commands.head
     val result = JamContext.runZIO(cmd.run(groupMsg("！ask"), "ask", Nil))
     result shouldBe PublicCommandResult.ReplyNow("用法：！ask 你的问题")
   }
@@ -42,7 +42,7 @@ class LlmPublicCommandsSpec extends AnyFlatSpec with Matchers with BeforeAndAfte
   "MasterCommandShell with public ask" should "consume empty ask with usage text" in {
     MasterCommandShell.register(
       commands = Nil,
-      publicCommands = LlmPublicCommands.commands,
+      publicCommands = LLMPublicCommands.commands,
     )
     JamContext.runZIO(MasterCommandShell.handleZIO(groupMsg("！ask"))) match {
       case MasterCommandShell.Consume(immediate, _) =>

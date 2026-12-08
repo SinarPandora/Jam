@@ -62,7 +62,7 @@ class TopicStallTrackerSpec extends AnyFlatSpec with Matchers {
   }
 
   "ChatFallbackService.loadPersonaFacts" should "inline short persona facts without embedding and fall back to vector with recent context when long" in {
-    val baseCfg = LlmChatConfig.fromRoot(com.typesafe.config.ConfigFactory.empty(), jamConfigPath = "")
+    val baseCfg = LLMChatConfig.fromRoot(com.typesafe.config.ConfigFactory.empty(), jamConfigPath = "")
     val embeddedInput = new AtomicReference[String]("")
     val stubEmbedder = new OpenAiEmbeddingClient(() => baseCfg) {
       override def embed(text: String): Task[Array[Float]] = {

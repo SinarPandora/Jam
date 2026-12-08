@@ -591,7 +591,7 @@ object CommandParser extends Parser {
   private def parseShareContact(string: String, context: ParseEngineContext): Option[ShareContact] = {
     CommandPattern.shareContact.findFirstMatchIn(string).map(result => {
       val contactType = result.group("type") match {
-        case ShareContact.Friend.str => Cq.ContactType.Qq
+        case ShareContact.Friend.str => Cq.ContactType.QQ
         case ShareContact.Group.str => Cq.ContactType.Group
       }
       ShareContact(context.getTemplate(result.group("qId")), contactType)
@@ -609,7 +609,7 @@ object CommandParser extends Parser {
     CommandPattern.shareMusic.findFirstMatchIn(string).map(result => {
       val sourceType = result.group("type") match {
         case ShareMusic.Netease.str => Cq.MusicSource.Netease
-        case ShareMusic.QQ.str => Cq.MusicSource.Qq
+        case ShareMusic.QQ.str => Cq.MusicSource.QQ
         case ShareMusic.XM.str => Cq.MusicSource.Xm
       }
       ShareMusic(context.getTemplate(result.group("mId")), sourceType)

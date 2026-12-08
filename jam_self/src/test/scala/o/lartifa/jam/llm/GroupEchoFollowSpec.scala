@@ -48,8 +48,8 @@ class GroupEchoFollowSpec extends AnyFlatSpec with Matchers {
     enabled: Boolean = true,
     maxChars: Int = 40,
     minHumans: Int = 2,
-  ): LlmChatConfig =
-    LlmChatConfig(
+  ): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk",

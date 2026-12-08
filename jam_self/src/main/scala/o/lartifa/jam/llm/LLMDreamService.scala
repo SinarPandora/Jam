@@ -14,16 +14,16 @@ import java.time.ZonedDateTime
 /**
  * 夜间整理：就寝后跑社交 / 喜好 / 网感维护；推梦素材只来自话题卡侧选题，写成梦后推一次。
  */
-class LlmDreamService(
+class LLMDreamService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
   social: SocialMemoryService = SocialMemoryService.shared,
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
   topicPicker: DreamTopicPickService = DreamTopicPickService.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
 ) {
   private def debug(msg: String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[LlmDreamService]).debug(msg))
+    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[LLMDreamService]).debug(msg))
     catch { case _: Throwable => () }
 
   def runNightly(): Task[Unit] = {
@@ -31,7 +31,7 @@ class LlmDreamService(
     if (!c.enabled) {
       ZIO.succeed(debug("夜间做梦跳过：未启用"))
     } else {
-      val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
+      val chats = LLMChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
       // 推梦 / B·C 区整理仍要 autoDream + reflect 密钥；D 区规则兜底不依赖密钥
       val dreamReady = c.autoDream && !c.resolvedReflectApiKey.isBlank
       for {
@@ -50,7 +50,7 @@ class LlmDreamService(
     }
   }
 
-  private def pickDreamMaterials(chats: Seq[ChatInfo], c: LlmChatConfig): Task[List[String]] = {
+  private def pickDreamMaterials(chats: Seq[ChatInfo], c: LLMChatConfig): Task[List[String]] = {
     val zone = DreamDayBoundary.zoneOf(c.dreamDayBoundaryZone)
     val sleepAt = ZonedDateTime.now(zone)
     topicPicker
@@ -60,7 +60,7 @@ class LlmDreamService(
       }
   }
 
-  private[llm] def pushDream(logs: List[String], c: LlmChatConfig): Task[Unit] = {
+  private[llm] def pushDream(logs: List[String], c: LLMChatConfig): Task[Unit] = {
     val usable = logs.map(_.trim).filter(_.nonEmpty)
     if (usable.isEmpty)
       ZIO.succeed(debug("夜间做梦：无可述片段，不推送"))
@@ -88,6 +88,6 @@ class LlmDreamService(
   }
 }
 
-object LlmDreamService {
-  val shared: LlmDreamService = new LlmDreamService()
+object LLMDreamService {
+  val shared: LLMDreamService = new LLMDreamService()
 }

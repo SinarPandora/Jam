@@ -1411,7 +1411,7 @@ class SocialMemoryPool(
             val mergedFacts = SocialAliasCodec.encode(
               (SocialAliasCodec.decode(old.facts) ++ draft.facts).distinct.take(8),
             )
-            val intro = if (old.introducerQq > 0) old.introducerQq else draft.introducerQq
+            val intro = if (old.introducerQQ > 0) old.introducerQQ else draft.introducerQQ
             val rel =
               if (old.relationHint.trim.nonEmpty) old.relationHint
               else draft.relationHint.trim.take(200)
@@ -1431,7 +1431,7 @@ class SocialMemoryPool(
           case None =>
             val aliases = SocialAliasCodec.encode(draft.aliases.filterNot(_ == name))
             val facts = SocialAliasCodec.encode(draft.facts.distinct.take(8))
-            val intro = math.max(0L, draft.introducerQq)
+            val intro = math.max(0L, draft.introducerQQ)
             val rel = Option(draft.relationHint).map(_.trim.take(200)).getOrElse("")
             val status = SocialKinds.PendingStatusPending
             transactor
@@ -1495,10 +1495,10 @@ class SocialMemoryPool(
                 facts = factDrafts,
               )
               val relDelta =
-                if (p.introducerQq > 0 && p.introducerQq != qqId && p.relationHint.trim.nonEmpty)
+                if (p.introducerQQ > 0 && p.introducerQQ != qqId && p.relationHint.trim.nonEmpty)
                   List(
                     SocialScopeGuard.enforceRelation(
-                      SocialRelationDelta(p.introducerQq, qqId, p.relationHint.trim, SocialKinds.SourceAuto),
+                      SocialRelationDelta(p.introducerQQ, qqId, p.relationHint.trim, SocialKinds.SourceAuto),
                       chatKey,
                     ),
                   )

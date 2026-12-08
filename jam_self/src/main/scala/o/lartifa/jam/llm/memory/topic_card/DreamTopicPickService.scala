@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.ChatTopicCardRecord
-import o.lartifa.jam.llm.LlmChatConfig
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Curious, Love}
 import o.lartifa.jam.model.ChatInfo
@@ -19,7 +19,7 @@ class DreamTopicPickService(
   topicPool: ChatTopicCardPool = ChatTopicCardPool.shared,
   messages: MessagePool = new MessagePool(),
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
 ) {
   private def debug(msg: String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[DreamTopicPickService]).debug(msg))

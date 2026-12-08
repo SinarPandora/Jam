@@ -193,8 +193,8 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     recapKeep.mkString("\n") should include("第6件事")
   }
 
-  private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LlmChatConfig =
-    LlmChatConfig(
+  private def stubCfg(immediateOnAt: Boolean, immediateOnPrivate: Boolean): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "x",

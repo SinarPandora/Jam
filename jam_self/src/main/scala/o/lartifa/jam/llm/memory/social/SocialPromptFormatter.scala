@@ -28,8 +28,8 @@ object SocialPromptFormatter {
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
 
-    val namesByQq: Map[Long, String] =
-      seat.extraNamesByQq ++
+    val namesByQQ: Map[Long, String] =
+      seat.extraNamesByQQ ++
         (seat.speaker.toList ++ seat.others).map { p =>
           val label =
             Option(p.profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.profile.qqId}")
@@ -38,7 +38,7 @@ object SocialPromptFormatter {
 
     val rels = seat.relations.take(math.max(0, settings.maxRelations))
     if (rels.nonEmpty) {
-      val lines = rels.map(formatRelation(_, namesByQq))
+      val lines = rels.map(formatRelation(_, namesByQQ))
       parts += ("他们之间：" + lines.mkString("；"))
     }
 
@@ -49,7 +49,7 @@ object SocialPromptFormatter {
     }
 
     if (seat.pendingMentions.nonEmpty) {
-      val lines = seat.pendingMentions.take(2).map(formatPending(_, namesByQq))
+      val lines = seat.pendingMentions.take(2).map(formatPending(_, namesByQQ))
       parts += ("刚听群友提过但还没认出本人：" + lines.mkString("；"))
     }
 
@@ -63,7 +63,7 @@ object SocialPromptFormatter {
       c.foreach(selfBits += _)
     }
     seat.selfRelations.take(3).foreach { r =>
-      selfBits += formatRelation(r, namesByQq)
+      selfBits += formatRelation(r, namesByQQ)
     }
     val selfLine = selfBits.result().filter(_.nonEmpty)
     if (selfLine.nonEmpty) {
@@ -151,9 +151,9 @@ object SocialPromptFormatter {
     }
   }
 
-  private def formatRelation(r: SocialRelationRecord, namesByQq: Map[Long, String]): String = {
-    val a = namesByQq.getOrElse(r.userA, s"用户${r.userA}")
-    val b = namesByQq.getOrElse(r.userB, s"用户${r.userB}")
+  private def formatRelation(r: SocialRelationRecord, namesByQQ: Map[Long, String]): String = {
+    val a = namesByQQ.getOrElse(r.userA, s"用户${r.userA}")
+    val b = namesByQQ.getOrElse(r.userB, s"用户${r.userB}")
     s"${a}与${b}：${Option(r.relation).map(_.trim).getOrElse("")}"
   }
 
@@ -168,12 +168,12 @@ object SocialPromptFormatter {
 
   private def formatPending(
     p: o.lartifa.jam.database.SocialPendingProfileRecord,
-    namesByQq: Map[Long, String],
+    namesByQQ: Map[Long, String],
   ): String = {
     val factBits = SocialAliasCodec.decode(p.facts).take(2)
     val relBit = Option(p.relationHint).map(_.trim).filter(_.nonEmpty).map { rel =>
-      if (p.introducerQq > 0) {
-        val intro = namesByQq.getOrElse(p.introducerQq, s"用户${p.introducerQq}")
+      if (p.introducerQQ > 0) {
+        val intro = namesByQQ.getOrElse(p.introducerQQ, s"用户${p.introducerQQ}")
         s"与${intro}：$rel"
       } else rel
     }

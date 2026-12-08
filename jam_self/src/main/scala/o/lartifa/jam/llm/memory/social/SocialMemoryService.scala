@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
 import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardBuffer}
-import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
@@ -21,7 +21,7 @@ class SocialMemoryService(
   pool: SocialMemoryPool = SocialMemoryPool.shared,
   topicPool: ChatTopicCardPool = ChatTopicCardPool.shared,
   chatClient: OpenAiChatClient = OpenAiChatClient.shared,
-  cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
   groupMembersLookup: Long => Task[List[GroupMemberInfo]] = SocialMemoryService.defaultGroupMembersLookup,
   botSelfId: () => Long = SocialMemoryService.defaultBotSelfId,
@@ -104,7 +104,7 @@ class SocialMemoryService(
       chatClient
         .complete(prompt.system, prompt.user, reflect = true)
         .flatMap { raw =>
-          SocialReflector.parseDelta(raw, settings, allowedQqIds = Set(line.senderId)) match {
+          SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(line.senderId)) match {
             case None => ZIO.succeed(logger.debug("社交快车道解析失败，跳过"))
             case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
             case Some(delta) =>
@@ -137,27 +137,27 @@ class SocialMemoryService(
       val fixedBotId = math.max(0L, botSelfId())
       val botIds =
         (usable.filter(_.isBot).map(_.senderId).filter(_ > 0).toSet + fixedBotId).filter(_ > 0)
-      val speakerQqIds =
+      val speakerQQIds =
         usable
           .filterNot(_.isBot)
           .map(_.senderId)
           .filter(id => id > 0 && !botIds.contains(id))
           .distinct
-      if (usable.isEmpty || speakerQqIds.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
+      if (usable.isEmpty || speakerQQIds.isEmpty || cfg().resolvedReflectApiKey.isBlank) ZIO.unit
       else {
         val s = settings
         val texts = usable.map(_.text)
         val tNow = now
         val masters = masterIds()
-        val masterPresent = speakerQqIds.exists(masters.contains)
+        val masterPresent = speakerQQIds.exists(masters.contains)
         val name = Option(botName()).map(_.trim).filter(_.nonEmpty).getOrElse("")
         for {
           aliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN).catchAll(_ => ZIO.succeed(Nil))
-          atQqIds = SocialParticipantResolver.extractAtQqIds(texts, exclude = botIds)
-          aliasQqIds = SocialParticipantResolver
+          atQQIds = SocialParticipantResolver.extractAtQQIds(texts, exclude = botIds)
+          aliasQQIds = SocialParticipantResolver
             .matchAliases(texts, aliasProfiles, botId = fixedBotId, speakerId = 0L)
             .filterNot(botIds.contains)
-          knownIds = (speakerQqIds ++ atQqIds ++ aliasQqIds).filter(id => id > 0 && !botIds.contains(id)).distinct
+          knownIds = (speakerQQIds ++ atQQIds ++ aliasQQIds).filter(id => id > 0 && !botIds.contains(id)).distinct
           knownMap <- pool.getProfiles(knownIds ++ Option(fixedBotId).filter(_ > 0))
           members <-
             if (chat.chatType == "group" && chat.chatId > 0) loadGroupMembers(chat.chatId)
@@ -212,19 +212,19 @@ class SocialMemoryService(
               .filter(_.nonEmpty)
               .toSet
           // 允许写 Bot 自我档案与关系，但仍排除其他误判 id
-          allowedQqIds =
+          allowedQQIds =
             (knownIds ++ matchedMembers.map(_.userId) ++ Option(fixedBotId).filter(_ > 0)).toSet
-          speakerFactsByQq <- pool
-            .listActiveFacts(speakerQqIds, chat)
+          speakerFactsByQQ <- pool
+            .listActiveFacts(speakerQQIds, chat)
             .catchAll(_ => ZIO.succeed(Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]]))
           prompt = SocialReflector.buildBatchPrompt(
             usable,
             knownForPrompt,
             botSelfId = fixedBotId,
-            activeFactsByQq = speakerFactsByQq,
+            activeFactsByQQ = speakerFactsByQQ,
           )
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
-          _ <- SocialReflector.parseDelta(raw, s, allowedQqIds = allowedQqIds) match {
+          _ <- SocialReflector.parseDelta(raw, s, allowedQQIds = allowedQQIds) match {
             case None => ZIO.succeed(logger.debug("社交慢车道解析失败，跳过"))
             case Some(delta)
                 if delta.profiles.isEmpty && delta.relations.isEmpty && delta.pendingPeople.isEmpty =>
@@ -246,7 +246,7 @@ class SocialMemoryService(
                 SocialScopeGuard.enforce(
                   mergedDelta,
                   chat,
-                  presentSpeakers = speakerQqIds.toSet,
+                  presentSpeakers = speakerQQIds.toSet,
                   botSelfId = fixedBotId,
                   botName = name,
                   masterPresent = masterPresent,
@@ -290,11 +290,11 @@ class SocialMemoryService(
     val botId = botIds.headOption.getOrElse(0L)
     val chatKey = SocialScopeGuard.chatKey(chat)
     pending.foreach { p =>
-      val matchedQq =
+      val matchedQQ =
         SocialParticipantResolver
-          .resolveUniqueQqByNames(p.name :: p.aliases, profiles, members, botId = botId)
+          .resolveUniqueQQByNames(p.name :: p.aliases, profiles, members, botId = botId)
           .filterNot(botIds.contains)
-      matchedQq match {
+      matchedQQ match {
         case Some(qq) =>
           // 旁人介绍的听闻默认仅本群，避免跨群传闲话
           val factDrafts = p.facts.map { c =>
@@ -309,9 +309,9 @@ class SocialMemoryService(
             addAliases = (p.name :: p.aliases).distinct,
             facts = factDrafts,
           )
-          if (p.introducerQq > 0 && p.introducerQq != qq && p.relationHint.trim.nonEmpty) {
+          if (p.introducerQQ > 0 && p.introducerQQ != qq && p.relationHint.trim.nonEmpty) {
             relOut += SocialScopeGuard.enforceRelation(
-              SocialRelationDelta(p.introducerQq, qq, p.relationHint.trim, SocialKinds.SourceAuto),
+              SocialRelationDelta(p.introducerQQ, qq, p.relationHint.trim, SocialKinds.SourceAuto),
               chatKey,
             )
           }
@@ -354,12 +354,12 @@ class SocialMemoryService(
         pendingAll <- pool.listPending(chat).catchAll(_ => ZIO.succeed(Nil))
         mentionTexts = Option(currentText).toList ++ history.take(3).map(r => Option(r.message).getOrElse(""))
         pendingMentions = SocialParticipantResolver.matchPendingMentions(mentionTexts, pendingAll, limit = 2)
-        introducerIds = pendingMentions.map(_.introducerQq).filter(_ > 0)
+        introducerIds = pendingMentions.map(_.introducerQQ).filter(_ > 0)
         seatIds = (resolved.speakerId :: resolved.relatedIds ++ introducerIds).filter(_ > 0).distinct
         // 对话行标签也要盖过历史里其他人的群名片，故一并拉档案
         nameIds = (seatIds ++ historySpeakerIds ++ Option(selfId).filter(_ > 0)).distinct
         profiles <- pool.getProfiles(nameIds)
-        suppressByQq <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
+        suppressByQQ <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
         facts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
         relations <-
           pool.listRelationsAmong(
@@ -417,7 +417,7 @@ class SocialMemoryService(
             profiles
               .get(selfId)
               .map { p =>
-                val blocked = suppressByQq.getOrElse(selfId, Nil)
+                val blocked = suppressByQQ.getOrElse(selfId, Nil)
                 SocialAliasCodec
                   .decode(SocialAliasCodec.filterNotSuppressed(p.aliases, blocked))
               }
@@ -425,12 +425,12 @@ class SocialMemoryService(
           else Nil
         seat = SocialSeatContext(
           speaker = speakerProfile.map { p =>
-            val blocked = suppressByQq.getOrElse(p.qqId, Nil)
+            val blocked = suppressByQQ.getOrElse(p.qqId, Nil)
             SocialPersonSeat(
               profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
               facts = facts.getOrElse(p.qqId, Nil),
               isCurrentSpeaker = true,
-              highlightedAliases = resolved.matchedAliasesByQq
+              highlightedAliases = resolved.matchedAliasesByQQ
                 .getOrElse(p.qqId, Nil)
                 .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
               suppressedAliases = blocked,
@@ -438,12 +438,12 @@ class SocialMemoryService(
           },
           others = resolved.relatedIds.flatMap { id =>
             profiles.get(id).map { p =>
-              val blocked = suppressByQq.getOrElse(id, Nil)
+              val blocked = suppressByQQ.getOrElse(id, Nil)
               SocialPersonSeat(
                 profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
                 facts = facts.getOrElse(id, Nil),
                 isCurrentSpeaker = false,
-                highlightedAliases = resolved.matchedAliasesByQq
+                highlightedAliases = resolved.matchedAliasesByQQ
                   .getOrElse(id, Nil)
                   .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
                 suppressedAliases = blocked,
@@ -453,7 +453,7 @@ class SocialMemoryService(
           relations = relations,
           topicFallback = fallback,
           pendingMentions = pendingMentions,
-          extraNamesByQq = nameMap,
+          extraNamesByQQ = nameMap,
           selfFacts = if (selfId > 0) facts.getOrElse(selfId, Nil) else Nil,
           selfAliases = scrubbedSelfAliases,
           selfRelations = selfRelations,
@@ -462,7 +462,7 @@ class SocialMemoryService(
         body = SocialPromptFormatter.format(seat, s)
       } yield SocialSeatPrompt(
         body = Option(body).map(_.trim).filter(_.nonEmpty),
-        preferredNamesByQq = preferredNames,
+        preferredNamesByQQ = preferredNames,
       )
     }.catchAll { err =>
       ZIO.succeed(logger.debug(s"社交座位图失败：${err.getMessage}")).as(SocialSeatPrompt())

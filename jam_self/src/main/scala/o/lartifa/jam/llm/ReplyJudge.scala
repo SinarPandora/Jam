@@ -12,7 +12,7 @@ import zio.{Task, ZIO}
 
 /**
  * 短裁判：真人这时会不会接，以及要不要认真想。失败、超时、看不懂都当不回。
- * 系统提示来自 [[LlmChatConfig.replyJudgePrompt]]，随 `!R` 重读。
+ * 系统提示来自 [[LLMChatConfig.replyJudgePrompt]]，随 `!R` 重读。
  */
 object ReplyJudge {
 
@@ -130,7 +130,7 @@ object ReplyJudge {
     currentText: Option[String] = None,
     excludeMessageIds: Set[Long] = Set.empty,
     client: OpenAiChatClient = OpenAiChatClient.shared,
-    cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+    cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   ): Task[Verdict] = {
     val c = cfg()
     val system =
@@ -318,7 +318,7 @@ object ReplyJudge {
     excludeMessageIds: Set[Long] = Set.empty,
     historyOverride: Option[Seq[MessageRecord]] = None,
     client: OpenAiChatClient = OpenAiChatClient.shared,
-    cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+    cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   ): Task[Map[String, LineAction]] = {
     if (candidates.isEmpty) ZIO.succeed(Map.empty)
     else {

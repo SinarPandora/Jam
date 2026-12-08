@@ -16,8 +16,8 @@ import o.lartifa.jam.llm.{
   ChatDebouncer,
   ChatFallbackService,
   ChatPromptBuilder,
-  LlmChatConfig,
-  LlmDreamService,
+  LLMChatConfig,
+  LLMDreamService,
   OpenAiChatClient,
 }
 import o.lartifa.jam.model.ChatInfo
@@ -62,8 +62,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     loop
   }
 
-  private def baseCfg(socialEnabled: Boolean): LlmChatConfig =
-    LlmChatConfig(
+  private def baseCfg(socialEnabled: Boolean): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -436,7 +436,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     }
   }
 
-  "LlmDreamService" should "run social and net-sense nightly maintenance without old person notes" in {
+  "LLMDreamService" should "run social and net-sense nightly maintenance without old person notes" in {
     val socialMaintenanceCalls = new AtomicInteger(0)
     val netSenseMaintenanceCalls = new AtomicInteger(0)
     val cfg = baseCfg(socialEnabled = true).copy(
@@ -471,7 +471,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         sleepAt: Option[java.time.ZonedDateTime],
       ): Task[List[String]] = ZIO.succeed(Nil)
     }
-    val dream = new LlmDreamService(
+    val dream = new LLMDreamService(
       client = new OpenAiChatClient(() => cfg),
       social = spySocial,
       preference = spyPreference,
@@ -487,7 +487,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     val cfgNoKey = cfg.copy(reflectApiKey = "", autoDream = false)
     val socialNoKey = new AtomicInteger(0)
     val netSenseNoKey = new AtomicInteger(0)
-    val dreamNoKey = new LlmDreamService(
+    val dreamNoKey = new LLMDreamService(
       client = new OpenAiChatClient(() => cfgNoKey),
       social = new SocialMemoryService(
         pool = new SocialMemoryPool(null),

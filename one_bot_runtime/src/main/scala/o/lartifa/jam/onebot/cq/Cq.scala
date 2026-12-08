@@ -76,7 +76,7 @@ object Cq {
   }
 
   enum MusicSource(val wire: String) {
-    case Qq extends MusicSource("qq")
+    case QQ extends MusicSource("qq")
     case Netease extends MusicSource("163")
     case Xm extends MusicSource("xm")
   }
@@ -86,7 +86,7 @@ object Cq {
   }
 
   enum ContactType(val wire: String) {
-    case Qq extends ContactType("qq")
+    case QQ extends ContactType("qq")
     case Group extends ContactType("group")
   }
 

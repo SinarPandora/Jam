@@ -15,7 +15,7 @@ import java.nio.file.{Files, Path, Paths}
 import scala.util.Try
 
 /** 单路 Chat Completions 端点与思考参数。 */
-final case class LlmEndpoint(
+final case class LLMEndpoint(
   baseUrl: String,
   apiKey: String,
   model: String,
@@ -31,7 +31,7 @@ final case class LlmEndpoint(
  * SXDL 未命中时的 LLM 闲聊兜底配置（JAM-59）。
  * 默认关闭，避免无密钥时影响现网。
  */
-case class LlmChatConfig(
+case class LLMChatConfig(
   enabled: Boolean,
   baseUrl: String,
   apiKey: String,
@@ -139,7 +139,7 @@ case class LlmChatConfig(
   /** 按字数延迟的上限（毫秒） */
   typingMaxMs: Int = 3000,
   /** 正在生成或打字等待时遇到新消息的处理策略：immediate_only | newer_approved */
-  replyInterruptMode: String = LlmChatConfig.ReplyInterruptImmediateOnly,
+  replyInterruptMode: String = LLMChatConfig.ReplyInterruptImmediateOnly,
   /** 闲聊回复规则提示；`!R` 时随 reply_rules_file 重读 */
   replyRulesPrompt: String = ChatPromptBuilder.DefaultRules,
   /** 夜间做梦提示；`!R` 时随 dream_file 重读 */
@@ -161,7 +161,7 @@ case class LlmChatConfig(
   /** 反思请求超时毫秒 */
   reflectTimeoutMs: Int = 60000,
   /** 思考参数风格：auto | deepseek | openai | none */
-  thinkingParamStyle: String = LlmChatConfig.ThinkingStyleAuto,
+  thinkingParamStyle: String = LLMChatConfig.ThinkingStyleAuto,
   /** 「2. 详细设定.txt」原文；按行切块后向量召回，不整段注入 */
   personaFactsText: String = "",
   /** 详细设定召回条数上限 */
@@ -231,8 +231,8 @@ case class LlmChatConfig(
   def resolvedReflectModel: String =
     Option(reflectModel).map(_.trim).filter(_.nonEmpty).getOrElse(model)
 
-  def chatEndpoint: LlmEndpoint =
-    LlmEndpoint(
+  def chatEndpoint: LLMEndpoint =
+    LLMEndpoint(
       baseUrl = baseUrl,
       apiKey = apiKey,
       model = model,
@@ -244,8 +244,8 @@ case class LlmChatConfig(
       thinkingParamStyle = thinkingParamStyle,
     )
 
-  def reflectEndpoint: LlmEndpoint =
-    LlmEndpoint(
+  def reflectEndpoint: LLMEndpoint =
+    LLMEndpoint(
       baseUrl = resolvedReflectBaseUrl,
       apiKey = resolvedReflectApiKey,
       model = resolvedReflectModel,
@@ -258,7 +258,7 @@ case class LlmChatConfig(
     )
 }
 
-object LlmChatConfig extends Reloadable {
+object LLMChatConfig extends Reloadable {
   val ReplyInterruptImmediateOnly: String = "immediate_only"
   val ReplyInterruptNewerApproved: String = "newer_approved"
 
@@ -288,16 +288,16 @@ object LlmChatConfig extends Reloadable {
       case _                                                              => "low"
     }
 
-  private var _config: Option[LlmChatConfig] = None
+  private var _config: Option[LLMChatConfig] = None
 
   /** 配置里残留的已退役 `memory.engine` 名（仅告警用）；无则 None。 */
   private var _legacyEngineName: Option[String] = None
 
-  def config: LlmChatConfig =
+  def config: LLMChatConfig =
     _config.getOrElse(throw ParseFailException("在配置尚未初始化前获取了 LLM 闲聊配置，是 BUG，请上报"))
 
   /** 单测装配置；生产勿用。 */
-  private[llm] def installConfigForTest(cfg: LlmChatConfig): Unit =
+  private[llm] def installConfigForTest(cfg: LLMChatConfig): Unit =
     _config = Some(cfg)
 
   /** 单测清配置；生产勿用。 */
@@ -321,7 +321,7 @@ object LlmChatConfig extends Reloadable {
   private[llm] def fromRoot(
     root: Config,
     jamConfigPath: String = BotConfig.jamConfigFile,
-  ): LlmChatConfig = {
+  ): LLMChatConfig = {
     val conf: Config = sub(root, "llm_chat")
     val chat = sub(conf, "chat")
     val reply = sub(conf, "reply")
@@ -333,7 +333,7 @@ object LlmChatConfig extends Reloadable {
     val embedding = sub(conf, "embedding")
     val focus = sub(conf, "focus")
 
-    LlmChatConfig(
+    LLMChatConfig(
       enabled = conf.getBooleanOrElse("enabled", default = false),
       // 默认 DeepSeek OpenAI 兼容根路径；换他家时改 chat.base_url / chat.model 即可
       baseUrl = chat.getStringOrElse("base_url", "https://api.deepseek.com/v1").stripSuffix("/"),
@@ -664,7 +664,7 @@ object LlmChatConfig extends Reloadable {
 
   /**
    * 优先读文件（相对 jam_config.conf 所在目录，或绝对路径）。
-   * `LlmChatConfig.reload` 在 `!R` 时调用，因此改文件后再加载即生效。
+   * `LLMChatConfig.reload` 在 `!R` 时调用，因此改文件后再加载即生效。
    */
   private[llm] def resolveTextFile(
     conf: Config,

@@ -3,7 +3,7 @@ package o.lartifa.jam.llm.memory.net_sense
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord}
-import o.lartifa.jam.llm.{LlmChatConfig, OpenAiChatClient}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardSettings}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, NetSensePool}
@@ -31,8 +31,8 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
   private def baseCfg(
     netSense: NetSenseSettings,
     reflectApiKey: String = "",
-  ): LlmChatConfig =
-    LlmChatConfig(
+  ): LLMChatConfig =
+    LLMChatConfig(
       enabled = true,
       baseUrl = "http://localhost",
       apiKey = "sk-test",
@@ -103,7 +103,7 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
     reflectUserCalls: AtomicReference[List[String]] = new AtomicReference(Nil),
     reflectKey: String = "",
     chats: List[ChatInfo] = Nil,
-  )(body: (NetSensePool, NetSenseMemoryService, AtomicReference[LlmChatConfig]) => A): A = {
+  )(body: (NetSensePool, NetSenseMemoryService, AtomicReference[LLMChatConfig]) => A): A = {
     Class.forName("org.h2.Driver")
     val hikari = new HikariConfig()
     hikari.setJdbcUrl(

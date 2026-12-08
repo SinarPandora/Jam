@@ -116,7 +116,7 @@ object GroupEchoFollow {
     hit: Hit,
     excludeMessageIds: Set[Long] = Set.empty,
     client: OpenAiChatClient = OpenAiChatClient.shared,
-    cfg: () => LlmChatConfig = () => LlmChatConfig.config,
+    cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   ): Task[Verdict] = {
     val c = cfg()
     val system =
@@ -160,7 +160,7 @@ object GroupEchoFollow {
     event: ChatMessage,
     historyNewestFirst: Seq[MessageRecord],
     currentText: String,
-    c: LlmChatConfig,
+    c: LLMChatConfig,
   ): Option[Either[Unit, Hit]] = {
     if (!c.echoFollowEnabled) None
     else if (!event.isInstanceOf[GroupMessage]) None

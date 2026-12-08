@@ -172,15 +172,15 @@ class SocialPromptFormatterSpec extends AnyFlatSpec with Matchers {
           name = "阿明",
           aliases = "大猫",
           facts = "很会画画",
-          introducerQq = 1L,
+          introducerQQ = 1L,
           relationHint = "画友",
           status = SocialKinds.PendingStatusPending,
-          claimedQq = None,
+          claimedQQ = None,
           createdAt = now,
           updatedAt = now,
         ),
       ),
-      extraNamesByQq = Map(1L -> "喵君"),
+      extraNamesByQQ = Map(1L -> "喵君"),
     )
     val out = SocialPromptFormatter.format(seat, settings.copy(maxPromptChars = 300))
     out should include("刚听群友提过但还没认出本人")

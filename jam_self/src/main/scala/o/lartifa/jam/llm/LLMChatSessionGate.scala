@@ -10,7 +10,7 @@ import scala.collection.mutable
  * 闲聊按会话开关：默认全关，仅白名单内会话会走 LLM（防多群 Token 爆炸）。
  * 持久化键与 BanList 同套路，落在全局变量作用域。
  */
-object LlmChatSessionGate {
+object LLMChatSessionGate {
 
   val PersistKey: String = "Llm_Chat_Allow_List"
 

@@ -7,7 +7,7 @@ import zio.{Task, ZIO}
  * LLM 闲聊全局认真思考开关：默认关，主人 `!开思考` / `!关思考` 控制。
  * 打开后，裁判说「想」时才走反思模型加深回复；不影响记忆整理 / 做梦的思考配置。
  */
-object LlmThinkGate {
+object LLMThinkGate {
 
   val PersistKey: String = "Llm_Think_Enabled"
 

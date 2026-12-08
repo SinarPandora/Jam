@@ -135,7 +135,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
         sender = SenderInfo(xizi, nickname = Some("神父今天填坑了吗"), card = Some("神父今天填坑了吗")),
       ),
       botSelfId = 90001L,
-      preferredNamesByQq = Map(xizi -> "习子"),
+      preferredNamesByQQ = Map(xizi -> "习子"),
     )
     built.user should include("习子：不都是艾尔菲斯被整了吗")
     built.user should include("习子：她天天造谣")

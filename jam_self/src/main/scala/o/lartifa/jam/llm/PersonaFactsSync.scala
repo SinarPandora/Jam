@@ -28,7 +28,7 @@ object PersonaFactsSync {
       .distinct
 
   def sync(
-    cfg: LlmChatConfig,
+    cfg: LLMChatConfig,
     pool: PersonaFactsPool = PersonaFactsPool.shared,
     preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   ): Task[Unit] = {
@@ -65,7 +65,7 @@ object PersonaFactsSync {
   def scheduleAfterReload(): Unit = {
     if (!JamContext.isZioRuntimeInstalled) return
     val cfg =
-      try LlmChatConfig.config
+      try LLMChatConfig.config
       catch { case _: Throwable => return }
     JamContext.forkDaemonZIO {
       sync(cfg).catchAll { err =>

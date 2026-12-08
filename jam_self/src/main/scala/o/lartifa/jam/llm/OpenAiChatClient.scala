@@ -10,7 +10,7 @@ import zio.{Task, ZIO}
  * 网络搜索走 DeepSeek 服务端工具 `deepseek_web_search` / `deepseek_read_url`。
  * 看图走 user content 多段 `image_url`（DeepSeek flash vision）。
  */
-class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
+class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
 
   def complete(
     system: String,
@@ -59,7 +59,7 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
 
   /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段 / 思考开关） */
   def buildPayload(
-    c: LlmChatConfig,
+    c: LLMChatConfig,
     system: String,
     user: String,
     tokens: Int,
@@ -103,26 +103,26 @@ class OpenAiChatClient(cfg: () => LlmChatConfig = () => LlmChatConfig.config) {
         ("safety_check" -> ("level" -> "high"))
   }
 
-  private def endpointFor(c: LlmChatConfig, reflect: Boolean, deepThink: Boolean): LlmEndpoint =
+  private def endpointFor(c: LLMChatConfig, reflect: Boolean, deepThink: Boolean): LLMEndpoint =
     if (deepThink) c.reflectEndpoint.copy(thinking = true)
     else if (reflect) c.reflectEndpoint
     else c.chatEndpoint
 
-  private def applyThinkingParams(base: JObject, ep: LlmEndpoint): JObject = {
+  private def applyThinkingParams(base: JObject, ep: LLMEndpoint): JObject = {
     val isDeepSeek =
       ep.baseUrl.toLowerCase.contains("deepseek") || ep.model.toLowerCase.contains("deepseek")
     val style = ep.thinkingParamStyle match {
-      case LlmChatConfig.ThinkingStyleAuto =>
-        if (isDeepSeek) LlmChatConfig.ThinkingStyleDeepSeek else LlmChatConfig.ThinkingStyleOpenAI
+      case LLMChatConfig.ThinkingStyleAuto =>
+        if (isDeepSeek) LLMChatConfig.ThinkingStyleDeepSeek else LLMChatConfig.ThinkingStyleOpenAI
       case other => other
     }
     style match {
-      case LlmChatConfig.ThinkingStyleDeepSeek =>
+      case LLMChatConfig.ThinkingStyleDeepSeek =>
         val withToggle = base ~ ("thinking" -> ("type" -> (if (ep.thinking) "enabled" else "disabled")))
         if (ep.thinking && ep.reasoningEffort.nonEmpty)
           withToggle ~ ("reasoning_effort" -> ep.reasoningEffort)
         else withToggle
-      case LlmChatConfig.ThinkingStyleOpenAI =>
+      case LLMChatConfig.ThinkingStyleOpenAI =>
         if (ep.thinking) {
           val effort = if (ep.reasoningEffort.nonEmpty) ep.reasoningEffort else "low"
           base ~ ("reasoning_effort" -> effort)

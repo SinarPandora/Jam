@@ -29,6 +29,6 @@ object DynamicConfigLoader extends Reloadable {
     this._configFile = Some(ConfigFactory.parseFile(configFile))
     JamConfig.reload()
     PluginConfig.reload()
-    o.lartifa.jam.llm.LlmChatConfig.reload()
+    o.lartifa.jam.llm.LLMChatConfig.reload()
   }
 }
