@@ -4,7 +4,7 @@ import o.lartifa.jam.llm.ReplyJudge.Verdict
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
-/** 刀 1：结果类型与立刻回 Skip 改写策略（尚未接到 ChatFallbackService）。 */
+/** ReplyDecision 纯函数：立刻回 Skip 改写与记忆 soft hint 开关。 */
 class ReplyDecisionSpec extends AnyFlatSpec with Matchers {
 
   "ReplyDecision.effectiveImmediateVerdict" should "drop NameOnly Skip" in {
