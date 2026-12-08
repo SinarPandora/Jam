@@ -339,6 +339,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     defaultBuilt.system should include("静默背景参考")
     defaultBuilt.system should include("不要主动翻旧账")
     defaultBuilt.system should include("优先跟着当前「最近的聊天」整体话题接话")
+    defaultBuilt.system should include("不要把已经翻篇话题里的词硬塞进当前无关的话")
     defaultBuilt.system should include("不要再回头补答或换个说法重答")
 
     val customBuilt = ChatPromptBuilder.build(

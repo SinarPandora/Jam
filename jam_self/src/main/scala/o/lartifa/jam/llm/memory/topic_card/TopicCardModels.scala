@@ -17,6 +17,11 @@ final case class TopicCardSettings(
   semanticWeight: Double = 0.72,
   recencyWeight: Double = 0.28,
   recencyHalfLifeHours: Double = 12.0,
+  /**
+   * 近景注入时：只保留「最新一张卡」前后若干分钟内的同伴卡。
+   * 用来挡住刚翻篇、但仍在 recall_top_k 里的旧话题。0 = 不裁。
+   */
+  freshestClusterSlackMinutes: Int = 1,
   maxPromptChars: Int = 800,
   recapMaxPromptChars: Int = 1800,
   recapMaxCards: Int = 12,

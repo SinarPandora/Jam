@@ -434,14 +434,21 @@ final class TopicCardMemoryEngine(
     val cleanedRecent = recentLines.map(TopicCardBuffer.cleanForMemory).filter(_.nonEmpty).takeRight(3)
     val cleanedCurrent = TopicCardBuffer.cleanForMemory(currentText)
     val queryText = (cleanedRecent :+ cleanedCurrent).filter(_.nonEmpty).mkString("\n").take(800)
+    def bitsFromCards(cards: Seq[ChatTopicCardRecord]): MemoryPromptBits = {
+      val clustered = TopicCardRanker.keepFreshestCluster(cards, s.freshestClusterSlackMinutes)
+      if (clustered.size < cards.size)
+        logDebug(
+          s"topic_card 近景裁簇：${cards.size}→${clustered.size}（slack=${s.freshestClusterSlackMinutes}m，保留：${clustered.map(_.title).mkString("、")}）",
+        )
+      MemoryPromptBits(
+        eventMemory = TopicCardRanker.formatCardsForPrompt(clustered, now, s.maxPromptChars),
+      )
+    }
+
     val fallbackLatest =
       pool
         .listLatest(chat, s.recallTopK)
-        .map { cards =>
-          MemoryPromptBits(
-            eventMemory = TopicCardRanker.formatCardsForPrompt(cards, now, s.maxPromptChars),
-          )
-        }
+        .map(bitsFromCards)
         .catchAll { err =>
           ZIO.succeed(logDebug(s"topic_card 取最近卡片失败：${err.getMessage}")).as(MemoryPromptBits())
         }
@@ -478,9 +485,7 @@ final class TopicCardMemoryEngine(
                   (card, sim)
                 }
                 val ranked = TopicCardRanker.rank(candidates, now, s).map(_.card)
-                MemoryPromptBits(
-                  eventMemory = TopicCardRanker.formatCardsForPrompt(ranked, now, s.maxPromptChars),
-                )
+                bitsFromCards(ranked)
               }
           }
         }
