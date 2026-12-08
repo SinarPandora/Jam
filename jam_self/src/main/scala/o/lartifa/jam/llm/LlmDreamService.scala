@@ -1,32 +1,37 @@
 package o.lartifa.jam.llm
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.social.SocialMemoryService
+import o.lartifa.jam.llm.memory.topic_card.{DreamDayBoundary, DreamTopicPickService}
+import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
+import java.time.ZonedDateTime
+
 /**
- * 夜间整理：就寝后跑社交 / 喜好 / 网感维护，并把推梦素材写成梦推给主人。
- * 推梦选题由话题卡侧提供（刀 3 接入）；无素材时不推。
+ * 夜间整理：就寝后跑社交 / 喜好 / 网感维护；推梦素材只来自话题卡侧选题，写成梦后推一次。
  */
 class LlmDreamService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
   social: SocialMemoryService = SocialMemoryService.shared,
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
+  topicPicker: DreamTopicPickService = DreamTopicPickService.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
 ) {
-  private lazy val logger: HyLogger =
-    JamContext.loggerFactory.get().getLogger(classOf[LlmDreamService])
+  private def debug(msg: String): Unit =
+    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[LlmDreamService]).debug(msg))
+    catch { case _: Throwable => () }
 
   def runNightly(): Task[Unit] = {
     val c = cfg()
     if (!c.enabled) {
-      ZIO.succeed(logger.debug("夜间做梦跳过：未启用"))
+      ZIO.succeed(debug("夜间做梦跳过：未启用"))
     } else {
+      val chats = LlmChatSessionGate.snapshot.flatMap(ChatInfo.parseKey)
       // 推梦 / B·C 区整理仍要 autoDream + reflect 密钥；D 区规则兜底不依赖密钥
       val dreamReady = c.autoDream && !c.resolvedReflectApiKey.isBlank
       for {
@@ -36,21 +41,29 @@ class LlmDreamService(
             social.runNightlyMaintenance() *> preference.runNightlyMaintenance() *> d
           else d
         }
-        // 刀 2：旧事件摘要 / 人物笔记路径已删；推梦选题等刀 3，本阶段素材为空则不推
         logs <-
           if (!dreamReady)
-            ZIO.succeed(logger.debug("夜间做梦跳过推送：未开做梦或无密钥")).as(Nil: List[String])
-          else
-            ZIO.succeed(Nil: List[String])
+            ZIO.succeed(debug("夜间做梦跳过推送：未开做梦或无密钥")).as(Nil: List[String])
+          else pickDreamMaterials(chats, c)
         _ <- if (dreamReady) pushDream(logs, c) else ZIO.unit
       } yield ()
     }
   }
 
+  private def pickDreamMaterials(chats: Seq[ChatInfo], c: LlmChatConfig): Task[List[String]] = {
+    val zone = DreamDayBoundary.zoneOf(c.dreamDayBoundaryZone)
+    val sleepAt = ZonedDateTime.now(zone)
+    topicPicker
+      .pickDreamLines(chats, Some(sleepAt))
+      .catchAll { err =>
+        ZIO.succeed(debug(s"推梦选题失败：${err.getMessage}")).as(Nil: List[String])
+      }
+  }
+
   private[llm] def pushDream(logs: List[String], c: LlmChatConfig): Task[Unit] = {
     val usable = logs.map(_.trim).filter(_.nonEmpty)
     if (usable.isEmpty)
-      ZIO.succeed(logger.debug("夜间做梦：无可述片段，不推送"))
+      ZIO.succeed(debug("夜间做梦：无可述片段，不推送"))
     else {
       val prompt = DreamNarrative.buildPrompt(usable, c.dreamPrompt)
       client
@@ -62,14 +75,14 @@ class LlmDreamService(
         )
         .map(DreamNarrative.sanitizeDream(_))
         .flatMap { dream =>
-          if (dream.isEmpty) ZIO.succeed(logger.debug("梦境为空，跳过推送"))
+          if (dream.isEmpty) ZIO.succeed(debug("梦境为空，跳过推送"))
           else
             ZIO.attempt {
               MasterUtil.notifyMaster(s"%s，我刚才梦见：\n$dream")
             }.unit
         }
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"梦境生成失败：${err.getMessage}"))
+          ZIO.succeed(debug(s"梦境生成失败：${err.getMessage}"))
         }
     }
   }

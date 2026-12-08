@@ -114,6 +114,12 @@ case class LlmChatConfig(
   autoDream: Boolean,
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
   dreamContextSize: Int,
+  /** 推梦日界整点（0–23）；该时刻及之后算新的一天 */
+  dreamDayBoundaryHour: Int = 2,
+  /** 推梦日界时区，默认亚洲/上海 */
+  dreamDayBoundaryZone: String = "Asia/Shanghai",
+  /** 一场梦最多挑几条话题 */
+  dreamMaxTopics: Int = 3,
   /** 话题卡记忆参数 */
   topicCard: TopicCardSettings = TopicCardSettings(),
   /** 开口冷却（仅一份） */
@@ -441,6 +447,12 @@ object LlmChatConfig extends Reloadable {
       replyGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.Default),
       autoDream = dream.getBooleanOrElse("enabled", default = true),
       dreamContextSize = math.max(2, dream.getIntOrElse("context_size", 12)),
+      dreamDayBoundaryHour = math.max(0, math.min(23, dream.getIntOrElse("day_boundary_hour", 2))),
+      dreamDayBoundaryZone = dream.getStringOrElse("day_boundary_zone", "Asia/Shanghai").trim match {
+        case "" => "Asia/Shanghai"
+        case z  => z
+      },
+      dreamMaxTopics = math.max(0, dream.getIntOrElse("max_topics", 3)),
       dreamPrompt = resolveTextFile(
         dream,
         fileKey = "file",

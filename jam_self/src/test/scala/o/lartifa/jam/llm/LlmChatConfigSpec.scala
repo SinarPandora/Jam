@@ -42,6 +42,9 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.replyGate.cooldownMs shouldBe 8000L
     cfg.replyGate.maxRepliesPerMin shouldBe 4
     cfg.autoDream shouldBe true
+    cfg.dreamDayBoundaryHour shouldBe 2
+    cfg.dreamDayBoundaryZone shouldBe "Asia/Shanghai"
+    cfg.dreamMaxTopics shouldBe 3
     cfg.dreamPrompt should include("第一人称短梦")
     cfg.reflectThinking shouldBe true
     cfg.reflectReasoningEffort shouldBe "high"
@@ -172,7 +175,14 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        stale_max_confidence = 3
         |      }
         |    }
-        |    dream { enabled = false, context_size = 16, prompt = "做梦" }
+        |    dream {
+        |      enabled = false
+        |      context_size = 16
+        |      day_boundary_hour = 3
+        |      day_boundary_zone = "Asia/Tokyo"
+        |      max_topics = 2
+        |      prompt = "做梦"
+        |    }
         |  }
         |  reflect {
         |    base_url = "https://reflect.example.com/v1/"
@@ -298,6 +308,9 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.netSense.staleMaxConfidence shouldBe 3
     cfg.autoDream shouldBe false
     cfg.dreamContextSize shouldBe 16
+    cfg.dreamDayBoundaryHour shouldBe 3
+    cfg.dreamDayBoundaryZone shouldBe "Asia/Tokyo"
+    cfg.dreamMaxTopics shouldBe 2
     cfg.dreamPrompt shouldBe "做梦"
 
     cfg.reflectBaseUrl shouldBe "https://reflect.example.com/v1"
