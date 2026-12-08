@@ -5,7 +5,7 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{Engage, ReplyGate, ReplyGates, Skip}
+import o.lartifa.jam.llm.gate.{ReplyGate, ReplyGates}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -21,6 +21,10 @@ import zio.{Duration, Task, ZIO}
 
 /**
  * LLM 闲聊：未命中兜底 + SXDL 软命中改写（含防抖 / Focus 共规划）。
+ *
+ * 调度缝（本类）vs 判决（[[ReplyDecisionModule]]）：
+ * - 本类：`SenderBurst` / `InterjectionWindow` / 思考后重跑 / 冷场闹钟 / 忙与占坑 / 拼 prompt 与发送
+ * - 模块：到点后的「说不说」顺序（立刻回、普通、插话、冷场裁判）
  */
 class ChatFallbackService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -121,6 +125,10 @@ class ChatFallbackService(
     }
   }
 
+  /**
+   * 入站调度：Burst / 插话窗口 / 思考暂缓只决定「何时」调用判决；到点后进 decide*。
+   * 冷场闹钟在末尾 arm，与主路径防抖键分离。
+   */
   def maybeReply(event: ChatMessage): Task[Unit] = {
     val c = cfg()
     if (!c.enabled) ZIO.unit
@@ -480,6 +488,7 @@ class ChatFallbackService(
     }
   }
 
+  /** 调度：思考结束后再跑一遍「何时回复」（仍走 decide*，插话/普通可 skipGate）。 */
   private def scheduleRerunAfterThink(pending: PendingAfterThink): Task[Unit] =
     debouncer.schedule(s"rerun:${pending.chatKey}", 0L) {
       rerunAfterThink(pending).catchAllCause { cause =>
@@ -895,43 +904,6 @@ class ChatFallbackService(
     debouncer.schedule(workKey, 0L)(work)
   }
 
-  private def useDeepThink(
-    verdict: Verdict,
-    chatKey: String,
-    immediate: Boolean,
-    c: LLMChatConfig,
-  ): Boolean =
-    if (verdict != Verdict.Deep || !thinkEnabled()) false
-    else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) {
-      logDebug(s"会话 $chatKey 认真思考冷却中，降级为普通短回复")
-      false
-    } else true
-
-  private def judged(
-    event: ChatMessage,
-    chat: ChatInfo,
-    lull: Boolean,
-    turnText: String,
-    excludeIds: Set[Long],
-    extraHint: String,
-    attachMemoryHint: Boolean = false,
-  ): Task[Verdict] =
-    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val baseSilence =
-        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      val hintEffect: Task[String] =
-        if (!attachMemoryHint) ZIO.succeed("")
-        else
-          memoryEngine()
-            .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-            .catchAll(_ => ZIO.succeed(""))
-      hintEffect.flatMap { memoryHint =>
-        val silence =
-          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        replyJudge(event, lull, silence, turnText, excludeIds)
-      }
-    }
-
   private def scheduleSend(
     chat: ChatInfo,
     delayMs: Long,
@@ -942,7 +914,7 @@ class ChatFallbackService(
       case None    => debouncer.schedule(coordinator.sendKey(chat.serialize), delayMs)(effect)
     }
 
-  /** 与闲聊防抖不同键，避免互相取消。从本条人类消息起算。 */
+  /** 调度：冷场闹钟（与主路径防抖不同键）。到点后 runLull → decideLull。 */
   private def armLull(event: ChatMessage, chat: ChatInfo, c: LLMChatConfig): Task[Unit] =
     if (c.lullMs <= 0) ZIO.unit
     else
@@ -952,6 +924,7 @@ class ChatFallbackService(
         }
       }
 
+  /** 忙检查在外；判决进模块；开口则用裁判前快照 tryBeginLull。 */
   private def runLull(event: ChatMessage): Task[Unit] = {
     val c = cfg()
     val chat = ChatInfo(event)
@@ -962,65 +935,53 @@ class ChatFallbackService(
         case true =>
           ZIO.succeed(logDebug("当前已有回复处理中，跳过静音补话"))
         case false =>
-          replyGate().lullAlreadySpoken(chat).flatMap {
-            case true =>
-              ZIO.succeed(logDebug("静音补话已用过"))
-            case false =>
-              // 到期时最近一条必须是人类；若已是自己说过的话，本轮机会作废并占名额
-              recentHistory(event, math.max(1, c.contextSize)).flatMap { hist =>
-                if (ChatFallbackService.latestIsBotSelf(hist, event.selfId))
-                  replyGate().markLullSpoken(chat) *>
-                    ZIO.succeed(logDebug("静音到期时最近一条是自己，机会作废"))
-                else
-                  replyGate().decide(event, chat, System.currentTimeMillis()).flatMap {
-                    case Skip(reason) =>
-                      // 门禁结论也算本轮用过，占名额不重开
-                      replyGate().markLullSpoken(chat) *>
-                        ZIO.succeed(logDebug(s"静音补话门禁跳过：$reason"))
-                    case Engage =>
-                      coordinator.snapshotForLull(chatKey).flatMap { case (seenGen, seenHuman) =>
-                        expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
-                          judged(
-                            event,
-                            chat,
-                            lull = true,
-                            text,
-                            Set(event.messageId),
-                            "",
-                            attachMemoryHint = true,
-                          ).flatMap { verdict =>
-                            // 裁判跑完（含 Skip）即占名额；本轮不再补判
-                            replyGate().markLullSpoken(chat) *> {
-                              verdict match {
-                                case Verdict.Skip =>
-                                  ZIO.succeed(logDebug("静音裁判：不回"))
-                                case _ =>
-                                  val deep = useDeepThink(verdict, chatKey, immediate = false, c)
-                                  coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
-                                    case None =>
-                                      ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
-                                    case Some(token) =>
-                                      coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
-                                        runReply(
-                                          event,
-                                          c,
-                                          sxdlReference = "",
-                                          turnText = Some(text),
-                                          pace = true,
-                                          replyToken = Some(token),
-                                          handoff = Some(handoff),
-                                          markLull = true,
-                                          deepThink = deep,
-                                        )
-                                      }
-                                  }
+          recentHistory(event, math.max(1, c.contextSize)).flatMap { hist =>
+            expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
+              decisionModule
+                .decideLull(
+                  event,
+                  chat,
+                  c,
+                  text,
+                  hist,
+                  captureSnapshot = coordinator.snapshotForLull(chatKey),
+                )
+                .flatMap { outcome =>
+                  val mark =
+                    if (outcome.markLullSpoken) replyGate().markLullSpoken(chat)
+                    else ZIO.unit
+                  mark *> (outcome.decision match {
+                    case ReplyDecision.Skip(reason) =>
+                      ZIO.succeed(logDebug(reason))
+                    case ReplyDecision.Single(_, deep, turnText, _) =>
+                      outcome.lullSnapshot match {
+                        case None =>
+                          ZIO.succeed(logDebug("静音补话缺少裁判前快照，跳过"))
+                        case Some((seenGen, seenHuman)) =>
+                          coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
+                            case None =>
+                              ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
+                            case Some(token) =>
+                              coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
+                                runReply(
+                                  event,
+                                  c,
+                                  sxdlReference = "",
+                                  turnText = Some(turnText),
+                                  pace = true,
+                                  replyToken = Some(token),
+                                  handoff = Some(handoff),
+                                  markLull = true,
+                                  deepThink = deep,
+                                )
                               }
-                            }
                           }
-                        }
                       }
-                  }
-              }
+                    case other =>
+                      ZIO.succeed(logDebug(s"冷场路径未预期判决：$other"))
+                  })
+                }
+            }
           }
       }
   }

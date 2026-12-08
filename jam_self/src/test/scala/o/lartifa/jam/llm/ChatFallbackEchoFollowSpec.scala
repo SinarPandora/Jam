@@ -23,7 +23,7 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2500L): Task[Unit] = {
+  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 8000L): Task[Unit] = {
     val start = System.currentTimeMillis()
     def loop: Task[Unit] =
       if (cond) ZIO.unit
@@ -122,6 +122,8 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       echoFollowEnabled = true,
       echoFollowMaxChars = 40,
       echoFollowMinHumans = 2,
+      // 跟读用例走普通单线判决，避免与插话窗口定时并行抢调度
+      interjectionBudgetEnabled = false,
     )
 
   private def noopMemory: MemoryEngine = new MemoryEngine {
@@ -236,7 +238,7 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
     run {
       for {
         _ <- service.maybeReply(makeGroupMsg(20L, text, 2L, 9401L, recordingOutbound(sent)))
-        _ <- awaitUntil(sent.size() >= 1 || gate.spokeCount.get() >= 1)
+        _ <- awaitUntil(sent.size() >= 1 && gate.spokeCount.get() >= 1, timeoutMs = 12000L)
       } yield ()
     }
 

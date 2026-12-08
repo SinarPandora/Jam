@@ -53,6 +53,17 @@ object ReplyDecision {
   )
 
   /**
+   * 冷场判决结果。
+   * @param markLullSpoken 是否占掉本轮冷场名额（与现网一致：作废/门禁 Skip/裁判后都为 true；「已用过」为 false）
+   * @param lullSnapshot 仅开口时有值：裁判前拍的 (gen, humanSeq)，供外层 tryBeginLull
+   */
+  final case class LullResult(
+    decision: ReplyDecision,
+    markLullSpoken: Boolean,
+    lullSnapshot: Option[(Long, Long)] = None,
+  )
+
+  /**
    * 立刻回路径：裁判结果是否开口、以及有效动作。
    * - NameOnly + Skip → 不开口
    * - 其它立刻触发 + Skip → 改成 Short（仍应一声）

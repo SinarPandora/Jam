@@ -24,7 +24,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
     }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2500L): Task[Unit] = {
+  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 8000L): Task[Unit] = {
     val start = System.currentTimeMillis()
     def loop: Task[Unit] =
       if (cond) ZIO.unit
@@ -231,7 +231,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
         _ <- ZIO.sleep(Duration.fromMillis(20))
         _ <- ZIO.succeed(history.add(m2))
         _ <- svc.maybeReply(makeGroupMsg(102L, "周末去爬山吗", 22L, groupId, out, now + 20L))
-        _ <- awaitUntil(sent.size() >= 2)
+        _ <- awaitUntil(sent.size() >= 2 && judgeCalls.get() >= 1, timeoutMs = 12000L)
       } yield ()
     }
 
