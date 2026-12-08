@@ -331,4 +331,26 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.focusContextSize shouldBe 9
     cfg.focusCoplan shouldBe true
   }
+
+  "LLMChatConfig.readLegacyEngineName" should "ignore empty and topic_card aliases" in {
+    LLMChatConfig.readLegacyEngineName(ConfigFactory.empty()) shouldBe None
+    LLMChatConfig.readLegacyEngineName(
+      ConfigFactory.parseString("""memory { engine = "topic_card" }"""),
+    ) shouldBe None
+    LLMChatConfig.readLegacyEngineName(
+      ConfigFactory.parseString("""memory { engine = "topic-card" }"""),
+    ) shouldBe None
+  }
+
+  it should "surface retired engine names for warning" in {
+    LLMChatConfig.readLegacyEngineName(
+      ConfigFactory.parseString("""memory { engine = "mai_bot" }"""),
+    ) shouldBe Some("mai_bot")
+    LLMChatConfig.readLegacyEngineName(
+      ConfigFactory.parseString("""memory { engine = "neuron" }"""),
+    ) shouldBe Some("neuron")
+    LLMChatConfig.readLegacyEngineName(
+      ConfigFactory.parseString("""memory { engine = "weird" }"""),
+    ) shouldBe Some("weird")
+  }
 }

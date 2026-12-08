@@ -5,8 +5,9 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{ReplyGate, ReplyGates}
-import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
+import o.lartifa.jam.llm.gate.{ReplyGate, TopicCardReplyGate}
+import o.lartifa.jam.llm.memory.MemoryEngine
+import o.lartifa.jam.llm.memory.topic_card.TopicCardMemoryEngine
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.pool.{
@@ -31,8 +32,8 @@ class ChatFallbackService(
   embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   debouncer: ChatDebouncer = ChatDebouncer.shared,
-  memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
-  replyGate: () => ReplyGate = () => ReplyGates.current(),
+  memoryEngine: () => MemoryEngine = () => TopicCardMemoryEngine.shared,
+  replyGate: () => ReplyGate = () => TopicCardReplyGate.shared,
   replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict] =
     ChatFallbackService.DefaultReplyJudge,
   echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict] =
