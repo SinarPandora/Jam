@@ -51,7 +51,7 @@ class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -61,18 +61,18 @@ class MemoryEnginesSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-      personMemoryBatchMs = 0,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 0,
-      eventMemoryInjectLimit = 4,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
     )

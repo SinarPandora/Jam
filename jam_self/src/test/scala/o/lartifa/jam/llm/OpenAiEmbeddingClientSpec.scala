@@ -21,7 +21,7 @@ class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = true,
-      useJargon = true,
+
       expressionSampleSize = 3,
       appendEmoji = false,
       focusGroups = Nil,
@@ -31,18 +31,18 @@ class OpenAiEmbeddingClientSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = true,
       useVectorEmoji = true,
       vectorMinScore = 0.35,
-      autoLearnJargon = true,
+
       visionMaxBytes = 2 * 1024 * 1024,
       visionMaxSide = 2048,
       visionMaxCount = 3,
        visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-       personMemoryBatchMs = 180000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 300000,
-       eventMemoryInjectLimit = 4,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
     ),

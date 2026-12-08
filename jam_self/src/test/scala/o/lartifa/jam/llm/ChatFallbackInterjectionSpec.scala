@@ -96,7 +96,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -106,18 +106,18 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-      personMemoryBatchMs = 180000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 300000,
-      eventMemoryInjectLimit = 0,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
       burstMs = 1800L,
@@ -210,7 +210,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       lookupSenderName = (_, sid) => ZIO.succeed(Some(s"用户$sid")),
       recordBotReply = (_, text) => ZIO.succeed { saved.add(text); true },
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = (_, _, _) => ZIO.unit,
+
       replyLinesJudge = (_, lines, _, _, _) =>
         ZIO.succeed {
           judgeCalls.incrementAndGet()
@@ -280,7 +280,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       lookupSenderName = (_, _) => ZIO.succeed(Some("甲")),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = (_, _, _) => ZIO.unit,
+
       replyLinesJudge = (_, _, _, _, _) => ZIO.succeed(Map.empty),
     )
 
@@ -338,7 +338,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       lookupSenderName = (_, _) => ZIO.succeed(Some("甲")),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = (_, _, _) => ZIO.unit,
+
       replyLinesJudge = (_, lines, _, _, _) => ZIO.succeed(lines.map(_.id -> LineAction.Skip).toMap),
     )
 
@@ -396,7 +396,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       lookupSenderName = (_, sid) => ZIO.succeed(Some(s"用户$sid")),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = (_, _, _) => ZIO.unit,
+
       replyLinesJudge = (_, lines, _, _, _) =>
         ZIO.succeed {
           judgeCalls.incrementAndGet()

@@ -83,7 +83,7 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -93,18 +93,18 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-      personMemoryBatchMs = 180000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 300000,
-      eventMemoryInjectLimit = 0,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
       burstMs = 0L,
@@ -178,7 +178,7 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       lookupSenderName = (_, _) => ZIO.succeed(None),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = (_, _, _) => ZIO.unit,
+
     )
 
   "ChatFallbackService.latestIsBotSelf" should "detect bot as newest usable line and skip placeholders" in {

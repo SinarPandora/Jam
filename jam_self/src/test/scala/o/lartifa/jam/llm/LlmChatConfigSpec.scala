@@ -41,10 +41,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDetail shouldBe "low"
     cfg.replyGate.cooldownMs shouldBe 8000L
     cfg.replyGate.maxRepliesPerMin shouldBe 4
-    cfg.autoPersonMemory shouldBe true
-    cfg.personMemoryPrompt should include("kind|内容")
-    cfg.autoEventMemory shouldBe true
-    cfg.eventMemoryPrompt should include("短摘要")
     cfg.autoDream shouldBe true
     cfg.dreamPrompt should include("第一人称短梦")
     cfg.reflectThinking shouldBe true
@@ -111,8 +107,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |  style {
         |    use_expression = false
         |    expression_sample_size = 5
-        |    use_jargon = false
-        |    auto_learn_jargon = false
         |    append_emoji = true
         |    use_vector_expression = true
         |    use_vector_emoji = true
@@ -178,8 +172,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
         |        stale_max_confidence = 3
         |      }
         |    }
-        |    person { enabled = false, batch_size = 10, batch_ms = 60000, prompt = "记人" }
-        |    event { enabled = false, batch_size = 12, batch_ms = 120000, inject_limit = 2, prompt = "记事" }
         |    dream { enabled = false, context_size = 16, prompt = "做梦" }
         |  }
         |  reflect {
@@ -248,8 +240,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
 
     cfg.useExpression shouldBe false
     cfg.expressionSampleSize shouldBe 5
-    cfg.useJargon shouldBe false
-    cfg.autoLearnJargon shouldBe false
     cfg.appendEmoji shouldBe true
     cfg.useVectorExpression shouldBe true
     cfg.useVectorEmoji shouldBe true
@@ -306,15 +296,6 @@ class LlmChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.netSense.fastReflectSignals shouldBe List("科普一下")
     cfg.topicCard.netSense.staleIdleDays shouldBe 45
     cfg.topicCard.netSense.staleMaxConfidence shouldBe 3
-    cfg.autoPersonMemory shouldBe false
-    cfg.personMemoryBatchSize shouldBe 10
-    cfg.personMemoryBatchMs shouldBe 60000
-    cfg.personMemoryPrompt shouldBe "记人"
-    cfg.autoEventMemory shouldBe false
-    cfg.eventMemoryBatchSize shouldBe 12
-    cfg.eventMemoryBatchMs shouldBe 120000
-    cfg.eventMemoryInjectLimit shouldBe 2
-    cfg.eventMemoryPrompt shouldBe "记事"
     cfg.autoDream shouldBe false
     cfg.dreamContextSize shouldBe 16
     cfg.dreamPrompt shouldBe "做梦"

@@ -19,10 +19,8 @@ import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.{GroupMemberInfo, OutboundGateway}
 import o.lartifa.jam.pool.{
-  ChatEventSummaryPool,
   ChatTopicCardPool,
   JamContext,
-  PersonNotesPool,
   SocialMemoryPool,
 }
 import org.scalatest.BeforeAndAfterAll
@@ -75,7 +73,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -85,18 +83,18 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-      personMemoryBatchMs = 180000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 300000,
-      eventMemoryInjectLimit = 0,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
       burstMs = 0L,
@@ -313,9 +311,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     }
   }
 
-  "ChatFallbackService" should "skip old person_note lookup and observe when engine handles social memory" in {
-    val noteLookups = new AtomicInteger(0)
-    val personObserves = new AtomicInteger(0)
+  "ChatFallbackService" should "inject social memory bits without old person notes" in {
     val capturedPrompts = new CopyOnWriteArrayList[String]()
     val sent = new CopyOnWriteArrayList[String]()
 
@@ -373,10 +369,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       client = client,
       cfg = () => cfg,
       debouncer = new ChatDebouncer(),
-      personNoteLookup = { (_, _) =>
-        noteLookups.incrementAndGet()
-        ZIO.succeed(Some("旧人物笔记不该出现"))
-      },
       memoryEngine = () => socialEngine,
       replyGate = () => alwaysOpenGate,
       replyJudge = (_, _, _, _, _) => ZIO.succeed(Verdict.Short),
@@ -387,18 +379,12 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       lookupMessageById = _ => ZIO.succeed(None),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      observePersonMemory = { (_, _, _) =>
-        personObserves.incrementAndGet()
-        ZIO.unit
-      },
     )
 
     val event = groupMsg(77L, "[CQ:at,qq=9] 在吗", 1001L, 66L, out)
     run(service.maybeReply(event))
     run(awaitUntil(!sent.isEmpty))
 
-    noteLookups.get() shouldBe 0
-    personObserves.get() shouldBe 0
     sent.isEmpty shouldBe false
     capturedPrompts.stream().anyMatch(_.contains("喵君")) shouldBe true
     capturedPrompts.stream().anyMatch(_.contains("旧人物笔记不该出现")) shouldBe false
@@ -445,23 +431,13 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     }
   }
 
-  "LlmDreamService" should "run social nightly maintenance and skip old person_note in topic_card mode" in {
-    val oldNoteCalls = new AtomicInteger(0)
+  "LlmDreamService" should "run social and net-sense nightly maintenance without old person notes" in {
     val socialMaintenanceCalls = new AtomicInteger(0)
     val netSenseMaintenanceCalls = new AtomicInteger(0)
     val cfg = baseCfg(socialEnabled = true).copy(
       autoDream = true,
       reflectApiKey = "sk-reflect",
     )
-    val spyNotes = new PersonNotesPool(null) {
-      override def collapseAllNearDuplicates(suppressTtlMs: Long): Task[Int] =
-        ZIO.succeed(oldNoteCalls.incrementAndGet())
-      override def listAllFacts: Task[List[o.lartifa.jam.database.PersonNoteFactRecord]] =
-        ZIO.succeed {
-          oldNoteCalls.incrementAndGet()
-          Nil
-        }
-    }
     val spySocial = new SocialMemoryService(
       pool = new SocialMemoryPool(null),
       topicPool = new ChatTopicCardPool(null),
@@ -486,8 +462,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     }
     val dream = new LlmDreamService(
       client = new OpenAiChatClient(() => cfg),
-      eventPool = new ChatEventSummaryPool(null),
-      notes = spyNotes,
       social = spySocial,
       preference = spyPreference,
       netSense = spyNetSense,
@@ -496,7 +470,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     run(dream.runNightly())
     socialMaintenanceCalls.get() shouldBe 1
     netSenseMaintenanceCalls.get() shouldBe 1
-    oldNoteCalls.get() shouldBe 0
 
     // 无密钥时仍跑 D 规则夜间，不跑 B 区
     val cfgNoKey = cfg.copy(reflectApiKey = "", autoDream = false)
@@ -504,8 +477,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     val netSenseNoKey = new AtomicInteger(0)
     val dreamNoKey = new LlmDreamService(
       client = new OpenAiChatClient(() => cfgNoKey),
-      eventPool = new ChatEventSummaryPool(null),
-      notes = spyNotes,
       social = new SocialMemoryService(
         pool = new SocialMemoryPool(null),
         topicPool = new ChatTopicCardPool(null),

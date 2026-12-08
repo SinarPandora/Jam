@@ -87,7 +87,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -97,18 +97,18 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.3,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 1,
-      personMemoryBatchMs = 0,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 1,
-      eventMemoryBatchMs = 0,
-      eventMemoryInjectLimit = 0,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 2,
     )
