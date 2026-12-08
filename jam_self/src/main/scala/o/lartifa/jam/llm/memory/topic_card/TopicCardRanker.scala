@@ -46,6 +46,22 @@ object TopicCardRanker {
       .take(topK)
   }
 
+  /**
+   * 只保留与最新一张卡同簇的话题：`last_active_at` 距最新卡不超过 slack 分钟。
+   * slackMinutes ≤ 0 时原样返回。
+   */
+  def keepFreshestCluster(
+    cards: Seq[ChatTopicCardRecord],
+    slackMinutes: Int,
+  ): Seq[ChatTopicCardRecord] = {
+    if (slackMinutes <= 0 || cards.size <= 1) cards
+    else {
+      val freshest = cards.maxBy(_.lastActiveAt)
+      val cutoff = freshest.lastActiveAt.minusMinutes(slackMinutes.toLong)
+      cards.filter(c => !c.lastActiveAt.isBefore(cutoff))
+    }
+  }
+
   def formatCardsForPrompt(
     cards: Seq[ChatTopicCardRecord],
     now: LocalDateTime,

@@ -63,4 +63,37 @@ class TopicCardRankerSpec extends AnyFlatSpec with Matchers {
     text.length should be <= 40
     text should include("绝区零")
   }
+
+  "TopicCardRanker.keepFreshestCluster" should "drop cards older than slack behind the freshest" in {
+    val freshest = ChatTopicCardRecord(
+      id = 747L,
+      chatType = "group",
+      chatId = 1L,
+      title = "傲娇",
+      summary = "傲娇",
+      participants = "甲",
+      messageCount = 3,
+      firstMsgId = 1L,
+      lastMsgId = 3L,
+      startedAt = now.minusMinutes(5),
+      lastActiveAt = now.minusMinutes(3),
+      updatedAt = now.minusMinutes(3),
+    )
+    val stale = freshest.copy(
+      id = 744L,
+      title = "emoji",
+      summary = "emoji",
+      lastActiveAt = now.minusMinutes(5),
+      updatedAt = now.minusMinutes(5),
+    )
+    val kept = TopicCardRanker.keepFreshestCluster(Seq(stale, freshest), slackMinutes = 1)
+    kept.map(_.title) shouldBe Seq("傲娇")
+  }
+
+  it should "keep siblings inside slack and no-op when slack is 0" in {
+    val a = card(1, "近", 0)
+    val b = a.copy(id = 2L, title = "稍早", lastActiveAt = now.minusMinutes(1), updatedAt = now.minusMinutes(1))
+    TopicCardRanker.keepFreshestCluster(Seq(a, b), slackMinutes = 2).map(_.title).toSet shouldBe Set("近", "稍早")
+    TopicCardRanker.keepFreshestCluster(Seq(a, b), slackMinutes = 0).map(_.title).toSet shouldBe Set("近", "稍早")
+  }
 }

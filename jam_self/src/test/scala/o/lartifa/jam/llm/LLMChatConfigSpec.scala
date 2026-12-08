@@ -130,6 +130,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
         |      batch_idle_ms = 12000
         |      recall_top_k = 4
         |      min_semantic_score = 0.4
+        |      freshest_cluster_slack_minutes = 2
         |      max_prompt_chars = 900
         |      recap_max_prompt_chars = 2000
         |      recap_max_tokens = 400
@@ -267,6 +268,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.batchIdleMs shouldBe 12000L
     cfg.topicCard.recallTopK shouldBe 4
     cfg.topicCard.minSemanticScore shouldBe 0.4 +- 0.001
+    cfg.topicCard.freshestClusterSlackMinutes shouldBe 2
     cfg.topicCard.maxPromptChars shouldBe 900
     cfg.topicCard.recapMaxPromptChars shouldBe 2000
     cfg.topicCard.recapMaxTokens shouldBe 400
