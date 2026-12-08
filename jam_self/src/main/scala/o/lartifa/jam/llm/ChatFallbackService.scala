@@ -9,7 +9,7 @@ import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, ReplyGates, Skip
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryEngines}
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonaFactsPool, PersonNotesPool, SemanticEmojiPool}
+import o.lartifa.jam.pool.{ExpressionJargonPool, JamContext, PersonaFactsPool, SemanticEmojiPool}
 import zio.{Duration, Task, ZIO}
 
 /**
@@ -20,7 +20,6 @@ class ChatFallbackService(
   embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
   cfg: () => LlmChatConfig = () => LlmChatConfig.config,
   debouncer: ChatDebouncer = ChatDebouncer.shared,
-  personNoteLookup: (String, Long) => Task[Option[String]] = (_, _) => ZIO.succeed(None),
   memoryEngine: () => MemoryEngine = () => MemoryEngines.current(),
   replyGate: () => ReplyGate = () => ReplyGates.current(),
   replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict] =
@@ -40,8 +39,6 @@ class ChatFallbackService(
     ChatFallbackService.DefaultRecordBotReply,
   recordReplyPlaceholder: (ChatMessage, String) => Task[Boolean] =
     (event, placeholder) => JamContext.messagePool.recordAPlaceholder(event, placeholder),
-  observePersonMemory: (ChatMessage, String, String) => Task[Unit] =
-    (event, justSaid, joined) => PersonMemoryService.shared.observeAfterReply(event, justSaid, joined),
   recordBotReplyWithId: Option[(ChatMessage, String, Long) => Task[Boolean]] = None,
   replyLinesJudge: (
     ChatMessage,
@@ -1154,7 +1151,6 @@ class ChatFallbackService(
     val rawTrigger = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
       triggerText <- expandReplies(event, rawTrigger)
-      _ <- maybeLearnJargon(chat, triggerText, c)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       shownTrigger =
         if (LlmVisionGate.isEnabled) ChatCurrentImages.redactCqImages(triggerText)
@@ -1252,7 +1248,6 @@ class ChatFallbackService(
         ReplyExpand.containsReply(rawCurrent)
     for {
       currentText <- expandReplies(event, rawCurrent)
-      _ <- maybeLearnJargon(chat, currentText, c)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行与合并连发气泡后仍尽量凑满引擎窗长
@@ -1279,9 +1274,7 @@ class ChatFallbackService(
         currentText = justSaid,
         history = hist,
       )
-      noteRaw <-
-        if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
-        else personNoteLookup(chat.chatType, event.senderId)
+      noteRaw = bits.socialMemory
       note =
         if (!omitPersonaAndStyle) noteRaw
         else
@@ -1301,15 +1294,8 @@ class ChatFallbackService(
             c,
             recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
           )
-      // 网感开启时改走 MemoryPromptBits.netSenseMemory，停掉旧黑话双通道
-      jargon <-
-        if (usesComNetSense(c)) ZIO.succeed("")
-        else if (c.useJargon)
-          ExpressionJargonPool.shared.matchJargonHints(
-            chat,
-            hist.map(_.message) :+ currentText,
-          )
-        else ZIO.succeed("")
+      // 黑话只走网感注入；旧 jargon_terms 通道已退役
+      jargon = ""
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
       imageTexts = ChatFallbackService.visionImageTexts(
@@ -1464,7 +1450,6 @@ class ChatFallbackService(
     val replyScopedVision = ReplyExpand.containsReply(Option(event.message).getOrElse(""))
     for {
       currentText <- expandReplies(event, turnText)
-      _ <- maybeLearnJargon(chat, currentText, c)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
       history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
@@ -1489,20 +1474,14 @@ class ChatFallbackService(
         currentText = justSaid,
         history = hist,
       )
-      note <-
-        if (engine.handlesSocialMemory) ZIO.succeed(bits.socialMemory)
-        else personNoteLookup(chat.chatType, event.senderId)
+      note = bits.socialMemory
       expr <- loadExpressionHabits(chat, currentText, c)
       facts <- loadPersonaFacts(
         currentText,
         c,
         recentPlain = hist.take(2).reverse.map(r => Option(r.message).getOrElse("")),
       )
-      jargon <-
-        if (usesComNetSense(c)) ZIO.succeed("")
-        else if (c.useJargon)
-          ExpressionJargonPool.shared.matchJargonHints(chat, hist.map(_.message) :+ currentText)
-        else ZIO.succeed("")
+      jargon = ""
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LlmWebSearchGate.isEnabled
       imageTexts = ChatFallbackService.visionImageTexts(
@@ -1684,12 +1663,6 @@ class ChatFallbackService(
             ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
               (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), primarySender) *>
-              (if (engine.handlesSocialMemory) ZIO.unit
-               else
-                 observePersonMemory(event, justSaid, joined)
-                   .catchAll { err =>
-                     ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
-                   }) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
@@ -1752,12 +1725,6 @@ class ChatFallbackService(
               (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
-              (if (engine.handlesSocialMemory) ZIO.unit
-               else
-                 observePersonMemory(event, justSaid, joined)
-                   .catchAll { err =>
-                     ZIO.succeed(logDebug(s"人物记忆观察失败：${err.getMessage}"))
-                   }) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
@@ -1797,22 +1764,6 @@ class ChatFallbackService(
     loop(parts, 0, Nil)
   }
 
-  private def usesComNetSense(c: LlmChatConfig): Boolean =
-    c.topicCard.netSense.enabled
-
-  private def maybeLearnJargon(chat: ChatInfo, text: String, c: LlmChatConfig): Task[Unit] =
-    // 网感开启时由 NetSense 快车道写入新表，不再写旧 jargon_terms
-    if (usesComNetSense(c) || !c.autoLearnJargon || !c.useJargon) ZIO.unit
-    else
-      JargonAutoLearn.extract(text) match {
-        case None => ZIO.unit
-        case Some(learned) =>
-          ExpressionJargonPool.shared
-            .addJargon(chat, learned.term, learned.meaning)
-            .catchAll { err =>
-              ZIO.succeed(logDebug(s"黑话自学习失败：${err.getMessage}"))
-            }
-      }
 
   private[llm] def loadPersonaFacts(
     queryText: String,
@@ -1957,9 +1908,7 @@ object ChatFallbackService {
               .catchAll(_ => ZIO.succeed(None))
         }
 
-  val shared: ChatFallbackService = new ChatFallbackService(
-    personNoteLookup = (_, senderId) => PersonNotesPool.shared.getNote(senderId),
-  )
+  val shared: ChatFallbackService = new ChatFallbackService()
 
   /** 与 PersonaFactsSync 相同的切行规则，供短设定常驻注入。 */
   private[llm] def formatInlinePersonaFacts(raw: String): String =

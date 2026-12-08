@@ -36,7 +36,7 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = true,
       immediateOnPrivate = true,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -48,23 +48,23 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.72,
-      autoLearnJargon = false,
+
       visionMaxBytes = 1024 * 1024,
       visionMaxSide = 1024,
       visionMaxCount = 2,
       visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-      personMemoryBatchMs = 60_000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 10,
-      eventMemoryBatchMs = 60_000,
-      eventMemoryInjectLimit = 3,
-      eventRetainMax = 10,
-      personGraceAddressMs = 1000L,
-      personGracePreferenceMs = 1000L,
-      personGraceImpressionMs = 1000L,
-      personSuppressTtlMs = 1000L,
+
+
+
+
+
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 8,
       reflectApiKey = "sk-reflect",

@@ -24,7 +24,6 @@ import o.lartifa.jam.pool.{
   BotSchedulePool,
   ChatTopicCardPool,
   ExpressionJargonPool,
-  PersonNotesPool,
   SemanticEmojiPool,
   SocialMemoryPool,
 }
@@ -34,7 +33,7 @@ import java.time.format.DateTimeFormatter
 import scala.util.matching.Regex
 
 /**
- * 闲聊相关主人入口（运营可用 A）：笔记 / 话题卡 / 社交 / 喜好 / 网感词条 / 说法 / 黑话 / 表情 / 提醒 / 状态。
+ * 闲聊相关主人入口（运营可用 A）：话题卡 / 社交 / 喜好 / 网感词条 / 说法 / 黑话 / 表情 / 提醒 / 状态。
  */
 object LlmMasterCommands {
 
@@ -51,9 +50,6 @@ object LlmMasterCommands {
     DisableVision,
     EnableThink,
     DisableThink,
-    UpsertNote,
-    ShowNote,
-    DeleteNote,
     ListTopics,
     DeleteTopic,
     ClearTopics,
@@ -147,56 +143,6 @@ object LlmMasterCommands {
   private object DisableThink extends MasterEverywhereCommand("关思考") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
       LlmThinkGate.disable().as("已关闭思考")
-  }
-
-  private object UpsertNote extends MasterEverywhereCommand("记笔记") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.sizeIs < 2) ZIO.succeed("请这样写：记笔记 QQ号 内容")
-      else {
-        args.head.toLongOption match {
-          case None => ZIO.succeed("请写正确的 QQ 号")
-          case Some(qid) =>
-            val note = args.tail.mkString(" ").trim
-            if (note.isEmpty) ZIO.succeed("笔记内容不能为空")
-            else PersonNotesPool.shared.addMasterFact(qid, note).as(s"已记下「$qid」")
-        }
-      }
-  }
-
-  private object ShowNote extends MasterEverywhereCommand("看笔记") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.isEmpty) ZIO.succeed("请这样写：看笔记 QQ号")
-      else
-        args.head.toLongOption match {
-          case None => ZIO.succeed("请写正确的 QQ 号")
-          case Some(qid) =>
-            PersonNotesPool.shared.getNote(qid).map {
-              case Some(note) => s"「$qid」：\n$note"
-              case None       => s"还没有「$qid」的笔记"
-            }
-        }
-  }
-
-  private object DeleteNote extends MasterEverywhereCommand("删笔记") {
-    override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.isEmpty) ZIO.succeed("请这样写：删笔记 QQ号；或 删笔记 QQ号 关键词")
-      else
-        args.head.toLongOption match {
-          case None => ZIO.succeed("请写正确的 QQ 号")
-          case Some(qid) =>
-            val keyword = args.drop(1).mkString(" ").trim
-            if (keyword.isEmpty)
-              PersonNotesPool.shared.deleteNote(qid).as(s"已整本删掉「$qid」的笔记")
-            else
-              PersonNotesPool.shared
-                .deleteByKeyword(qid, keyword, LlmChatConfig.config.personSuppressTtlMs)
-                .map {
-                  case Nil => s"「$qid」的笔记里没有匹配「$keyword」的条目"
-                  case hit =>
-                    val lines = hit.map(c => s"- $c").mkString("\n")
-                    s"已从「$qid」删掉 ${hit.size} 条，并暂时不再自动记回：\n$lines"
-                }
-        }
   }
 
   private object ListTopics extends MasterEverywhereCommand("看话题") {
@@ -491,19 +437,16 @@ object LlmMasterCommands {
 
   private object AddJargon extends MasterEverywhereCommand("记黑话") {
     override def task(chat: ChatMessage, command: String, args: List[String]): Task[String] =
-      if (args.sizeIs < 2) ZIO.succeed("请这样写：记黑话 词 释义")
+      if (!usesComNetSense)
+        ZIO.succeed("网感词条未开启，现在记不了")
+      else if (args.sizeIs < 2) ZIO.succeed("请这样写：记黑话 词 释义")
       else {
         val term = args.head
         val meaning = args.tail.mkString(" ").trim
         val scope = ChatInfo(chat)
-        if (usesComNetSense)
-          NetSenseMemoryService.shared
-            .rememberManual(scope, term, meaning)
-            .as(s"已记下黑话：「$term」→ $meaning")
-        else
-          ExpressionJargonPool.shared
-            .addJargon(scope, term, meaning)
-            .as(s"已记下黑话：「$term」→ $meaning")
+        NetSenseMemoryService.shared
+          .rememberManual(scope, term, meaning)
+          .as(s"已记下黑话：「$term」→ $meaning")
       }
   }
 
@@ -590,9 +533,8 @@ object LlmMasterCommands {
            |密钥：$key
            |模型：${c.model}
            |已开会话数：${LlmChatSessionGate.snapshot.size}
-           |表达：${if (c.useExpression) "开" else "关"} / 黑话：${if (c.useJargon) "开" else "关"}
+           |表达：${if (c.useExpression) "开" else "关"}
            |表情附带：${if (c.appendEmoji) "开" else "关"}
-           |黑话自学习：${if (c.autoLearnJargon) "开" else "关"}
            |Focus 组：${c.focusGroups.size} / 共规划：${if (c.focusCoplan) "开" else "关"}""".stripMargin
       }.catchAll(_ => ZIO.succeed("闲聊配置还没加载好"))
   }

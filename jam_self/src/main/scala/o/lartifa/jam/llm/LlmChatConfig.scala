@@ -65,8 +65,6 @@ case class LlmChatConfig(
   immediateOnPrivate: Boolean,
   /** 注入表达习惯 */
   useExpression: Boolean,
-  /** 注入命中的黑话释义 */
-  useJargon: Boolean,
   /** 每次采样几条表达习惯 */
   expressionSampleSize: Int,
   /** 回复后按关键词附带表情 */
@@ -100,8 +98,6 @@ case class LlmChatConfig(
    * 余弦相似度下限（0～1）。pgvector `<=>` 为距离，内部用 `1 - score` 作上限。
    */
   vectorMinScore: Double,
-  /** 从短定义句自动写入黑话（如「xx就是yy」） */
-  autoLearnJargon: Boolean,
   /** 看图：送给模型的单图体积上限（字节）；0=不限。超限用 MozJPEG 压到上限内 */
   visionMaxBytes: Int,
   /** 看图：长边像素上限；0=不限。超限先缩边再压，省 token */
@@ -114,30 +110,6 @@ case class LlmChatConfig(
   visionDownloadMaxBytes: Int = 20 * 1024 * 1024,
   /** MozJPEG `cjpeg` 路径；空则自动在 Homebrew keg / PATH 查找 */
   visionMozJpegPath: String = "",
-  /** 闲聊后自动攒批更新人物笔记 */
-  autoPersonMemory: Boolean,
-  /** 同发送者攒满几条再合并写回 */
-  personMemoryBatchSize: Int,
-  /** 同发送者最长攒多久（毫秒）再写回；0=只按条数 */
-  personMemoryBatchMs: Int,
-  /** 闲聊后自动攒批写会话事件摘要 */
-  autoEventMemory: Boolean,
-  /** 同会话攒满几条再摘要 */
-  eventMemoryBatchSize: Int,
-  /** 同会话最长攒多久（毫秒）再摘要；0=只按条数 */
-  eventMemoryBatchMs: Int,
-  /** 开口前注入最近几条事件摘要 */
-  eventMemoryInjectLimit: Int,
-  /** 每个会话最多保留几条事件摘要，多的硬删；0=不裁剪 */
-  eventRetainMax: Int = 40,
-  /** 称呼/关系闲置多久未续命则退役（毫秒） */
-  personGraceAddressMs: Long = 90L * 24 * 3600 * 1000,
-  /** 偏好/忌口闲置多久未续命则退役（毫秒） */
-  personGracePreferenceMs: Long = 21L * 24 * 3600 * 1000,
-  /** 主观评价闲置多久未续命则退役（毫秒） */
-  personGraceImpressionMs: Long = 7L * 24 * 3600 * 1000,
-  /** 抑制墓碑保留多久（毫秒） */
-  personSuppressTtlMs: Long = 60L * 24 * 3600 * 1000,
   /** 就寝后跑 dreaming 整理并推梦境给主人 */
   autoDream: Boolean,
   /** 每个开闲聊会话夜间取几条近期消息来整理 */
@@ -164,15 +136,11 @@ case class LlmChatConfig(
   replyInterruptMode: String = LlmChatConfig.ReplyInterruptImmediateOnly,
   /** 闲聊回复规则提示；`!R` 时随 reply_rules_file 重读 */
   replyRulesPrompt: String = ChatPromptBuilder.DefaultRules,
-  /** 人物印象笔记合并提示；`!R` 时随 person_memory_file 重读 */
-  personMemoryPrompt: String = PersonMemoryMerge.DefaultPrompt,
-  /** 会话事件摘要提示；`!R` 时随 event_memory_file 重读 */
-  eventMemoryPrompt: String = EventMemorySummarize.DefaultPrompt,
   /** 夜间做梦提示；`!R` 时随 dream_file 重读 */
   dreamPrompt: String = DreamNarrative.DefaultPrompt,
   /** 聊天主力是否开启思考；默认 false 保证快速与短回复预算不被思考吃掉 */
   thinking: Boolean = false,
-  /** 反思（人物笔记、事件摘要、做梦）专用端点；空则回落到 baseUrl */
+  /** 反思（记忆整理、做梦）专用端点；空则回落到 baseUrl */
   reflectBaseUrl: String = "",
   /** 反思专用密钥；空则回落到 apiKey */
   reflectApiKey: String = "",
@@ -346,8 +314,6 @@ object LlmChatConfig extends Reloadable {
     val style = sub(conf, "style")
     val vision = sub(conf, "vision")
     val memory = sub(conf, "memory")
-    val person = sub(memory, "person")
-    val event = sub(memory, "event")
     val dream = sub(memory, "dream")
     val reflect = sub(conf, "reflect")
     val embedding = sub(conf, "embedding")
@@ -457,8 +423,6 @@ object LlmChatConfig extends Reloadable {
       replyFrequency = 100,
       useExpression = style.getBooleanOrElse("use_expression", default = true),
       expressionSampleSize = math.max(0, style.getIntOrElse("expression_sample_size", 3)),
-      useJargon = style.getBooleanOrElse("use_jargon", default = true),
-      autoLearnJargon = style.getBooleanOrElse("auto_learn_jargon", default = true),
       appendEmoji = style.getBooleanOrElse("append_emoji", default = false),
       useVectorExpression = style.getBooleanOrElse("use_vector_expression", default = false),
       useVectorEmoji = style.getBooleanOrElse("use_vector_emoji", default = false),
@@ -475,34 +439,6 @@ object LlmChatConfig extends Reloadable {
       visionMozJpegPath = vision.getStringOrElse("mozjpeg_path", "").trim,
       topicCard = readTopicCardSettings(conf),
       replyGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.Default),
-      autoPersonMemory = person.getBooleanOrElse("enabled", default = true),
-      personMemoryBatchSize = math.max(1, person.getIntOrElse("batch_size", 6)),
-      personMemoryBatchMs = math.max(0, person.getIntOrElse("batch_ms", 180_000)),
-      personMemoryPrompt = resolveTextFile(
-        person,
-        fileKey = "file",
-        inlineKey = "prompt",
-        defaultText = PersonMemoryMerge.DefaultPrompt,
-        jamConfigPath = jamConfigPath,
-        scopePrefix = "llm_chat.memory.person",
-      ),
-      autoEventMemory = event.getBooleanOrElse("enabled", default = true),
-      eventMemoryBatchSize = math.max(1, event.getIntOrElse("batch_size", 8)),
-      eventMemoryBatchMs = math.max(0, event.getIntOrElse("batch_ms", 300_000)),
-      eventMemoryInjectLimit = math.max(0, event.getIntOrElse("inject_limit", 4)),
-      eventRetainMax = math.max(0, event.getIntOrElse("retain_max", 40)),
-      personGraceAddressMs = math.max(0L, person.getLongOrElse("grace_address_ms", 90L * 24 * 3600 * 1000)),
-      personGracePreferenceMs = math.max(0L, person.getLongOrElse("grace_preference_ms", 21L * 24 * 3600 * 1000)),
-      personGraceImpressionMs = math.max(0L, person.getLongOrElse("grace_impression_ms", 7L * 24 * 3600 * 1000)),
-      personSuppressTtlMs = math.max(0L, person.getLongOrElse("suppress_ttl_ms", 60L * 24 * 3600 * 1000)),
-      eventMemoryPrompt = resolveTextFile(
-        event,
-        fileKey = "file",
-        inlineKey = "prompt",
-        defaultText = EventMemorySummarize.DefaultPrompt,
-        jamConfigPath = jamConfigPath,
-        scopePrefix = "llm_chat.memory.event",
-      ),
       autoDream = dream.getBooleanOrElse("enabled", default = true),
       dreamContextSize = math.max(2, dream.getIntOrElse("context_size", 12)),
       dreamPrompt = resolveTextFile(

@@ -209,7 +209,7 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       immediateOnAt = immediateOnAt,
       immediateOnPrivate = immediateOnPrivate,
       useExpression = false,
-      useJargon = false,
+
       expressionSampleSize = 0,
       appendEmoji = false,
       focusGroups = Nil,
@@ -219,18 +219,18 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
       useVectorExpression = false,
       useVectorEmoji = false,
       vectorMinScore = 0.35,
-      autoLearnJargon = false,
+
       visionMaxBytes = 0,
       visionMaxSide = 0,
       visionMaxCount = 0,
        visionDetail = "low",
-      autoPersonMemory = false,
-      personMemoryBatchSize = 6,
-       personMemoryBatchMs = 180000,
-      autoEventMemory = false,
-      eventMemoryBatchSize = 8,
-      eventMemoryBatchMs = 300000,
-       eventMemoryInjectLimit = 4,
+
+
+
+
+
+
+
       autoDream = false,
       dreamContextSize = 12,
     )
