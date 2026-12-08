@@ -4,7 +4,12 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
-import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardMemoryEngine, TopicCardSettings}
+import o.lartifa.jam.llm.memory.topic_card.{
+  DreamTopicPickService,
+  IncomingLine,
+  TopicCardMemoryEngine,
+  TopicCardSettings,
+}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.{
@@ -460,11 +465,18 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       override def runNightlyMaintenance(): Task[Unit] =
         ZIO.succeed(netSenseMaintenanceCalls.incrementAndGet()).unit
     }
+    val idlePicker = new DreamTopicPickService(cfg = () => cfg) {
+      override def pickDreamLines(
+        chats: Seq[ChatInfo],
+        sleepAt: Option[java.time.ZonedDateTime],
+      ): Task[List[String]] = ZIO.succeed(Nil)
+    }
     val dream = new LlmDreamService(
       client = new OpenAiChatClient(() => cfg),
       social = spySocial,
       preference = spyPreference,
       netSense = spyNetSense,
+      topicPicker = idlePicker,
       cfg = () => cfg,
     )
     run(dream.runNightly())
@@ -494,6 +506,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         override def runNightlyMaintenance(): Task[Unit] =
           ZIO.succeed(netSenseNoKey.incrementAndGet()).unit
       },
+      topicPicker = idlePicker,
       cfg = () => cfgNoKey,
     )
     run(dreamNoKey.runNightly())

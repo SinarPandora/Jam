@@ -9,6 +9,7 @@ import o.lartifa.jam.plugins.filppic.QQImg
 import zio.blocks.sql.zio.TransactorZIO
 import zio.{Task, ZIO}
 
+import java.time.LocalDateTime
 import java.util.UUID
 // sql.* 必须放最后：否则会把根包名 zio 盖成 zio.blocks.sql.zio
 import zio.blocks.sql.*
@@ -115,6 +116,39 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
         }
         .map(_.headOption)
     }
+
+  /**
+   * 群聊在时间窗内、且 message_id 落在话题卡区间的消息条数（本日热度用）。
+   * 忽略 message_id ≤ 0 的占位行。
+   */
+  def countGroupInWindow(
+    groupId: Long,
+    since: LocalDateTime,
+    until: LocalDateTime,
+    minMessageId: Long,
+    maxMessageId: Long,
+  ): Task[Int] = {
+    val lo = math.min(minMessageId, maxMessageId)
+    val hi = math.max(minMessageId, maxMessageId)
+    if (hi <= 0L || groupId <= 0L) ZIO.succeed(0)
+    else {
+      val groupType = MessageType.GROUP
+      transactor
+        .connect {
+          sql"""
+            SELECT COUNT(*) FROM message_records
+            WHERE message_type = $groupType
+              AND group_id = $groupId
+              AND message_id > 0
+              AND message_id >= $lo
+              AND message_id <= $hi
+              AND timestamp >= $since
+              AND timestamp <= $until
+          """.query[Long]
+        }
+        .map(_.headOption.map(_.toInt).getOrElse(0))
+    }
+  }
 
   /**
    * 取某人在本会话里最近一次非空群名片/昵称（`@` 展开用人名时用）。
