@@ -7,7 +7,7 @@ import zio.{Task, ZIO}
 
 /**
  * 闲聊「会话工作记忆」端口（现仅话题卡实现）。
- * 人物笔记 / 做梦不在此端口内；可额外声明 handlesSocialMemory。
+ * 做梦不在此端口内；社交座位图由 handlesSocialMemory / bits.socialMemory 注入。
  */
 trait MemoryEngine {
 
@@ -46,7 +46,7 @@ trait MemoryEngine {
   /** 旁听入站（默认空实现；话题卡用于攒批写话题卡） */
   def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = ZIO.unit
 
-  /** true 时 ChatFallback 不再读写旧 person_note，改用 bits.socialMemory */
+  /** true 时闲聊用 bits.socialMemory 注入社交座位图（话题卡为 true） */
   def handlesSocialMemory: Boolean = false
 
   /**
