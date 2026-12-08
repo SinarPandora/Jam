@@ -296,6 +296,14 @@ object LlmChatConfig extends Reloadable {
   def config: LlmChatConfig =
     _config.getOrElse(throw ParseFailException("在配置尚未初始化前获取了 LLM 闲聊配置，是 BUG，请上报"))
 
+  /** 单测装配置；生产勿用。 */
+  private[llm] def installConfigForTest(cfg: LlmChatConfig): Unit =
+    _config = Some(cfg)
+
+  /** 单测清配置；生产勿用。 */
+  private[llm] def clearConfigForTest(): Unit =
+    _config = None
+
   /** 供 MemoryEngines 启动告警：配置仍写着已删引擎名时返回该名。 */
   private[llm] def legacyEngineNameInConfig: Option[String] = _legacyEngineName
 
