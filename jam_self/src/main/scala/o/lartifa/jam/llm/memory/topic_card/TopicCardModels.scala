@@ -22,6 +22,11 @@ final case class TopicCardSettings(
    * 用来挡住刚翻篇、但仍在 recall_top_k 里的旧话题。0 = 不裁。
    */
   freshestClusterSlackMinutes: Int = 1,
+  /**
+   * 近窗 / 话题卡近景闲置硬切（小时）。距今超过该时长的原文与卡不注入；
+   * 上一句人类消息也超此时长则整段近窗清空。0 = 关闭。回顾路径不受影响。
+   */
+  nearIdleHours: Int = 24,
   maxPromptChars: Int = 800,
   recapMaxPromptChars: Int = 1800,
   recapMaxCards: Int = 12,

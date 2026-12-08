@@ -32,6 +32,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.personaFactsMinScore shouldBe 0.55 +- 0.001
     cfg.personaFactsInlineMaxChars shouldBe 1200
     cfg.topicCard.contextSize shouldBe 20
+    cfg.topicCard.nearIdleHours shouldBe 24
     cfg.replyJudgePrompt should include("接话")
     cfg.replyRulesPrompt should include("静默背景")
     cfg.replyInterruptMode shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
@@ -131,6 +132,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
         |      recall_top_k = 4
         |      min_semantic_score = 0.4
         |      freshest_cluster_slack_minutes = 2
+        |      near_idle_hours = 36
         |      max_prompt_chars = 900
         |      recap_max_prompt_chars = 2000
         |      recap_max_tokens = 400
@@ -269,6 +271,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.recallTopK shouldBe 4
     cfg.topicCard.minSemanticScore shouldBe 0.4 +- 0.001
     cfg.topicCard.freshestClusterSlackMinutes shouldBe 2
+    cfg.topicCard.nearIdleHours shouldBe 36
     cfg.topicCard.maxPromptChars shouldBe 900
     cfg.topicCard.recapMaxPromptChars shouldBe 2000
     cfg.topicCard.recapMaxTokens shouldBe 400

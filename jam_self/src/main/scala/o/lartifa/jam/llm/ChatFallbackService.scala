@@ -7,7 +7,8 @@ import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{ReplyGate, TopicCardReplyGate}
 import o.lartifa.jam.llm.memory.MemoryEngine
-import o.lartifa.jam.llm.memory.topic_card.TopicCardMemoryEngine
+import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
+import java.time.LocalDateTime
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.pool.{
@@ -398,6 +399,21 @@ class ChatFallbackService(
         }
       }
     }
+  }
+
+  /** 近窗闲置硬切：过期原文不进 prompt（本轮除外，本轮不在 history 里）。 */
+  private def nearIdleDialogueWindow(
+    collapsedNewestFirst: Seq[MessageRecord],
+    selfId: Long,
+    c: LLMChatConfig,
+  ): Seq[MessageRecord] = {
+    val hours = c.topicCard.nearIdleHours
+    val kept = NearIdleCut.keepMessages(collapsedNewestFirst, selfId, LocalDateTime.now(), hours)
+    if (hours > 0 && kept.size < collapsedNewestFirst.size)
+      logDebug(
+        s"对话近窗闲置硬切：${collapsedNewestFirst.size}→${kept.size}（near_idle_hours=$hours）",
+      )
+    kept
   }
 
   private def expandHistoryRecords(
@@ -1105,7 +1121,7 @@ class ChatFallbackService(
       dropIds = excludeIds + event.messageId
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
-      histRaw = collapsedHistory.take(ctxSize)
+      histRaw = nearIdleDialogueWindow(collapsedHistory, event.selfId, c).take(ctxSize)
       preferredNames <- ChatFallbackService.preferredNamesByQQ(
         event.senderId :: histRaw.iterator.flatMap { r =>
           r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
@@ -1324,7 +1340,7 @@ class ChatFallbackService(
       dropIds = excludeIds + event.messageId
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
-      histRaw = collapsedHistory.take(ctxSize)
+      histRaw = nearIdleDialogueWindow(collapsedHistory, event.selfId, c).take(ctxSize)
       preferredNames <- ChatFallbackService.preferredNamesByQQ(
         event.senderId :: histRaw.iterator.flatMap { r =>
           r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))

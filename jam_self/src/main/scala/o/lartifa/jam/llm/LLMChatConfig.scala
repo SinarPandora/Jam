@@ -560,6 +560,7 @@ object LLMChatConfig extends Reloadable {
         math.max(0.5, n.getDoubleOrElse("recency_half_life_hours", d.recencyHalfLifeHours)),
       freshestClusterSlackMinutes =
         math.max(0, n.getIntOrElse("freshest_cluster_slack_minutes", d.freshestClusterSlackMinutes)),
+      nearIdleHours = math.max(0, n.getIntOrElse("near_idle_hours", d.nearIdleHours)),
       maxPromptChars = math.max(0, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
       recapMaxPromptChars =
         math.max(0, n.getIntOrElse("recap_max_prompt_chars", d.recapMaxPromptChars)),
