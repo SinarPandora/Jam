@@ -54,10 +54,15 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
     ReplyExpand.atsOthersNotBot("[CQ:at,qq=596] 你说艾尔菲斯", 9L) shouldBe true
   }
 
-  "ReplyExpand.expandMentions" should "prefer CQ name, then resolver, then qq" in {
+  "ReplyExpand.expandMentions" should "prefer resolver over CQ name, then qq" in {
+    ReplyExpand.expandMentions(
+      "[CQ:at,qq=1,name=神父今天填坑了吗] 你好",
+      _ => Some("习子"),
+    ) shouldBe "@习子 你好"
+
     ReplyExpand.expandMentions(
       "[CQ:at,qq=1,name=真葱] 你好",
-      _ => Some("忽略"),
+      _ => None,
     ) shouldBe "@真葱 你好"
 
     ReplyExpand.expandMentions(
