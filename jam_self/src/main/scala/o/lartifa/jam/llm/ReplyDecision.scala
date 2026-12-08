@@ -5,7 +5,7 @@ import o.lartifa.jam.llm.ReplyJudge.Verdict
 
 /**
  * 「说不说」判决结果（候选 B）。
- * 刀 1：只定类型与纯函数策略；ChatFallbackService 尚未接线。
+ * 刀 2：ChatFallbackService 消费本结果再占坑/发送；拼 prompt 仍在外层。
  */
 sealed trait ReplyDecision
 
@@ -34,12 +34,23 @@ object ReplyDecision {
   /**
    * 多线插话预算裁剪后的开口列表。
    * 空列表请用 [[Skip]]，不要构造空 Multi。
+   * @param anchorEvent 生成/发送时用的锚点消息（窗口末条或触发条）
    */
   final case class Multi(
     approved: List[ApprovedLine],
     turnText: String,
     deepThink: Boolean,
+    anchorEvent: o.lartifa.jam.onebot.domain.ChatMessage,
   ) extends ReplyDecision
+
+  /**
+   * 插话路径附带的窗口水位：有 messageId 时外层 `markHandledUpTo`。
+   * 门禁 Skip 等应留窗口时为 None。
+   */
+  final case class InterjectionResult(
+    decision: ReplyDecision,
+    markHandledUpToMsgId: Option[Long],
+  )
 
   /**
    * 立刻回路径：裁判结果是否开口、以及有效动作。
