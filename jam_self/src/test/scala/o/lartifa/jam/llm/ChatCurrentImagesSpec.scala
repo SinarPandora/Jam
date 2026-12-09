@@ -150,4 +150,42 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     val msg = """[CQ:image,file=a.jpg,url=https://example.com/a.jpg]"""
     ChatCurrentImages.extract(msg, maxBytes = 1024, maxSide = 100, maxCount = 0) shouldBe Nil
   }
+
+  "ChatCurrentImages.containsNormalPhoto" should "distinguish normal photos from stickers and text" in {
+    ChatCurrentImages.containsNormalPhoto("[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]") shouldBe true
+    ChatCurrentImages.containsNormalPhoto("[CQ:image,summary=[动画表情],file=b.png,sub_type=1,url=https://x/b.png]") shouldBe false
+    ChatCurrentImages.containsNormalPhoto("纯文字") shouldBe false
+  }
+
+  "ChatCurrentImages.redactExpandedAttributed" should "bind quoted images to the quoted sender and current images to current sender" in {
+    val raw =
+      "[引用]花匠：[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]\n" +
+        "[CQ:image,summary=[动画表情],file=b.png,sub_type=1,url=https://x/b.png]" +
+        "[CQ:image,file=c.jpg,sub_type=0,url=https://x/c.jpg] 看看"
+    val (shown, slots) = ChatCurrentImages.redactExpandedAttributed(
+      message = raw,
+      speaker = "葱葱",
+      startIndex = 1,
+      messageId = 88L,
+      senderId = 2002L,
+      isCurrent = true,
+    )
+    shown shouldBe "[引用]花匠：[图片#1（花匠发的）]\n[表情][图片#2（葱葱发的）] 看看"
+    slots shouldBe List(
+      ChatCurrentImages.PhotoSlot(1, "花匠", Some("https://x/a.jpg"), None, 88L, -1L, isCurrent = false, isQuoted = true),
+      ChatCurrentImages.PhotoSlot(2, "葱葱", Some("https://x/c.jpg"), None, 88L, 2002L, isCurrent = true, isQuoted = false),
+    )
+  }
+
+  it should "parse adjacent CQ image tags independently without swallowing the second tag" in {
+    val raw =
+      "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]" +
+        "[CQ:image,file=b.jpg,sub_type=0,url=https://x/b.jpg]"
+    val (shown, slots) = ChatCurrentImages.redactCqImagesAttributed(raw, speaker = "对", startIndex = 1)
+    shown shouldBe "[图片#1（对发的）][图片#2（对发的）]"
+    slots.map(s => (s.index, s.url)) shouldBe List(
+      (1, Some("https://x/a.jpg")),
+      (2, Some("https://x/b.jpg")),
+    )
+  }
 }

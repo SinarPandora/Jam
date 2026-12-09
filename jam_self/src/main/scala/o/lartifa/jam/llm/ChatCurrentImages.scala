@@ -25,6 +25,19 @@ object ChatCurrentImages {
     bytes: Int,
     side: Int,
     speaker: String = "",
+    slotIndex: Int = 0,
+  )
+
+  /** 对话文本里已编号的非表情图片占位，先于下载存在。 */
+  final case class PhotoSlot(
+    index: Int,
+    speaker: String,
+    url: Option[String],
+    fileSize: Option[Long],
+    messageId: Long = 0L,
+    senderId: Long = 0L,
+    isCurrent: Boolean = false,
+    isQuoted: Boolean = false,
   )
 
   /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None；speaker 为空表示无归属。 */
@@ -118,6 +131,38 @@ object ChatCurrentImages {
     }
   }
 
+  /**
+   * 按已选中的对话编号槽位下载看图，保留原对话序号 `slotIndex` 与发送人 `speaker`。
+   * 同一 url 只下一次，满 maxCount 就停。
+   */
+  def extractSlots(
+    slots: Seq[PhotoSlot],
+    maxBytes: Int,
+    maxSide: Int,
+    maxCount: Int,
+    downloadMaxBytes: Int = DefaultDownloadMaxBytes,
+    mozJpegPath: String = "",
+    requireSpeaker: Boolean = true,
+  ): List[VisionImage] = {
+    if (maxCount <= 0 || slots.isEmpty) Nil
+    else {
+      val cjpeg = VisionMozJpeg.resolveCjpeg(mozJpegPath)
+      val seen = mutable.LinkedHashSet.empty[String]
+      slots.iterator
+        .filter(slot => !requireSpeaker || slot.speaker.trim.nonEmpty)
+        .filter(slot => acceptsDownloadSize(slot.fileSize, downloadMaxBytes))
+        .flatMap { slot =>
+          slot.url.map(_.trim).filter(u => u.nonEmpty && seen.add(u)).flatMap { url =>
+            downloadAsVision(url, maxBytes, maxSide, downloadMaxBytes, cjpeg).map(
+              _.copy(speaker = slot.speaker.trim, slotIndex = slot.index),
+            )
+          }
+        }
+        .take(maxCount)
+        .toList
+    }
+  }
+
   /** 多条消息里的图链，前面的优先，重复链接只留第一次 */
   private[llm] def orderedImageUrls(messages: Seq[String]): List[String] =
     orderedImages(messages).map(_.url)
@@ -177,6 +222,10 @@ object ChatCurrentImages {
   def containsCqImage(message: String): Boolean =
     message != null && message.contains(Tag)
 
+  /** 本条是否含普通图（排除动画表情/sticker；不下载） */
+  def containsNormalPhoto(message: String): Boolean =
+    message != null && message.contains(Tag) && tags(message).exists(t => !t.sticker)
+
   /** 文案里的 CQ 图换成「[图片]」/「[表情]」，避免模型读到原始 CQ */
   def redactCqImages(message: String): String = {
     if (message == null || message.isEmpty) ""
@@ -195,6 +244,120 @@ object ChatCurrentImages {
         }
         if (cursor < message.length) sb.append(message.substring(cursor))
         sb.result().trim
+      }
+    }
+  }
+
+  private val QuoteLinePattern: Regex = """^\[引用\]([^：\n]+)：(.*)$""".r
+
+  /**
+   * 展开后的消息可能带 `[引用]原发送人：…` 前缀行。
+   * 引用行里的图片归原发送人（`isQuoted = true, isCurrent = false`），其余行归本条说话人 `speaker`。
+   */
+  def redactExpandedAttributed(
+    message: String,
+    speaker: String,
+    startIndex: Int,
+    messageId: Long = 0L,
+    senderId: Long = 0L,
+    isCurrent: Boolean = false,
+    singleLine: Boolean = false,
+  ): (String, List[PhotoSlot]) = {
+    if (message == null || message.isEmpty) ("", Nil)
+    else {
+      val sep = if (singleLine) " " else "\n"
+      val rawLines = message.split('\n')
+      val sb = new StringBuilder
+      val slots = List.newBuilder[PhotoSlot]
+      var nextIdx = math.max(1, startIndex)
+      var i = 0
+      while (i < rawLines.length) {
+        val line = rawLines(i)
+        val (lineShown, lineSlots) = line match {
+          case QuoteLinePattern(quotedWho, body) =>
+            val qWho = quotedWho.trim
+            val (redactedBody, bodySlots) = redactCqImagesAttributed(
+              body,
+              speaker = qWho,
+              startIndex = nextIdx,
+              messageId = messageId,
+              senderId = -1L,
+              isCurrent = false,
+              isQuoted = true,
+            )
+            (s"[引用]$qWho：$redactedBody", bodySlots)
+          case _ =>
+            redactCqImagesAttributed(
+              line,
+              speaker = speaker,
+              startIndex = nextIdx,
+              messageId = messageId,
+              senderId = senderId,
+              isCurrent = isCurrent,
+              isQuoted = false,
+            )
+        }
+        if (i > 0) sb.append(sep)
+        sb.append(lineShown)
+        nextIdx += lineSlots.size
+        slots ++= lineSlots
+        i += 1
+      }
+      (sb.result().trim, slots.result())
+    }
+  }
+
+  /**
+   * 按对话顺序把普通图替换为带序号与发送人的占位 `[图片#1（张三发的）]`，
+   * 表情仍替换为 `[表情]`，同时返回所有普通图槽位（即使没 url 也会保留编号，便于与下载解耦）。
+   */
+  def redactCqImagesAttributed(
+    message: String,
+    speaker: String,
+    startIndex: Int,
+    messageId: Long = 0L,
+    senderId: Long = 0L,
+    isCurrent: Boolean = false,
+    isQuoted: Boolean = false,
+  ): (String, List[PhotoSlot]) = {
+    val who = Option(speaker).map(_.trim).getOrElse("")
+    if (message == null || message.isEmpty) ("", Nil)
+    else {
+      val found = tags(message)
+      if (found.isEmpty) (message.trim, Nil)
+      else {
+        val sb = new StringBuilder
+        val slots = List.newBuilder[PhotoSlot]
+        var cursor = 0
+        var nextIdx = math.max(1, startIndex)
+        found.foreach { tag =>
+          if (tag.start >= cursor) {
+            sb.append(message.substring(cursor, tag.start))
+            if (tag.sticker) {
+              sb.append("[表情]")
+            } else {
+              val idx = nextIdx
+              nextIdx += 1
+              val tagLabel =
+                if (who.nonEmpty) s"[图片#${idx}（${who}发的）]"
+                else s"[图片#${idx}]"
+              sb.append(tagLabel)
+              slots += PhotoSlot(
+                index = idx,
+                speaker = who,
+                url = tag.url,
+                fileSize = tag.fileSize,
+                messageId = messageId,
+                senderId = senderId,
+                isCurrent = isCurrent,
+                isQuoted = isQuoted,
+              )
+            }
+            cursor = tag.end
+          }
+        }
+        if (cursor < message.length) sb.append(message.substring(cursor))
+        (sb.result().trim, slots.result())
       }
     }
   }
@@ -239,15 +402,17 @@ object ChatCurrentImages {
         if (!key.matches("[A-Za-z0-9_]+")) return None
         val valueStart = eq + 1
         val rest = message.substring(valueStart)
-        NextKey.findFirstMatchIn(rest) match {
+        val closeRel = findTagClose(rest)
+        val searchSlice = if (closeRel >= 0) rest.substring(0, closeRel) else rest
+        NextKey.findFirstMatchIn(searchSlice) match {
           case Some(hit) =>
-            params.put(key, Cq.decodeMessage(rest.substring(0, hit.start).trim))
+            params.put(key, Cq.decodeMessage(searchSlice.substring(0, hit.start).trim))
             i = valueStart + hit.start + 1
           case None =>
-            val closeRel = rest.indexOf(']')
-            if (closeRel < 0) return None
-            params.put(key, Cq.decodeMessage(rest.substring(0, closeRel).trim))
-            closed = valueStart + closeRel
+            val endRel = if (closeRel >= 0) closeRel else rest.indexOf(']')
+            if (endRel < 0) return None
+            params.put(key, Cq.decodeMessage(rest.substring(0, endRel).trim))
+            closed = valueStart + endRel
         }
       }
       if (closed < 0) None
@@ -262,6 +427,21 @@ object ChatCurrentImages {
           ),
         )
     }
+  }
+
+  private def findTagClose(s: String): Int = {
+    var depth = 0
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (c == '[') depth += 1
+      else if (c == ']') {
+        if (depth == 0) return i
+        depth -= 1
+      }
+      i += 1
+    }
+    -1
   }
 
   private def fileSizeOf(params: mutable.Map[String, String]): Option[Long] =

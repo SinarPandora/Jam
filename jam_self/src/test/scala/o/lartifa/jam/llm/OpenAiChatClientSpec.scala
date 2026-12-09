@@ -189,6 +189,64 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     json should not include "\"temperature\""
   }
 
+  "OpenAiChatClient.buildAttributedPayload" should "interleave per-image speaker text labels right before each image_url" in {
+    val payload = client.buildAttributedPayload(
+      clientCfg,
+      "sys",
+      "usr",
+      64,
+      webSearch = false,
+      images = List(
+        OpenAiChatClient.LabeledImage("data:image/png;base64,aaa", "【附图#1｜发送人：对】"),
+        OpenAiChatClient.LabeledImage("data:image/png;base64,bbb", "【附图#2｜发送人：杯子】"),
+      ),
+      imageDetail = "low",
+    )
+    val json = org.json4s.jackson.JsonMethods.compact(org.json4s.jackson.JsonMethods.render(payload))
+    val idxUser = json.indexOf("\"text\":\"usr\"")
+    val idxLabel1 = json.indexOf("【附图#1｜发送人：对】")
+    val idxImg1 = json.indexOf("data:image/png;base64,aaa")
+    val idxLabel2 = json.indexOf("【附图#2｜发送人：杯子】")
+    val idxImg2 = json.indexOf("data:image/png;base64,bbb")
+    idxUser should be >= 0
+    idxLabel1 should be > idxUser
+    idxImg1 should be > idxLabel1
+    idxLabel2 should be > idxImg1
+    idxImg2 should be > idxLabel2
+  }
+
+  "OpenAiChatClient.completeAttributed" should "delegate to overridden complete in test subclasses" in {
+    var capturedImages: List[String] = Nil
+    val sub = new OpenAiChatClient(() => clientCfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): zio.Task[String] = {
+        capturedImages = images
+        zio.ZIO.succeed("ok")
+      }
+    }
+    val out = zio.Unsafe.unsafe { implicit u =>
+      zio.Runtime.default.unsafe
+        .run(
+          sub.completeAttributed(
+            "sys",
+            "usr",
+            images = List(OpenAiChatClient.LabeledImage("data:image/png;base64,aaa", "【附图#1｜发送人：对】")),
+          ),
+        )
+        .getOrThrowFiberFailure()
+    }
+    out shouldBe "ok"
+    capturedImages shouldBe List("data:image/png;base64,aaa")
+  }
+
   "LLMChatConfig reflect endpoints" should "fall back to main chat endpoint when reflect fields empty" in {
     val cfg = clientCfg.copy(
       baseUrl = "https://api.deepseek.com/v1",

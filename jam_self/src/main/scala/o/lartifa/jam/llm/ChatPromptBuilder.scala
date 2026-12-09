@@ -169,6 +169,7 @@ object ChatPromptBuilder {
     multiLineInstruction: Option[String] = None,
     multiLineMode: Boolean = false,
     preferredNamesByQQ: Map[Long, String] = Map.empty,
+    preparedDialogue: Option[DialogueWithPhotos] = None,
   ): BuiltPrompt = {
     val personHeader = personHeaderOverride
       .map(_.trim)
@@ -229,25 +230,36 @@ object ChatPromptBuilder {
       if (recapMode)
         "\n- 本轮是对方明确要求回顾或总结群聊：可以按时间顺序自然概括这几件事，不必强行压成一句，但仍保持日常口语、不要用 markdown"
       else ""
+    val prep = preparedDialogue.getOrElse(
+      prepareDialogueWithPhotos(
+        history = history,
+        current = current,
+        botSelfId = botSelfId,
+        redactHistoryImages = redactHistoryImages,
+        annotatePhotoSpeakers = false,
+        currentTextOverride = currentTextOverride,
+        preferredNamesByQQ = preferredNamesByQQ,
+      ),
+    )
+    val lines = prep.dialogueLines
+    val dialogue =
+      if (lines.isEmpty) "(暂无更早的聊天记录)"
+      else lines.mkString("\n")
+    val justSaid = prep.currentText
+    val who = prep.currentSpeaker
+    val hasDialoguePhoto =
+      lines.exists(_.contains("[图片")) || justSaid.contains("[图片")
+    val imageAttributionHardRule =
+      if (vision || hasDialoguePhoto)
+        "\n- 没在对话行或附图归属里看到某人发出该图，就不要说是谁发的；当前说话人和发图人不是同一人时，不要把别人的图说成当前说话人发的"
+      else ""
     val system =
       s"""$persona
          |$noteBlock$eventBlock$factsBlock$preferenceBlock$exprBlock$jargonBlock$focusBlock$refBlock
          |规则：
-         |$rulesBody$searchRule$visionRule$rewriteRule$recapRule
+         |$rulesBody$searchRule$visionRule$imageAttributionHardRule$rewriteRule$recapRule
          |""".stripMargin.trim
 
-    val lines = forPrompt(history).reverseIterator
-      .map(formatRecord(_, botSelfId, redactHistoryImages, preferredNamesByQQ))
-      .toList
-    val dialogue =
-      if (lines.isEmpty) "(暂无更早的聊天记录)"
-      else lines.mkString("\n")
-    val justSaid = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
-    val who = speakerOf(
-      current,
-      botSelfId,
-      preferredNamesByQQ.getOrElse(current.senderId, ""),
-    )
     val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
     val multiBlock = multiLineInstruction
       .map(_.trim)
@@ -299,6 +311,80 @@ object ChatPromptBuilder {
   private def optionalBlock(title: String, body: String): String = {
     val text = Option(body).map(_.trim).filter(_.nonEmpty)
     text.map(t => s"\n$title\n$t\n").getOrElse("")
+  }
+
+  private[llm] final case class DialogueWithPhotos(
+    dialogueLines: List[String],
+    currentSpeaker: String,
+    currentText: String,
+    photoSlots: List[ChatCurrentImages.PhotoSlot],
+  )
+
+  private[llm] def prepareDialogueWithPhotos(
+    history: Seq[MessageRecord],
+    current: ChatMessage,
+    botSelfId: Long,
+    redactHistoryImages: Boolean = false,
+    annotatePhotoSpeakers: Boolean = false,
+    currentTextOverride: Option[String] = None,
+    preferredNamesByQQ: Map[Long, String] = Map.empty,
+  ): DialogueWithPhotos = {
+    var nextIdx = 1
+    val slots = List.newBuilder[ChatCurrentImages.PhotoSlot]
+    val lines = forPrompt(history).reverseIterator.map { r =>
+      if (!annotatePhotoSpeakers)
+        formatRecord(r, botSelfId, redactHistoryImages, preferredNamesByQQ)
+      else {
+        val who = speakerLabel(
+          r.senderId,
+          botSelfId,
+          Option(r.senderName).getOrElse(""),
+          preferredNamesByQQ.getOrElse(r.senderId, ""),
+        )
+        val raw = Option(r.message).getOrElse("").trim
+        val (shown, recSlots) = ChatCurrentImages.redactExpandedAttributed(
+          raw,
+          who,
+          nextIdx,
+          messageId = r.messageId,
+          senderId = r.senderId,
+          isCurrent = false,
+          singleLine = true,
+        )
+        nextIdx += recSlots.size
+        slots ++= recSlots
+        val clipped = if (shown.length > MaxHistoryChars) shown.take(MaxHistoryChars) + "…" else shown
+        s"$who：$clipped"
+      }
+    }.toList
+    val curSpeaker = speakerOf(
+      current,
+      botSelfId,
+      preferredNamesByQQ.getOrElse(current.senderId, ""),
+    )
+    val rawCur = currentTextOverride.getOrElse(Option(current.message).getOrElse(""))
+    val curText =
+      if (!annotatePhotoSpeakers) rawCur
+      else {
+        val (shown, curSlots) = ChatCurrentImages.redactExpandedAttributed(
+          rawCur,
+          curSpeaker,
+          nextIdx,
+          messageId = current.messageId,
+          senderId = current.senderId,
+          isCurrent = true,
+          singleLine = false,
+        )
+        nextIdx += curSlots.size
+        slots ++= curSlots
+        shown
+      }
+    DialogueWithPhotos(
+      dialogueLines = lines,
+      currentSpeaker = curSpeaker,
+      currentText = curText,
+      photoSlots = slots.result(),
+    )
   }
 
   private[llm] def formatRecord(

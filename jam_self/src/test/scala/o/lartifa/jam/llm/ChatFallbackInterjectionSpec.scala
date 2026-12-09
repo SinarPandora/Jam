@@ -420,7 +420,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
           ZIO.succeed(history.add(r)) *>
             svc.maybeReply(makeGroupMsg(r.messageId, r.message, r.senderId, groupId, out, now + (r.id * 10L)))
         }
-        _ <- awaitUntil(sent.size() >= 3, timeoutMs = 1500L)
+        _ <- awaitUntil(sent.size() >= 3 && spokeCount.get() >= 1, timeoutMs = 1500L)
       } yield ()
     }
     val elapsed = System.currentTimeMillis() - start

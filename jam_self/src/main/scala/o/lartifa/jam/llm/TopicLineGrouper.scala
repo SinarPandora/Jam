@@ -33,6 +33,8 @@ object TopicLineGrouper {
     hasQuestion: Boolean,
     turnCount: Int,
     lastAtMs: Long,
+    messageIds: List[Long] = Nil,
+    senderIds: Set[Long] = Set.empty,
   ) {
     def summaryLine: String =
       turns.mkString(" / ")
@@ -193,6 +195,8 @@ object TopicLineGrouper {
     val last = msgs.last
     val botSignal = msgs.exists(m => isBotDirected(m, botSelfId, characterName))
     val question = msgs.exists(m => looksLikeQuestion(m.expandedText))
+    val msgIds = msgs.iterator.map(_.messageId).filter(_ > 0L).toList
+    val senderIds = msgs.iterator.map(_.senderId).filter(_ > 0L).toSet
     CandidateLine(
       id = id,
       lastMessageId = last.messageId,
@@ -204,6 +208,8 @@ object TopicLineGrouper {
       hasQuestion = question,
       turnCount = msgs.size,
       lastAtMs = last.timestampMs,
+      messageIds = msgIds,
+      senderIds = senderIds,
     )
   }
 
