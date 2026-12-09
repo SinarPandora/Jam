@@ -60,9 +60,13 @@ class ChatFallbackService(
     Set[Long],
     Seq[MessageRecord],
   ) => Task[Map[String, LineAction]] = ChatFallbackService.DefaultReplyLinesJudge,
+  visionEnabled: () => Boolean = () => LLMVisionGate.isEnabled,
 ) {
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
+    catch { case _: Throwable => () }
+  private def logInfo(msg: => String): Unit =
+    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).log(msg))
     catch { case _: Throwable => () }
   private def logWarning(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).warning(msg))
@@ -152,7 +156,7 @@ class ChatFallbackService(
               }
               .forkDaemon
               .unit
-          if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+          if (!visionEnabled() && ChatCurrentImages.containsCqImage(event.message)) {
             // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
             observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
           } else {
@@ -288,7 +292,7 @@ class ChatFallbackService(
       else {
         val chat = ChatInfo(event)
         if (!sessionAllowed(chat)) ZIO.unit
-        else if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) {
+        else if (!visionEnabled() && ChatCurrentImages.containsCqImage(event.message)) {
           ZIO.succeed(logDebug("看图已关，跳过带图消息的 SXDL 改写"))
         } else {
           val immediate = shouldReplyImmediately(event, c)
@@ -518,7 +522,7 @@ class ChatFallbackService(
     val event = pending.event
     val chat = ChatInfo(event)
     if (!c.enabled || c.apiKey.isBlank || !sessionAllowed(chat)) ZIO.unit
-    else if (!LLMVisionGate.isEnabled && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
+    else if (!visionEnabled() && ChatCurrentImages.containsCqImage(event.message)) ZIO.unit
     else {
       val raw = Option(event.message).getOrElse("")
       expandRepliesWithQuotes(event, raw).flatMap { case (text, quotedRecords) =>
@@ -629,11 +633,12 @@ class ChatFallbackService(
     val cleanHist = ChatPromptBuilder.forPrompt(history)
     val chronologicalHist = cleanHist.reverse
     val nameIds =
-      cleanHist.iterator
-        .flatMap { r =>
-          r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
-        }
-        .toList
+      triggerEvent.senderId ::
+        cleanHist.iterator
+          .flatMap { r =>
+            r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
+          }
+          .toList
     ChatFallbackService.preferredNamesByQQ(nameIds).flatMap { preferred =>
       val nameOf =
         ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName(), preferred)
@@ -688,7 +693,11 @@ class ChatFallbackService(
           fromHist :+ TopicLineGrouper.LineMessage(
             messageId = triggerEvent.messageId,
             senderId = triggerEvent.senderId,
-            senderName = ChatPromptBuilder.speakerOf(triggerEvent),
+            senderName = ChatPromptBuilder.speakerOf(
+              triggerEvent,
+              triggerEvent.selfId,
+              preferred.getOrElse(triggerEvent.senderId, ""),
+            ),
             rawText = raw,
             expandedText = ReplyExpand.expandMentions(raw, nameOf),
             timestampMs = System.currentTimeMillis(),
@@ -1019,7 +1028,7 @@ class ChatFallbackService(
       triggerText <- expandReplies(event, rawTrigger)
       ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
       shownTrigger =
-        if (LLMVisionGate.isEnabled) ChatCurrentImages.redactCqImages(triggerText)
+        if (visionEnabled()) ChatCurrentImages.redactCqImages(triggerText)
         else triggerText
       prompt = FocusCoplan.buildPrompt(
         persona = c.persona,
@@ -1030,7 +1039,7 @@ class ChatFallbackService(
         triggerSpeaker = ChatPromptBuilder.speakerOf(event),
       )
       images =
-        if (LLMVisionGate.isEnabled)
+        if (visionEnabled())
           ChatCurrentImages.extractAll(
             List(triggerText),
             c.visionMaxBytes,
@@ -1134,7 +1143,7 @@ class ChatFallbackService(
         preferredNames,
       )
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
-      visionOn = LLMVisionGate.isEnabled
+      visionOn = visionEnabled()
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
         else currentText
@@ -1175,24 +1184,47 @@ class ChatFallbackService(
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LLMWebSearchGate.isEnabled
       visionPreferred = preferredNames ++ bits.preferredNamesByQQ
-      visionLines = ChatFallbackService.visionImageLinesForTurn(
-        visionOn = visionOn,
-        replyScoped = replyScopedVision,
-        event = event,
-        currentText = currentText,
+      dialoguePrep = ChatPromptBuilder.prepareDialogueWithPhotos(
         history = hist,
+        current = event,
+        botSelfId = event.selfId,
+        redactHistoryImages = visionOn,
+        annotatePhotoSpeakers = visionOn,
+        currentTextOverride = Some(currentText),
         preferredNamesByQQ = visionPreferred,
       )
-      images =
-        ChatCurrentImages.extractAllAttributed(
-          visionLines.map(l => l.speaker -> l.text),
-          c.visionMaxBytes,
-          c.visionMaxSide,
-          c.visionMaxCount,
-          c.visionDownloadMaxBytes,
-          c.visionMozJpegPath,
+      selectedSlots = ChatFallbackService.selectVisionSlots(
+        visionOn = visionOn,
+        replyScoped = replyScopedVision,
+        currentSenderId = event.senderId,
+        currentPlainText = justSaid,
+        slots = dialoguePrep.photoSlots,
+        historyNewestFirst = hist,
+      )
+      images = ChatCurrentImages.extractSlots(
+        selectedSlots,
+        c.visionMaxBytes,
+        c.visionMaxSide,
+        c.visionMaxCount,
+        c.visionDownloadMaxBytes,
+        c.visionMozJpegPath,
+      )
+      _ = if (dialoguePrep.photoSlots.nonEmpty) {
+        val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+        val pickedDesc =
+          if (selectedSlots.isEmpty) "无"
+          else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+        val sentDesc =
+          if (images.isEmpty) "无"
+          else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
+        logInfo(
+          s"看图归属：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
         )
-      visionAttribution = ChatFallbackService.formatVisionAttribution(images.map(_.speaker))
+      }
+      visionAttribution = ChatFallbackService.formatVisionSlotAttribution(
+        dialoguePrep.photoSlots,
+        images.iterator.map(_.slotIndex).filter(_ > 0).toSet,
+      )
       hasVision = images.nonEmpty
       prompt = ChatPromptBuilder.build(
         persona =
@@ -1217,13 +1249,14 @@ class ChatFallbackService(
         netSenseHeaderOverride = bits.netSenseHeaderOverride,
         webSearch = searchOn,
         vision = hasVision,
-        currentTextOverride = Some(justSaid),
+        currentTextOverride = Some(dialoguePrep.currentText),
         sxdlReference = if (omitPersonaAndStyle) "" else sxdlReference,
         redactHistoryImages = visionOn,
         replyRules =
           if (omitPersonaAndStyle) ChatPromptBuilder.AskRules
           else c.replyRulesPrompt,
         preferredNamesByQQ = bits.preferredNamesByQQ,
+        preparedDialogue = Some(dialoguePrep),
       )
       stallHard =
         if (omitPersonaAndStyle) ""
@@ -1257,17 +1290,26 @@ class ChatFallbackService(
         else c.maxChars
       charBudget =
         bits.recapMaxChars.map(n => math.max(baseCharBudget, n)).getOrElse(baseCharBudget)
-      reply <- client.complete(
-        prompt.system,
-        user,
-        maxTokensOverride = Some(tokenBudget),
+      (photoSenders, nonPhotoSpeakers) = ImageAttributionGuard.collectSpeakerSets(
+        history = hist,
+        current = event,
+        botSelfId = event.selfId,
+        preferredNamesByQQ = visionPreferred,
+        photoSlots = dialoguePrep.photoSlots,
+      )
+      reply <- completeWithAttributionGuard(
+        system = prompt.system,
+        user = user,
+        tokenBudget = tokenBudget,
         webSearch = searchOn,
-        images = images.map(_.dataUrl),
+        images = ChatFallbackService.toLabeledImages(images),
         imageDetail = c.visionDetail,
         deepThink = deepThink && !omitPersonaAndStyle,
+        photoSenders = photoSenders,
+        nonPhotoSpeakers = nonPhotoSpeakers,
       )
       maxLines = if (bits.isRecap && !omitPersonaAndStyle) 12 else if (omitPersonaAndStyle) 8 else 4
-      parts =
+      rawParts =
         if (deepThink && !omitPersonaAndStyle)
           ChatFallbackService.formatDeepThinkReply(
             reply,
@@ -1284,6 +1326,9 @@ class ChatFallbackService(
             maxLines = maxLines,
             softJunkGuard = if (omitPersonaAndStyle) false else c.softJunkGuard,
           )
+      parts = rawParts.filterNot(p =>
+        ImageAttributionGuard.findMisattributedSpeaker(p, photoSenders, nonPhotoSpeakers).isDefined,
+      )
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       emoji <- if (omitPersonaAndStyle) ZIO.succeed(None) else pickEmoji(cleaned, c)
@@ -1353,7 +1398,7 @@ class ChatFallbackService(
         preferredNames,
       )
       hist <- expandHistoryRecords(histRaw, history, nameOf, event.selfId)
-      visionOn = LLMVisionGate.isEnabled
+      visionOn = visionEnabled()
       justSaid =
         if (visionOn) ChatCurrentImages.redactCqImages(currentText)
         else currentText
@@ -1379,24 +1424,62 @@ class ChatFallbackService(
       focus <- FocusGroups.siblingContextBlock(chat, c.focusGroups, c.focusContextSize)
       searchOn = LLMWebSearchGate.isEnabled
       visionPreferred = preferredNames ++ bits.preferredNamesByQQ
-      visionLines = ChatFallbackService.visionImageLinesForTurn(
-        visionOn = visionOn,
-        replyScoped = replyScopedVision,
-        event = event,
-        currentText = currentText,
+      dialoguePrep = ChatPromptBuilder.prepareDialogueWithPhotos(
         history = hist,
+        current = event,
+        botSelfId = event.selfId,
+        redactHistoryImages = visionOn,
+        annotatePhotoSpeakers = visionOn,
+        currentTextOverride = Some(currentText),
         preferredNamesByQQ = visionPreferred,
       )
-      images =
-        ChatCurrentImages.extractAllAttributed(
-          visionLines.map(l => l.speaker -> l.text),
-          c.visionMaxBytes,
-          c.visionMaxSide,
-          c.visionMaxCount,
-          c.visionDownloadMaxBytes,
-          c.visionMozJpegPath,
+      approvedPhotoEligibleIds = approved.iterator.flatMap { item =>
+        val line = item.line
+        val linePhotoFollowup = line.turns.lastOption.exists(ChatFallbackService.looksLikeImageFollowup)
+        if (linePhotoFollowup) line.messageIds
+        else {
+          // 只有发图人本人仍在收尾或这条线就是围绕最新图，才把该线里的历史图送视觉；
+          // 避免不同人同一簇里前人发图、后人聊别的事时把前人图喂给视觉
+          val lastSender = line.lastSenderId
+          hist.iterator
+            .filter(r => line.messageIds.contains(r.messageId) && r.senderId == lastSender)
+            .map(_.messageId)
+            .toList
+        }
+      }.toSet
+      selectedSlots = ChatFallbackService.selectVisionSlots(
+        visionOn = visionOn,
+        replyScoped = replyScopedVision,
+        currentSenderId = event.senderId,
+        currentPlainText = justSaid,
+        slots = dialoguePrep.photoSlots,
+        historyNewestFirst = hist,
+        approvedMessageIds = Some(approvedPhotoEligibleIds),
+      )
+      images = ChatCurrentImages.extractSlots(
+        selectedSlots,
+        c.visionMaxBytes,
+        c.visionMaxSide,
+        c.visionMaxCount,
+        c.visionDownloadMaxBytes,
+        c.visionMozJpegPath,
+      )
+      _ = if (dialoguePrep.photoSlots.nonEmpty) {
+        val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+        val pickedDesc =
+          if (selectedSlots.isEmpty) "无"
+          else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+        val sentDesc =
+          if (images.isEmpty) "无"
+          else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
+        logInfo(
+          s"看图归属(多线)：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
         )
-      visionAttribution = ChatFallbackService.formatVisionAttribution(images.map(_.speaker))
+      }
+      visionAttribution = ChatFallbackService.formatVisionSlotAttribution(
+        dialoguePrep.photoSlots,
+        images.iterator.map(_.slotIndex).filter(_ > 0).toSet,
+      )
       hasVision = images.nonEmpty
       deepCharCap = if (deepThink || hasVision || searchOn) c.maxCharsRich else c.maxChars
       deepCharBudget = bits.recapMaxChars.map(n => math.max(deepCharCap, n)).getOrElse(deepCharCap)
@@ -1425,12 +1508,13 @@ class ChatFallbackService(
         netSenseHeaderOverride = bits.netSenseHeaderOverride,
         webSearch = searchOn,
         vision = hasVision,
-        currentTextOverride = Some(justSaid),
+        currentTextOverride = Some(dialoguePrep.currentText),
         redactHistoryImages = visionOn,
         replyRules = c.replyRulesPrompt,
         multiLineInstruction = Some(multiInstruction).filter(_.nonEmpty),
         multiLineMode = approved.sizeIs >= 2,
         preferredNamesByQQ = bits.preferredNamesByQQ,
+        preparedDialogue = Some(dialoguePrep),
       )
       stallHard = TopicStallTracker.shared.replyHardHint(chat.serialize)
       user = {
@@ -1452,19 +1536,28 @@ class ChatFallbackService(
           ChatFallbackService.tokenBudget(c, rich = hasVision, webSearch = searchOn)
       tokenBudget =
         bits.recapMaxTokens.map(n => math.max(baseTokenBudget, n)).getOrElse(baseTokenBudget)
-      reply <- client.complete(
-        prompt.system,
-        user,
-        maxTokensOverride = Some(tokenBudget),
+      (photoSenders, nonPhotoSpeakers) = ImageAttributionGuard.collectSpeakerSets(
+        history = hist,
+        current = event,
+        botSelfId = event.selfId,
+        preferredNamesByQQ = visionPreferred,
+        photoSlots = dialoguePrep.photoSlots,
+      )
+      reply <- completeWithAttributionGuard(
+        system = prompt.system,
+        user = user,
+        tokenBudget = tokenBudget,
         webSearch = searchOn,
-        images = images.map(_.dataUrl),
+        images = ChatFallbackService.toLabeledImages(images),
         imageDetail = c.visionDetail,
         deepThink = deepThink,
+        photoSenders = photoSenders,
+        nonPhotoSpeakers = nonPhotoSpeakers,
       )
       parsedLines = ReplyBubbles.parseMultiLineOutput(reply, approved)
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
       rawBubbles = parsedLines.flatMap { case (item, rawText) =>
-        val lineParts = item.action match {
+        val lineParts = (item.action match {
           case LineAction.Light =>
             ChatFallbackService.formatPlainReply(
               rawText,
@@ -1491,7 +1584,9 @@ class ChatFallbackService(
                 maxLines = maxL,
                 softJunkGuard = c.softJunkGuard,
               )
-        }
+        }).filterNot(p =>
+          ImageAttributionGuard.findMisattributedSpeaker(p, photoSenders, nonPhotoSpeakers).isDefined,
+        )
         val lineJoined = lineParts.mkString("\n")
         if (lineParts.isEmpty || ReplyEcho.tooClose(lineJoined, ownLines)) Nil
         else {
@@ -1603,6 +1698,64 @@ class ChatFallbackService(
       }
     loop(bubbles, 0, Nil)
   }
+
+  private def completeWithAttributionGuard(
+    system: String,
+    user: String,
+    tokenBudget: Int,
+    webSearch: Boolean,
+    images: List[OpenAiChatClient.LabeledImage],
+    imageDetail: String,
+    deepThink: Boolean,
+    photoSenders: Set[String],
+    nonPhotoSpeakers: Set[String],
+  ): Task[String] =
+    client
+      .completeAttributed(
+        system = system,
+        user = user,
+        maxTokensOverride = Some(tokenBudget),
+        webSearch = webSearch,
+        images = images,
+        imageDetail = imageDetail,
+        deepThink = deepThink,
+      )
+      .flatMap { firstReply =>
+        ImageAttributionGuard.findMisattributedSpeaker(firstReply, photoSenders, nonPhotoSpeakers) match {
+          case None => ZIO.succeed(firstReply)
+          case Some(badWho) =>
+            val trueSenders = photoSenders.toList.sorted.mkString("、")
+            logWarning(
+              s"拦截到图片归属疑似认错：「$badWho」未发图却被说成发图；真发图人=$trueSenders；触发纠偏重写；原句=${firstReply.take(120)}",
+            )
+            val correction =
+              s"\n\n[纠偏] 你上一句错把「$badWho」说成发图人了。实际上发图的只有：$trueSenders，「$badWho」没有发图。请重新回复，只顺着「$badWho」刚说的话或只评图，不要再把图安到「$badWho」头上。"
+            client
+              .completeAttributed(
+                system = system,
+                user = user + correction,
+                maxTokensOverride = Some(tokenBudget),
+                webSearch = webSearch,
+                images = images,
+                imageDetail = imageDetail,
+                deepThink = deepThink,
+              )
+              .map { retried =>
+                ImageAttributionGuard.findMisattributedSpeaker(retried, photoSenders, nonPhotoSpeakers) match {
+                  case None => retried
+                  case Some(stillBad) =>
+                    logWarning(s"纠偏重写后仍错指「$stillBad」发图，丢弃本条回复")
+                    ""
+                }
+              }
+              .catchAll { err =>
+                ZIO.succeed {
+                  logWarning(s"纠偏重写失败（${err.getMessage}），丢弃原疑似认错回复")
+                  ""
+                }
+              }
+        }
+      }
 
   private def deliverBubbles(
     event: ChatMessage,
@@ -2109,6 +2262,115 @@ object ChatFallbackService {
       s"附图归属（与下方图片顺序一致）：\n$body"
     }
   }
+
+  private val ImageFollowupCue =
+    """(图|照片|截图|画|表情|梗|段子|这啥|啥玩意|什么东西|哪来的|评价|锐评|P的|p的|AI生成)""".r
+
+  private val ShortReactionWords =
+    Set("草", "？", "?", "！", "!", "卧槽", "我靠", "笑死", "牛", "牛逼", "真假", "好野", "离谱", "好怪", "哈哈", "哈哈哈", "666", "6", "啊？")
+
+  /** 当前无图无引用时，这句是否像在直接跟评/追问上一张图。 */
+  def looksLikeImageFollowup(text: String): Boolean = {
+    val clean =
+      Option(text)
+        .getOrElse("")
+        .replaceAll("""\[CQ:[^\]]+\]""", "")
+        .replaceAll("""@\S+""", "")
+        .trim
+    if (clean.isEmpty) false
+    else if (ImageFollowupCue.findFirstIn(clean).isDefined) true
+    else {
+      val compact = clean.replaceAll("""[\s，,。.~～!！?？]+""", "")
+      ShortReactionWords.contains(clean) || (compact.nonEmpty && compact.length <= 5)
+    }
+  }
+
+  /**
+   * 决定哪些对话编号里的图片真正送去视觉看图（保留当前优先、同人连发；
+   * 别人发的旧图只在明确引用、获批同线或紧邻评图时带入，避免接他人话头时串台）。
+   */
+  def selectVisionSlots(
+    visionOn: Boolean,
+    replyScoped: Boolean,
+    currentSenderId: Long,
+    currentPlainText: String,
+    slots: Seq[ChatCurrentImages.PhotoSlot],
+    historyNewestFirst: Seq[MessageRecord],
+    approvedMessageIds: Option[Set[Long]] = None,
+  ): List[ChatCurrentImages.PhotoSlot] = {
+    if (!visionOn || slots.isEmpty) Nil
+    else {
+      val currentSlots = slots.filter(_.isCurrent).toList
+      val quotedSlots = slots.filter(_.isQuoted).toList
+      if (replyScoped) {
+        currentSlots ++ quotedSlots
+      } else {
+        val slotsByMsgId =
+          slots.filter(s => !s.isCurrent && !s.isQuoted && s.messageId > 0L).groupBy(_.messageId)
+        if (currentSlots.nonEmpty) {
+          val sameSenderBurstIds =
+            historyNewestFirst
+              .take(4)
+              .takeWhile(_.senderId == currentSenderId)
+              .map(_.messageId)
+          val burstSlots = sameSenderBurstIds.flatMap(id => slotsByMsgId.getOrElse(id, Nil)).toList
+          currentSlots ++ burstSlots
+        } else {
+          val orderedHistorySlots =
+            historyNewestFirst.iterator
+              .flatMap(r => slotsByMsgId.getOrElse(r.messageId, Nil))
+              .toList
+          approvedMessageIds match {
+            case Some(allowedIds) =>
+              orderedHistorySlots.filter(s => allowedIds.contains(s.messageId))
+            case None =>
+              val sameSenderRecent =
+                historyNewestFirst.take(5).filter(_.senderId == currentSenderId).map(_.messageId).toSet
+              val recentOther = historyNewestFirst.take(3).map(_.messageId).toSet
+              val latestIsPhoto =
+                historyNewestFirst.headOption.exists(r =>
+                  ChatCurrentImages.containsNormalPhoto(Option(r.message).getOrElse("")),
+                )
+              val followup = looksLikeImageFollowup(currentPlainText)
+              orderedHistorySlots.filter { s =>
+                sameSenderRecent.contains(s.messageId) ||
+                (recentOther.contains(s.messageId) && (followup || latestIsPhoto))
+              }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * 生成与下载结果解耦的「附图归属」清单：即使图链 400 下载失败，也写明编号对应的发图人。
+   */
+  def formatVisionSlotAttribution(
+    allSlots: Seq[ChatCurrentImages.PhotoSlot],
+    downloadedSlotIndices: Set[Int],
+  ): String = {
+    val named = allSlots.filter(_.speaker.trim.nonEmpty)
+    if (named.isEmpty) ""
+    else {
+      val body = named.map { s =>
+        val status =
+          if (downloadedSlotIndices.contains(s.index)) s"已附在下方附图#${s.index}"
+          else "未附视觉图，仅在对话中出现"
+        s"${s.index}. [图片#${s.index}] 是「${s.speaker.trim}」发的图（$status）"
+      }.mkString("\n")
+      s"附图归属（请严格按编号对应，不要把别人发的图说成当前说话人发的）：\n$body"
+    }
+  }
+
+  def toLabeledImages(images: List[ChatCurrentImages.VisionImage]): List[OpenAiChatClient.LabeledImage] =
+    images.map { img =>
+      val who = img.speaker.trim
+      val label =
+        if (img.slotIndex > 0 && who.nonEmpty) s"【附图#${img.slotIndex}｜发送人：$who】"
+        else if (who.nonEmpty) s"【发送人：$who】"
+        else ""
+      OpenAiChatClient.LabeledImage(img.dataUrl, label)
+    }
 
   /** 拼看图来源行：当前句 + 历史，说话人标签与闲聊行一致（首选名优先）。 */
   def visionImageLinesForTurn(

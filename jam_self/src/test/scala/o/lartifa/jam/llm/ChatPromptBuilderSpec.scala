@@ -395,4 +395,37 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should include("[L1]")
     built.user should include("[L2]")
   }
+
+  it should "always keep built-in image attribution rule even when external replyRules overrides DefaultRules and vision is false" in {
+    val imgUrl = "https://example.com/weird.jpg"
+    val hist = Seq(
+      record(1L, 2104971390L, s"[CQ:image,file=a.jpg,sub_type=0,url=$imgUrl]", senderName = "对"),
+      record(2L, 2104971390L, "看到一张我觉得应该发群里的怪图", senderName = "对"),
+    )
+    val cur = current("我要鲨了你我在上班", nickname = Some("习子")).copy(
+      senderId = 814664044L,
+      sender = SenderInfo(814664044L, nickname = Some("习子")),
+    )
+    val prep = ChatPromptBuilder.prepareDialogueWithPhotos(
+      history = hist,
+      current = cur,
+      botSelfId = 90001L,
+      redactHistoryImages = true,
+      annotatePhotoSpeakers = true,
+    )
+    prep.photoSlots.map(s => (s.index, s.speaker)) shouldBe List((1, "对"))
+
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = hist,
+      current = cur,
+      botSelfId = 90001L,
+      vision = false, // 模拟下载 400 失败后没有像素送入，仅对话里有图片占位
+      replyRules = "- 人称只对准当前这条的说话人",
+      preparedDialogue = Some(prep),
+    )
+    built.user should include("对：[图片#1（对发的）]")
+    built.system should include("当前说话人和发图人不是同一人时，不要把别人的图说成当前说话人发的")
+    built.system should include("没在对话行或附图归属里看到某人发出该图，就不要说是谁发的")
+  }
 }

@@ -12,6 +12,24 @@ import zio.{Task, ZIO}
  */
 class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
 
+  private lazy val usesCustomCompleteOverride: Boolean =
+    try {
+      val m = getClass.getMethod(
+        "complete",
+        classOf[String],
+        classOf[String],
+        classOf[Option[Int]],
+        classOf[Boolean],
+        classOf[List[String]],
+        classOf[String],
+        classOf[Boolean],
+        classOf[Boolean],
+      )
+      m.getDeclaringClass ne classOf[OpenAiChatClient]
+    } catch {
+      case _: Throwable => false
+    }
+
   def complete(
     system: String,
     user: String,
@@ -22,6 +40,67 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     reflect: Boolean = false,
     deepThink: Boolean = false,
   ): Task[String] =
+    completePayload(
+      maxTokensOverride = maxTokensOverride,
+      webSearch = webSearch,
+      reflect = reflect,
+      deepThink = deepThink,
+    ) { (c, tokens) =>
+      buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)
+    }
+
+  /**
+   * 带逐图前置归属说明的多模态请求：每张图前紧跟一条 text 说明（例如 `【附图#1｜发送人：对】`），
+   * 避免图片数组只堆在 user 末尾而与发言人错位。
+   * 若测试子类覆写了 `complete`，会自动转回 `complete` 保证现有替身不发真实 HTTP。
+   */
+  def completeAttributed(
+    system: String,
+    user: String,
+    maxTokensOverride: Option[Int] = None,
+    webSearch: Boolean = false,
+    images: List[OpenAiChatClient.LabeledImage] = Nil,
+    imageDetail: String = "low",
+    reflect: Boolean = false,
+    deepThink: Boolean = false,
+  ): Task[String] =
+    if (images.isEmpty || usesCustomCompleteOverride)
+      complete(
+        system = system,
+        user = user,
+        maxTokensOverride = maxTokensOverride,
+        webSearch = webSearch,
+        images = images.map(_.dataUrl),
+        imageDetail = imageDetail,
+        reflect = reflect,
+        deepThink = deepThink,
+      )
+    else
+      completePayload(
+        maxTokensOverride = maxTokensOverride,
+        webSearch = webSearch,
+        reflect = reflect,
+        deepThink = deepThink,
+      ) { (c, tokens) =>
+        buildAttributedPayload(
+          c,
+          system,
+          user,
+          tokens,
+          webSearch,
+          images,
+          imageDetail,
+          reflect,
+          deepThink,
+        )
+      }
+
+  private def completePayload(
+    maxTokensOverride: Option[Int],
+    webSearch: Boolean,
+    reflect: Boolean,
+    deepThink: Boolean,
+  )(makePayload: (LLMChatConfig, Int) => JValue): Task[String] =
     ZIO.attemptBlocking {
       val c = cfg()
       val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
@@ -37,9 +116,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       val timeoutMs =
         if (webSearch) math.max(ep.timeoutMs, 45000)
         else ep.timeoutMs
-      val body = compact(
-        render(buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)),
-      )
+      val body = compact(render(makePayload(c, tokens)))
       val resp = requests.post(
         s"${ep.baseUrl}/chat/completions",
         data = body,
@@ -68,18 +145,45 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     imageDetail: String = "low",
     reflect: Boolean = false,
     deepThink: Boolean = false,
+  ): JValue =
+    buildAttributedPayload(
+      c = c,
+      system = system,
+      user = user,
+      tokens = tokens,
+      webSearch = webSearch,
+      images = images.map(url => OpenAiChatClient.LabeledImage(url, "")),
+      imageDetail = imageDetail,
+      reflect = reflect,
+      deepThink = deepThink,
+    )
+
+  /** 组装带逐图前置归属说明的请求体：label 非空时在对应 image_url 前插入一条 text 段。 */
+  def buildAttributedPayload(
+    c: LLMChatConfig,
+    system: String,
+    user: String,
+    tokens: Int,
+    webSearch: Boolean,
+    images: List[OpenAiChatClient.LabeledImage] = Nil,
+    imageDetail: String = "low",
+    reflect: Boolean = false,
+    deepThink: Boolean = false,
   ): JValue = {
     val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
     val userContent: JValue =
       if (images.isEmpty) JString(user)
       else {
         val detail = Option(imageDetail).map(_.trim).filter(_.nonEmpty).getOrElse("low")
-        val parts: List[JObject] =
-          (("type" -> "text") ~ ("text" -> user)) ::
-            images.map { url =>
-              ("type" -> "image_url") ~
-                ("image_url" -> (("url" -> url) ~ ("detail" -> detail)))
-            }
+        val imageParts: List[JObject] = images.flatMap { img =>
+          val label = Option(img.label).map(_.trim).getOrElse("")
+          val imgPart: JObject =
+            ("type" -> "image_url") ~
+              ("image_url" -> (("url" -> img.dataUrl) ~ ("detail" -> detail)))
+          if (label.isEmpty) List(imgPart)
+          else List((("type" -> "text") ~ ("text" -> label)), imgPart)
+        }
+        val parts: List[JObject] = (("type" -> "text") ~ ("text" -> user)) :: imageParts
         JArray(parts)
       }
     var base: JObject =
@@ -150,5 +254,6 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
 }
 
 object OpenAiChatClient {
+  final case class LabeledImage(dataUrl: String, label: String = "")
   val shared: OpenAiChatClient = new OpenAiChatClient()
 }
