@@ -1,0 +1,73 @@
+package o.lartifa.jam.llm.gate
+
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import zio.{Runtime, UIO, Unsafe}
+
+class TopicShiftSilenceSpec extends AnyFlatSpec with Matchers {
+
+  private def run[A](io: UIO[A]): A =
+    Unsafe.unsafe { implicit u =>
+      Runtime.default.unsafe.run(io).getOrThrowFiberFailure()
+    }
+
+  private val settings = GateSettings(
+    cooldownMs = 8000L,
+    maxRepliesPerMin = 4,
+    topicShiftQuietMessages = 3,
+    topicShiftQuietMs = 45_000L,
+  )
+
+  "TopicShiftSilenceLogic" should "be Clear when no silence window exists" in {
+    TopicShiftSilenceLogic.decide(settings, None, nowMs = 10_000L) shouldBe TopicShiftSilenceLogic.Clear
+  }
+
+  it should "stay Silent until message count or time threshold is reached (whichever comes first)" in {
+    val w = TopicShiftSilenceLogic.SilenceWindow("周末去爬山", armedAtMs = 1_000L, seenHumanMessages = 2)
+    val res = TopicShiftSilenceLogic.decide(settings, Some(w), nowMs = 31_000L)
+    res shouldBe a[TopicShiftSilenceLogic.Silent]
+
+    // 条数先到（时间还没到 45s）
+    TopicShiftSilenceLogic.decide(
+      settings,
+      Some(w.copy(seenHumanMessages = 3)),
+      nowMs = 10_000L,
+    ) shouldBe TopicShiftSilenceLogic.Expired
+
+    // 时间先到（条数还没到 3 条）
+    TopicShiftSilenceLogic.decide(
+      settings,
+      Some(w.copy(seenHumanMessages = 1)),
+      nowMs = 46_000L,
+    ) shouldBe TopicShiftSilenceLogic.Expired
+  }
+
+  it should "expire immediately when both thresholds are disabled" in {
+    val disabled = settings.copy(topicShiftQuietMessages = 0, topicShiftQuietMs = 0L)
+    val w = TopicShiftSilenceLogic.SilenceWindow("新话题", armedAtMs = 1_000L, seenHumanMessages = 0)
+    TopicShiftSilenceLogic.decide(disabled, Some(w), nowMs = 2_000L) shouldBe TopicShiftSilenceLogic.Expired
+  }
+
+  "TopicShiftSilence" should "arm, count human messages, expire on threshold, and break on command" in {
+    val tracker = run(TopicShiftSilence.make)
+    val chatKey = "group_9701"
+    run(tracker.arm(chatKey, "换题聊游戏", nowMs = 1_000L))
+    run(tracker.noteHumanMessage(chatKey))
+    run(tracker.check(chatKey, settings, nowMs = 2_000L)) shouldBe a[Skip]
+
+    run(tracker.noteHumanMessage(chatKey))
+    run(tracker.check(chatKey, settings, nowMs = 3_000L)) shouldBe a[Skip]
+
+    // 第 3 条人类消息到达：先到为准解除静默并清理状态
+    run(tracker.noteHumanMessage(chatKey))
+    run(tracker.check(chatKey, settings, nowMs = 4_000L)) shouldBe Engage
+    run(tracker.current(chatKey)) shouldBe None
+
+    // 被 @ / 叫名直接破静默
+    run(tracker.arm(chatKey, "又换题", nowMs = 10_000L))
+    run(tracker.noteHumanMessage(chatKey))
+    run(tracker.check(chatKey, settings, nowMs = 11_000L)) shouldBe a[Skip]
+    run(tracker.breakSilence(chatKey))
+    run(tracker.check(chatKey, settings, nowMs = 11_500L)) shouldBe Engage
+  }
+}

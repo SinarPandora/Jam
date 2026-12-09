@@ -16,7 +16,6 @@ import scala.jdk.CollectionConverters.*
 case class JamConfig
 (
   name: String,
-  responseFrequency: Int,
   balderdash: List[String],
   forMaster: ForMaster,
   randomAIReply: RandomAIReply,
@@ -65,7 +64,6 @@ object JamConfig extends Reloadable {
 
     this._config = Option(new JamConfig(
       name = config.getStringOrElse("character.name", "果酱"),
-      responseFrequency = config.getIntOrElse("character.response_frequency", 100),
       balderdash = config.getStringListOrElse("character.balderdash", List("睡着了……")),
       forMaster = ForMaster(
         masterList = config.getLongList("character.for_master.master_list").asScala.map(_.toLong).toList,

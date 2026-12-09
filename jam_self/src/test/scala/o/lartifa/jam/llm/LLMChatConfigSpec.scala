@@ -42,6 +42,9 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDetail shouldBe "low"
     cfg.replyGate.cooldownMs shouldBe 8000L
     cfg.replyGate.maxRepliesPerMin shouldBe 4
+    cfg.replyGate.topicShiftQuietMessages shouldBe 3
+    cfg.replyGate.topicShiftQuietMs shouldBe 45_000L
+    cfg.replyFrequency shouldBe 100
     cfg.autoDream shouldBe true
     cfg.dreamDayBoundaryHour shouldBe 2
     cfg.dreamDayBoundaryZone shouldBe "Asia/Shanghai"
@@ -107,6 +110,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
         |    max_light_lines = 1
         |    light_reply_max_chars = 24
         |    quote_reply_when_interleaved = false
+        |    response_frequency = 45
         |  }
         |  style {
         |    use_expression = false
@@ -137,7 +141,12 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
         |      recap_max_prompt_chars = 2000
         |      recap_max_tokens = 400
         |      recap_max_chars = 500
-        |      gate { cooldown_ms = 9000, max_replies_per_min = 5 }
+        |      gate {
+        cooldown_ms = 9000
+        max_replies_per_min = 5
+        topic_shift_quiet_messages = 2
+        topic_shift_quiet_ms = 30000
+      }
         |      social {
         |        enabled = true
         |        max_prompt_chars = 420
@@ -250,6 +259,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.maxLightLines shouldBe 1
     cfg.lightReplyMaxChars shouldBe 24
     cfg.quoteReplyWhenInterleaved shouldBe false
+    cfg.replyFrequency shouldBe 45
 
     cfg.useExpression shouldBe false
     cfg.expressionSampleSize shouldBe 5
@@ -278,6 +288,8 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.topicCard.recapMaxChars shouldBe 500
     cfg.replyGate.cooldownMs shouldBe 9000L
     cfg.replyGate.maxRepliesPerMin shouldBe 5
+    cfg.replyGate.topicShiftQuietMessages shouldBe 2
+    cfg.replyGate.topicShiftQuietMs shouldBe 30000L
     cfg.topicCard.social.enabled shouldBe true
     cfg.topicCard.social.maxPromptChars shouldBe 420
     cfg.topicCard.social.maxMentionedPeople shouldBe 2

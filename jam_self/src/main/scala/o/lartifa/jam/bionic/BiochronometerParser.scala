@@ -97,7 +97,8 @@ object BiochronometerParser extends Parser {
     need(end >= 0 && end <= 23, "结束时间范围应为 0 - 23")
     need(end > start, "结束时间必须大于起始时间")
     ChangeRespFrequency(100).setUp(s"0 0 $start * * ? ")
-    ChangeRespFrequency(JamConfig.config.responseFrequency).setUp(s"0 0 $end * * ? ")
+    val baseFreq = Try(o.lartifa.jam.llm.LLMChatConfig.config.replyFrequency).getOrElse(100)
+    ChangeRespFrequency(baseFreq).setUp(s"0 0 $end * * ? ")
     pair
   } recoverWith { err =>
     val thr = ParseFailException("'活跃时间模式'设置有误，" + err.getMessage + s"，错误的时间段为：$pair")

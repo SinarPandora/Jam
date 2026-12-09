@@ -1,10 +1,12 @@
 package o.lartifa.jam.llm.memory.topic_card
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.llm.gate.{TopicShiftSilence, TopicShiftSilenceLogic}
 import o.lartifa.jam.llm.memory.net_sense.{NetSenseFastDetector, NetSenseMemoryService, NetSensePromptFormatter}
-import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter}
+import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter, PreferenceStance}
 import o.lartifa.jam.llm.memory.social.{
   SocialFastDetector,
   SocialMemoryService,
@@ -36,6 +38,7 @@ final class TopicCardMemoryEngine(
   socialPool: SocialMemoryPool = SocialMemoryPool.shared,
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
+  topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
 ) extends MemoryEngine {
 
   private val chatLocks: ConcurrentHashMap[String, Semaphore] = new ConcurrentHashMap()
@@ -154,9 +157,25 @@ final class TopicCardMemoryEngine(
         .map(_.trim)
         .filter(_.nonEmpty)
         .mkString("\n")
-    val cLine = Option(preference.buildJudgeHint(prefQuery, snap.flatMap(_.embedding)))
+    val prefMatches = preference.matchForText(prefQuery, snap.flatMap(_.embedding), limit = 1)
+    val cLine = Option(PreferencePromptFormatter.formatJudgeHint(prefMatches))
       .map(_.trim)
       .filter(_.nonEmpty)
+    val interestGateLine: Option[String] = {
+      val topStance = prefMatches.headOption.map(_.stance)
+      val lowHeatUnjoined = snap.forall(st => st.messageCount < 3 && !st.botParticipated)
+      topStance match {
+        case Some(PreferenceStance.Bored) =>
+          Some("对当前话题无感，没点名或特别合适的话不要硬插。")
+        case None if s.preference.enabled && lowHeatUnjoined =>
+          Some("当前话题不在你偏好的范围里，热度也还没起来，没叫到你优先不回。")
+        case None if s.preference.enabled && snap.exists(_.messageCount < 6) =>
+          Some("当前话题没命中你的偏好，不是特别好接就别硬凑。")
+        case None if !s.preference.enabled && snap.isDefined && lowHeatUnjoined =>
+          Some("刚才刚起话头且你还没插过话，没叫到你优先不回。")
+        case _ => None
+      }
+    }
     val bEffect: Task[Option[String]] =
       if (!s.social.enabled || event.senderId <= 0) ZIO.succeed(None)
       else
@@ -173,13 +192,17 @@ final class TopicCardMemoryEngine(
         val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
           .map(_.trim)
           .filter(_.nonEmpty)
-        Seq(aLine, bLine, cLine, stall).flatten.map(_.trim).filter(_.nonEmpty).mkString("\n")
+        Seq(aLine, bLine, cLine, interestGateLine, stall)
+          .flatten
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .mkString("\n")
       }
       .catchAll { _ =>
         val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
           .map(_.trim)
           .filter(_.nonEmpty)
-        ZIO.succeed(Seq(aLine, cLine, stall).flatten.mkString("\n"))
+        ZIO.succeed(Seq(aLine, cLine, interestGateLine, stall).flatten.mkString("\n"))
       }
   }
 
@@ -251,7 +274,11 @@ final class TopicCardMemoryEngine(
     }
   }
 
-  private[topic_card] def flushBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = {
+  private[topic_card] def flushBatch(
+    chat: ChatInfo,
+    lines: List[IncomingLine],
+    armTopicSilence: Boolean = true,
+  ): Task[Unit] = {
     val usable = lines.filter(l => TopicCardBuffer.isSubstantive(l.text))
     if (usable.isEmpty) ZIO.unit
     else {
@@ -268,7 +295,7 @@ final class TopicCardMemoryEngine(
                 ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
               }
             actions <- reflectActions(usable, open, t)
-            _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t))
+            _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t, armTopicSilence))
           } yield ()
         }
       val socialAsync =
@@ -296,7 +323,7 @@ final class TopicCardMemoryEngine(
       if (lines.isEmpty) ZIO.unit
       else
         for {
-          fiber <- flushBatch(chat, lines)
+          fiber <- flushBatch(chat, lines, armTopicSilence = false)
             .catchAll(err => ZIO.succeed(logDebug(s"topic_card 开口前冲刷失败：${err.getMessage}")))
             .forkDaemon
           _ <- fiber.await.timeout(Duration.fromMillis(math.max(0L, timeoutMs))).unit
@@ -348,12 +375,14 @@ final class TopicCardMemoryEngine(
     open: Seq[ChatTopicCardRecord],
     action: TopicCardAction,
     t: Long,
+    armTopicSilence: Boolean,
   ): Task[Unit] = {
     val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), ZoneId.systemDefault())
     val firstMsg = batch.map(_.messageId).filter(_ > 0).minOption.getOrElse(0L)
     val lastMsg = batch.map(_.messageId).filter(_ > 0).maxOption.getOrElse(0L)
     action match {
       case TopicCardAction.CreateCard(title, summary, participants, messageCount) =>
+        val botInvolved = batch.exists(_.isBot)
         for {
           embPair <- embedTextWithVector(s"$title\n$summary")
           (embLit, embVec) = embPair
@@ -380,10 +409,18 @@ final class TopicCardMemoryEngine(
                 messageCount = messageCount,
                 lastActiveAtMs = t,
                 embedding = embVec,
-                botParticipated = batch.exists(_.isBot),
+                botParticipated = botInvolved,
               ),
             )
           }
+          _ <-
+            if (
+              armTopicSilence &&
+              !botInvolved &&
+              chat.chatType == MessageType.GROUP &&
+              TopicShiftSilenceLogic.isEnabled(cfg().replyGate)
+            ) topicShiftSilence.arm(chat.serialize, title, t)
+            else ZIO.unit
         } yield ()
       case TopicCardAction.UpdateCard(id, title, summary, participants, messageCountDelta) =>
         val old = open.find(_.id == id)

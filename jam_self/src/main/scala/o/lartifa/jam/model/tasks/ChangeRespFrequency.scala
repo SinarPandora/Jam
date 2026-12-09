@@ -2,22 +2,29 @@ package o.lartifa.jam.model.tasks
 
 import o.lartifa.jam.common.config.{JamConfig, SystemConfig}
 import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.cool.qq.listener.QMessageListener
+import o.lartifa.jam.llm.LLMReplyFrequency
 import zio.{Task, ZIO}
 
+import scala.util.Try
+
 /**
- * 调整回复频率
+ * 调整大模型主动闲聊回复频率
  *
  * Author: sinar
  * 2020/1/23 14:26
  */
-class ChangeRespFrequency(val freq: Int) extends JamCronTask(name = "回复频率变更") {
+class ChangeRespFrequency(
+  val freq: Int,
+  notifyMaster: String => Unit = msg => MasterUtil.notifyMaster(msg),
+) extends JamCronTask(name = "回复频率变更") {
+  private def botName: String = Try(JamConfig.config.name).getOrElse("果酱")
+
   override def run(): Task[Unit] = ZIO.attempt {
-    QMessageListener.adjustFrequency(freq)
+    LLMReplyFrequency.setOverride(freq)
     if (SystemConfig.debugMode) {
-      MasterUtil.notifyMaster(s"${JamConfig.config.name}的回复频已变更为：$freq%")
+      notifyMaster(s"${botName}的闲聊回复频率已变更为：$freq%")
     }
-  } *> ZIO.logInfo(s"${JamConfig.config.name}的回复频率已变更为：$freq%")
+  } *> ZIO.logInfo(s"${botName}的闲聊回复频率已变更为：$freq%")
 }
 
 object ChangeRespFrequency {

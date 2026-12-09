@@ -5,7 +5,7 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{ReplyGate, TopicCardReplyGate}
+import o.lartifa.jam.llm.gate.{ReplyGate, TopicCardReplyGate, TopicShiftSilence}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
 import java.time.LocalDateTime
@@ -61,6 +61,9 @@ class ChatFallbackService(
     Seq[MessageRecord],
   ) => Task[Map[String, LineAction]] = ChatFallbackService.DefaultReplyLinesJudge,
   visionEnabled: () => Boolean = () => LLMVisionGate.isEnabled,
+  topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
+  effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
+  nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
 ) {
   private def logDebug(msg: => String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
@@ -92,6 +95,9 @@ class ChatFallbackService(
     asideHint = asideHint,
     usesDefaultReplyJudge = replyJudge eq ChatFallbackService.DefaultReplyJudge,
     usesDefaultReplyLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge,
+    topicShiftSilence = topicShiftSilence,
+    effectiveFrequency = effectiveFrequency,
+    nextPercent = nextPercent,
   )
 
   /**
@@ -177,6 +183,7 @@ class ChatFallbackService(
               observe *>
                 coordinator.noteHuman(chat.serialize) *>
                 replyGate().noteHumanMessage(chat) *>
+                topicShiftSilence.noteHumanMessage(chat.serialize) *>
                 bursts.cancelOthersInChat(chat.serialize, event.senderId) *>
                 (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
                  else ZIO.succeed(false)).flatMap {
@@ -863,6 +870,7 @@ class ChatFallbackService(
                       }
                       .unit *>
                     replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                    topicShiftSilence.breakSilence(chatKey) *>
                     ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
                     ZIO.succeed(logDebug(s"群复读已跟：${text.take(40)}"))
               }
@@ -1090,6 +1098,7 @@ class ChatFallbackService(
             else
               FocusCoplan.deliver(actions, event) *>
                 replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                topicShiftSilence.breakSilence(chat.serialize) *>
                 (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize))
                  else ZIO.unit)
           }
@@ -1660,6 +1669,7 @@ class ChatFallbackService(
             ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
               (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), primarySender) *>
+              topicShiftSilence.breakSilence(chat.serialize) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
@@ -1779,6 +1789,7 @@ class ChatFallbackService(
             ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
               (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+              topicShiftSilence.breakSilence(chat.serialize) *>
               (if (markLull) replyGate().markLullSpoken(chat) else ZIO.unit) *>
               engine
                 .observeAfterReply(event, justSaid, joined)
