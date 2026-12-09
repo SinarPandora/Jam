@@ -1,7 +1,7 @@
 package o.lartifa.jam.cool.qq.listener
 
 import cc.moecraft.logger.HyLogger
-import o.lartifa.jam.common.config.{JamConfig, PluginConfig}
+import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.util.{MasterUtil, TriBoolValue}
 import o.lartifa.jam.cool.qq.listener.BanList.isAllowed
 import o.lartifa.jam.cool.qq.listener.asking.Questioner
@@ -15,7 +15,6 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{JamContext, MessagePool}
 import zio.{Cause, Task, ZIO}
 
-import java.security.SecureRandom
 import scala.annotation.tailrec
 
 /**
@@ -31,8 +30,6 @@ object QMessageListener {
   private val messageRecorder: MessagePool = JamContext.messagePool
   private var preHandleTasks: List[PreHandleTask] = PreHandleTaskInitializer.tasks
   private var postHandleTasks: List[PostHandleTask] = PostHandleTaskInitializer.tasks
-
-  private var willResponse: () => Boolean = createFrequencyFunc(JamConfig.config.responseFrequency)
 
   /**
    * 监听消息（ZIO 管道）
@@ -75,13 +72,10 @@ object QMessageListener {
   }
 
   def processMessage(eventMessage: ChatMessage): Task[Unit] =
-    if (!willResponse()) ZIO.unit
-    else {
-      preHandleMessage(eventMessage).flatMap {
-        case true =>
-          SSDLRuleRunner.executeIfFound(eventMessage).flatMap(ctx => postHandleMessage(eventMessage, ctx))
-        case false => ZIO.unit
-      }
+    preHandleMessage(eventMessage).flatMap {
+      case true =>
+        SSDLRuleRunner.executeIfFound(eventMessage).flatMap(ctx => postHandleMessage(eventMessage, ctx))
+      case false => ZIO.unit
     }
 
   def recordMessage(eventMessage: ChatMessage): Task[Boolean] =
@@ -129,27 +123,11 @@ object QMessageListener {
     }
   }
 
-  def adjustFrequency(frequency: Int): Unit = {
-    this.willResponse = createFrequencyFunc(frequency)
-  }
-
   def reloadPreHandleTasks(): Unit = {
     this.preHandleTasks = PreHandleTaskInitializer.tasks
   }
 
   def reloadPostHandleTasks(): Unit = {
     this.postHandleTasks = PostHandleTaskInitializer.tasks
-  }
-
-  private def createFrequencyFunc(frequency: Int): () => Boolean = {
-    if (frequency == 100) () => true
-    else {
-      val random = new SecureRandom()
-      () => {
-        val will = random.nextInt(100) < frequency
-        if (!will) logger.debug("受回复几率影响，消息被忽略")
-        will
-      }
-    }
   }
 }

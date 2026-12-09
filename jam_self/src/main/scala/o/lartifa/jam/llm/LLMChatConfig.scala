@@ -58,8 +58,8 @@ case class LLMChatConfig(
   replyJudgePrompt: String = ReplyJudge.DefaultPrompt,
   /** 同会话防抖毫秒；0 表示不等待但仍异步执行 */
   debounceMs: Int,
-  /** @deprecated 闲聊主路径已改用 ReplyGate；保留配置兼容，不再参与决策 */
-  replyFrequency: Int,
+  /** 大模型主动闲聊开口频率（0～100）；只影响普通/插话/冷场等 LLM 主动开口，不挡 @/叫名/私聊，也不影响 SXDL 脚本 */
+  replyFrequency: Int = 100,
   /** 消息含 @机器人 时跳过防抖与 ReplyGate */
   immediateOnAt: Boolean,
   /** 私聊跳过防抖与 ReplyGate */
@@ -316,18 +316,29 @@ object LLMChatConfig extends Reloadable {
     val root = DynamicConfigLoader.config
     _legacyEngineName = readLegacyEngineName(sub(root, "llm_chat"))
     _config = Some(fromRoot(root))
-    warnOnReload(_config.get)
+    LLMReplyFrequency.clearOverride()
+    warnOnReload(_config.get, root)
     PersonaFactsSync.scheduleAfterReload()
   }
 
-  /** 配置热加载后：遗留引擎名 / 空 embedding 打告警（logger 未就绪则跳过）。 */
-  private def warnOnReload(cfg: LLMChatConfig): Unit = {
+  /** 配置热加载后：遗留引擎名 / 旧全局频率 / 空 embedding 打告警（logger 未就绪则跳过）。 */
+  private def warnOnReload(cfg: LLMChatConfig, root: Config): Unit = {
     val factory = JamContext.loggerFactory.get()
     if (factory == null) return
     val logger = factory.getLogger(LLMChatConfig.getClass)
     _legacyEngineName.foreach { name =>
       logger.warning(
         s"memory.engine=$name 已退役，闲聊固定走话题卡；请删掉该配置项后发 !R",
+      )
+    }
+    val hasNewFreq =
+      root.hasPath("llm_chat.reply.response_frequency") ||
+        root.hasPath("llm_chat.response_frequency") ||
+        root.hasPath("llm_chat.reply.reply_frequency") ||
+        root.hasPath("llm_chat.reply_frequency")
+    if (root.hasPath("character.response_frequency") && !hasNewFreq) {
+      logger.warning(
+        "character.response_frequency 已迁入 llm_chat.reply.response_frequency，全局配置不再影响 SXDL 与 LLM；请迁移配置后发 !R",
       )
     }
     if (cfg.embeddingModel.isBlank) {
@@ -451,7 +462,7 @@ object LLMChatConfig extends Reloadable {
       immediateOnQuoteBot = reply.getBooleanOrElse("immediate_on_quote_bot", default = true),
       quoteReplyWhenInterleaved =
         reply.getBooleanOrElse("quote_reply_when_interleaved", default = true),
-      replyFrequency = 100,
+      replyFrequency = readReplyFrequency(conf, reply),
       useExpression = style.getBooleanOrElse("use_expression", default = true),
       expressionSampleSize = math.max(0, style.getIntOrElse("expression_sample_size", 3)),
       appendEmoji = style.getBooleanOrElse("append_emoji", default = false),
@@ -510,10 +521,24 @@ object LLMChatConfig extends Reloadable {
     )
   }
 
+  private def readReplyFrequency(conf: Config, reply: Config): Int = {
+    val raw =
+      if (reply.hasPath("response_frequency")) reply.getInt("response_frequency")
+      else if (conf.hasPath("response_frequency")) conf.getInt("response_frequency")
+      else if (reply.hasPath("reply_frequency")) reply.getInt("reply_frequency")
+      else if (conf.hasPath("reply_frequency")) conf.getInt("reply_frequency")
+      else 100
+    LLMReplyFrequency.clamp(raw)
+  }
+
   private def readGateSettings(g: Config, defaults: GateSettings): GateSettings =
     GateSettings(
       cooldownMs = math.max(0L, g.getLongOrElse("cooldown_ms", defaults.cooldownMs)),
       maxRepliesPerMin = math.max(1, g.getIntOrElse("max_replies_per_min", defaults.maxRepliesPerMin)),
+      topicShiftQuietMessages =
+        math.max(0, g.getIntOrElse("topic_shift_quiet_messages", defaults.topicShiftQuietMessages)),
+      topicShiftQuietMs =
+        math.max(0L, g.getLongOrElse("topic_shift_quiet_ms", defaults.topicShiftQuietMs)),
     )
 
   /**

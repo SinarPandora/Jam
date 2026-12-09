@@ -13,7 +13,7 @@ import org.scalatest.matchers.should.Matchers
 import zio.{Runtime, Task, Unsafe, ZIO}
 
 import java.time.LocalDateTime
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
 
 /**
  * 刀 4：直接测 ReplyDecisionModule（假门禁/假裁判），不断开发送。
@@ -204,6 +204,11 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
     candidates: List[TopicLineGrouper.CandidateLine] = Nil,
     usesDefaultReplyJudge: Boolean = false,
     usesDefaultReplyLinesJudge: Boolean = false,
+    topicShiftSilence: o.lartifa.jam.llm.gate.TopicShiftSilence =
+      run(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
+    effectiveFrequency: Int => Int = identity,
+    nextPercent: () => Int = () => 0,
+    nowMs: () => Long = () => System.currentTimeMillis(),
   ): ReplyDecisionModule =
     new ReplyDecisionModule(
       replyGate = () => gate,
@@ -219,6 +224,10 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       asideHint = (_, _, _) => ZIO.succeed(""),
       usesDefaultReplyJudge = usesDefaultReplyJudge,
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
+      topicShiftSilence = topicShiftSilence,
+      effectiveFrequency = effectiveFrequency,
+      nextPercent = nextPercent,
+      nowMs = nowMs,
     )
 
   "decideImmediate" should "not request memory hint and rewrite Direct Skip to Single Short" in {
@@ -536,5 +545,101 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       case ReplyDecision.Single(Verdict.Short, false, "冷场开口", false) => succeed
       case other => fail(s"unexpected $other")
     }
+  }
+
+  "topicShiftSilence & replyFrequency" should "block normal/interjection without judging, release by time or count, and never block Direct" in {
+    val memory = new RecordingMemory
+    val silence = run(o.lartifa.jam.llm.gate.TopicShiftSilence.make)
+    val clock = new AtomicLong(1_000L)
+    val judgeCalls = new AtomicInteger(0)
+    val cfg = baseConfig.copy(
+      echoFollowEnabled = false,
+      replyFrequency = 40,
+      replyGate = o.lartifa.jam.llm.gate.GateSettings(
+        cooldownMs = 0L,
+        maxRepliesPerMin = 10,
+        topicShiftQuietMessages = 3,
+        topicShiftQuietMs = 30_000L,
+      ),
+    )
+    val event = groupMsg(20L, "新话头第一句", groupId = 9699L)
+    val chat = ChatInfo(event)
+    val module = makeModule(
+      cfg,
+      memory,
+      new RecordingGate(),
+      { (_, _, _, _, _) =>
+        judgeCalls.incrementAndGet()
+        ZIO.succeed(Verdict.Short)
+      },
+      replyLinesJudge = { (_, candidates, _, _, _) =>
+        judgeCalls.incrementAndGet()
+        ZIO.succeed(candidates.map(_.id -> LineAction.Light).toMap)
+      },
+      candidates = List(candidate("L1", "新话头第一句")),
+      topicShiftSilence = silence,
+      nextPercent = () => 60, // > 40 -> 频率不中
+      nowMs = () => clock.get(),
+    )
+
+    run(silence.arm(chat.serialize, "刚换的新话题", 1_000L))
+    run(silence.noteHumanMessage(chat.serialize))
+
+    // 换题静默期间：decideInterjection Skip 且保留窗口（markHandledUpToMsgId = None）
+    val duringSilence = run(
+      module.decideInterjection(event, chat, cfg, Vector.empty, skipGate = false),
+    )
+    duringSilence.decision shouldBe a[ReplyDecision.Skip]
+    duringSilence.markHandledUpToMsgId shouldBe None
+    judgeCalls.get() shouldBe 0
+    memory.judgeHintCalls.get() shouldBe 0
+
+    // 时间先到（31s > 30s）：解除换题静默，随后命中 replyFrequency (60 >= 40) 跳过并推进水位
+    clock.set(31_000L)
+    val freqSkipped = run(
+      module.decideInterjection(event, chat, cfg, Vector.empty, skipGate = false),
+    )
+    freqSkipped.decision shouldBe a[ReplyDecision.Skip]
+    freqSkipped.markHandledUpToMsgId shouldBe Some(20L)
+    judgeCalls.get() shouldBe 0
+    run(silence.current(chat.serialize)) shouldBe None
+
+    // Direct 立刻回：无视换题静默与 replyFrequency=0，且立刻破静默
+    val zeroFreqCfg = cfg.copy(replyFrequency = 0)
+    run(silence.arm(chat.serialize, "再次换题", 40_000L))
+    val immediateRes = run(
+      module.decideImmediate(
+        groupMsg(21L, "[CQ:at,qq=9] 看这儿", groupId = 9699L),
+        chat,
+        zeroFreqCfg,
+        "看这儿",
+        Set(21L),
+        ChatFallbackService.ImmediateKind.Direct,
+      ),
+    )
+    immediateRes shouldBe a[ReplyDecision.Single]
+    run(silence.current(chat.serialize)) shouldBe None
+
+    // NameOnly 裁判 Skip 时不破静默
+    run(silence.arm(chat.serialize, "第三次换题", 50_000L))
+    val nameOnlyModule = makeModule(
+      zeroFreqCfg,
+      memory,
+      new RecordingGate(),
+      (_, _, _, _, _) => ZIO.succeed(Verdict.Skip),
+      topicShiftSilence = silence,
+    )
+    val nameOnlySkip = run(
+      nameOnlyModule.decideImmediate(
+        groupMsg(22L, "艾尔菲斯怎么看", groupId = 9699L),
+        chat,
+        zeroFreqCfg,
+        "艾尔菲斯怎么看",
+        Set(22L),
+        ChatFallbackService.ImmediateKind.NameOnly,
+      ),
+    )
+    nameOnlySkip shouldBe a[ReplyDecision.Skip]
+    run(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("第三次换题")
   }
 }

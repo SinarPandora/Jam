@@ -46,7 +46,7 @@ object PreferenceStance {
       case Love    => s"你平时很喜欢「$t」，看到大家聊这个会更有兴致接话。"
       case Curious => s"你对「$t」有点好奇，话头合适可以搭一句。"
       case Dislike => s"你很讨厌「$t」，有人提这个你可能会吐槽或嫌弃两句。"
-      case Bored   => s"你对「$t」没什么兴趣，没叫到你的话大概率懒得接。"
+      case Bored   => s"你对「$t」没什么兴趣，没叫到你的话优先不回。"
     }
   }
 }
