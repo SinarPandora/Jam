@@ -163,16 +163,9 @@ final class TopicCardMemoryEngine(
       .filter(_.nonEmpty)
     val interestGateLine: Option[String] = {
       val topStance = prefMatches.headOption.map(_.stance)
-      val lowHeatUnjoined = snap.forall(st => st.messageCount < 3 && !st.botParticipated)
       topStance match {
         case Some(PreferenceStance.Bored) =>
           Some("对当前话题无感，没点名或特别合适的话不要硬插。")
-        case None if s.preference.enabled && lowHeatUnjoined =>
-          Some("当前话题不在你偏好的范围里，热度也还没起来，没叫到你优先不回。")
-        case None if s.preference.enabled && snap.exists(_.messageCount < 6) =>
-          Some("当前话题没命中你的偏好，不是特别好接就别硬凑。")
-        case None if !s.preference.enabled && snap.isDefined && lowHeatUnjoined =>
-          Some("刚才刚起话头且你还没插过话，没叫到你优先不回。")
         case _ => None
       }
     }
@@ -413,14 +406,20 @@ final class TopicCardMemoryEngine(
               ),
             )
           }
-          _ <-
+          _ <- {
+            val hadRecentActiveCard = open.exists { c =>
+              t - c.lastActiveAt.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli <= 120_000L
+            }
             if (
               armTopicSilence &&
               !botInvolved &&
+              messageCount >= 2 &&
+              !hadRecentActiveCard &&
               chat.chatType == MessageType.GROUP &&
               TopicShiftSilenceLogic.isEnabled(cfg().replyGate)
             ) topicShiftSilence.arm(chat.serialize, title, t)
             else ZIO.unit
+          }
         } yield ()
       case TopicCardAction.UpdateCard(id, title, summary, participants, messageCountDelta) =>
         val old = open.find(_.id == id)

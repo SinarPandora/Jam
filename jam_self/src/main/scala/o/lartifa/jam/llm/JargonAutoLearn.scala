@@ -30,24 +30,35 @@ object JargonAutoLearn {
   private val ConversationalPrefixes = List(
     "我觉得", "我感觉", "我以为", "我记得", "我认为", "我的", "你的", "他的", "她的",
     "这个", "那个", "这种", "那种", "这些", "那些", "其实", "反正", "那最",
+    "如果", "要是", "虽然", "因为", "所以", "只要", "除非", "别人", "没有", "然后",
+    "我这边", "你那边", "工作", "不利于",
   )
 
   private val ConversationalSuffixes = List(
     "其实", "反正", "本来", "主要", "应该", "可能", "大概", "好像", "感觉", "觉得",
+    "我", "你", "他", "她", "它", "也", "不",
   )
+
+  private val EmotionalEndings = Set('！', '!', '？', '?', '～', '~')
 
   private def isConversationalFragment(term: String, op: String, meaning: String): Boolean = {
     val lower = term.toLowerCase
     val singleAscii = term.length == 1 && term.head <= 127
-    val tooLong = op == "就是" && term.length > 12
+    val tooLong = op == "就是" && term.length > 8
+    val hasMentionOrSpaceOnJiuShi =
+      term.contains('@') || (op == "就是" && term.exists(_.isWhitespace))
     val stopHit = StopTerms.contains(lower) ||
       ConversationalPrefixes.exists(term.startsWith) ||
       ConversationalSuffixes.exists(term.endsWith) ||
       (term.length >= 4 && term.endsWith("的"))
     val brokenMeaning =
       meaning.lastOption.exists(DanglingOpenBrackets.contains) ||
+        meaning.lastOption.exists(EmotionalEndings.contains) ||
+        meaning.contains("【】") ||
+        meaning.contains("（）") ||
+        meaning.contains("()") ||
         (op == "就是" && meaning.exists(MultiClauseSeparators.contains))
-    singleAscii || tooLong || stopHit || brokenMeaning
+    singleAscii || tooLong || hasMentionOrSpaceOnJiuShi || stopHit || brokenMeaning
   }
 
   def extract(text: String): Option[Learned] = {

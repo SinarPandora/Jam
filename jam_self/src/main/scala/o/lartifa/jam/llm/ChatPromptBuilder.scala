@@ -23,6 +23,7 @@ object ChatPromptBuilder {
       |- 没在对话行或附图归属里看到某人发出该图/该梗，就不要说是谁发的
       |- 对话行与 @ 后的名字是常用称呼；群名片长什么样不等于对方是谁，不要从长名片里截词乱认人
       |- 被 @、叫到名字或私聊时：必须先回触发人这一句，不要跳去评旁边别人的图或话
+      |- 遇到群玩法机制、概率或具体数字记不清时，用自己口吻打趣糊弄过去，不要说「系统没装模块」「我只是AI」这类出戏的话
       |- 前面几轮你已经回答过的问题，不要再回头补答或换个说法重答；只接当前说话人刚说的这件事
       |- 不要 markdown，不要列表，不要前后缀说明
       |- 不要重复你刚刚说过的那一句
@@ -249,10 +250,18 @@ object ChatPromptBuilder {
     val who = prep.currentSpeaker
     val hasDialoguePhoto =
       lines.exists(_.contains("[图片")) || justSaid.contains("[图片")
+    val hasDialogueSticker =
+      lines.exists(_.contains("[表情]")) || justSaid.contains("[表情]")
     val imageAttributionHardRule =
-      if (vision || hasDialoguePhoto)
-        "\n- 没在对话行或附图归属里看到某人发出该图，就不要说是谁发的；当前说话人和发图人不是同一人时，不要把别人的图说成当前说话人发的"
-      else ""
+      if (vision || hasDialoguePhoto) {
+        val noVisionNote =
+          if (!vision && hasDialoguePhoto)
+            "\n- 对话里出现的「[图片…]」这次没有把原图送给你看；不要说「图加载不出来」「啥图啊」「看不到图」，顺着对方文字接话即可"
+          else ""
+        s"\n- 没在对话行或附图归属里看到某人发出该图，就不要说是谁发的；当前说话人和发图人不是同一人时，不要把别人的图说成当前说话人发的$noVisionNote"
+      } else if (hasDialogueSticker) {
+        "\n- 对话里的「[表情]」只是动画表情占位，不是发不出来的图片；不要说「啥图啊」「图加载不出来」「看不到图」，顺着对方文字接话即可"
+      } else ""
     val system =
       s"""$persona
          |$noteBlock$eventBlock$factsBlock$preferenceBlock$exprBlock$jargonBlock$focusBlock$refBlock

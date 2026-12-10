@@ -427,5 +427,23 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should include("对：[图片#1（对发的）]")
     built.system should include("当前说话人和发图人不是同一人时，不要把别人的图说成当前说话人发的")
     built.system should include("没在对话行或附图归属里看到某人发出该图，就不要说是谁发的")
+    built.system should include("图加载不出来")
+  }
+
+  it should "instruct not to claim image load failure when only sticker placeholders exist" in {
+    val hist = Seq(
+      record(1L, 10001L, "[CQ:image,summary=[动画表情],sub_type=1,url=https://x/s.jpg]想救九姐姐", senderName = "习子"),
+    )
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = hist,
+      current = current("为什么不能救人啊"),
+      botSelfId = 90001L,
+      vision = false,
+      redactHistoryImages = true,
+    )
+    built.user should include("习子：[表情]想救九姐姐")
+    built.system should include("动画表情占位")
+    built.system should include("图加载不出来")
   }
 }
