@@ -27,6 +27,7 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 import java.time.format.DateTimeFormatter
@@ -536,6 +537,6 @@ object LLMMasterCommands {
            |表达：${if (c.useExpression) "开" else "关"}
            |表情附带：${if (c.appendEmoji) "开" else "关"}
            |Focus 组：${c.focusGroups.size} / 共规划：${if (c.focusCoplan) "开" else "关"}""".stripMargin
-      }.catchAll(_ => ZIO.succeed("闲聊配置还没加载好"))
+      }.orLogDefault("闲聊状态读取失败", "闲聊配置还没加载好")
   }
 }
