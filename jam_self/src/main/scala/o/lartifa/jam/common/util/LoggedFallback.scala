@@ -1,6 +1,5 @@
 package o.lartifa.jam.common.util
 
-import o.lartifa.jam.pool.JamContext
 import zio.{URIO, ZIO}
 
 /**
@@ -10,16 +9,11 @@ import zio.{URIO, ZIO}
  */
 object LoggedFallback {
 
-  private def warnHy(message: String): Unit =
-    try
-      Option(JamContext.loggerFactory.get()).foreach(_.getLogger(LoggedFallback.getClass).warning(message))
-    catch { case _: Throwable => () }
-
   extension [R, E, A](effect: ZIO[R, E, A]) {
     def orLogDefault(scene: String, default: => A): URIO[R, A] =
       effect.catchAllCause { cause =>
         val message = s"$scene：${cause.prettyPrint.take(800)}"
-        ZIO.succeed(warnHy(message)) *> ZIO.logWarning(message).as(default)
+        ZIO.logWarning(message).as(default)
       }
   }
 }

@@ -1,6 +1,7 @@
 package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.{
   LLMChatConfig,
   LLMChatSessionGate,
@@ -27,7 +28,6 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 import java.time.format.DateTimeFormatter
@@ -38,8 +38,7 @@ import scala.util.matching.Regex
  */
 object LLMMasterCommands {
 
-  private val DueFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
-  private val TopicTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
+  private val TimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm")
   private val AtOrQQ: Regex = """(?:\[CQ:at,(?:[^\[\]]*?,)?qq=)?(\d+)(?:,[^\]]*)?\]?""".r
 
   def commands: List[MasterEverywhereCommand] = List(
@@ -159,7 +158,7 @@ object LLMMasterCommands {
               val short =
                 if (summary.length > 60) summary.take(60) + "…"
                 else summary
-              s"#${r.id} [${r.lastActiveAt.format(TopicTimeFmt)}] ${r.title}（${r.messageCount}句）：$short"
+              s"#${r.id} [${r.lastActiveAt.format(TimeFmt)}] ${r.title}（${r.messageCount}句）：$short"
             }
             .mkString("\n")
       }
@@ -502,7 +501,7 @@ object LLMMasterCommands {
         if (rows.isEmpty) "当前会话没有待办提醒"
         else
           rows
-            .map(r => s"#${r.id} ${r.dueAt.format(DueFmt)} ${r.message}")
+            .map(r => s"#${r.id} ${r.dueAt.format(TimeFmt)} ${r.message}")
             .mkString("\n")
       }
     }

@@ -199,7 +199,10 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
         _ <- ZIO.sleep(Duration.fromMillis(20))
         _ <- ZIO.succeed(history.add(m2))
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(102L, "周末去爬山吗", 22L, groupId, out, timeSeconds = (now + 20L) / 1000L))
-        _ <- TestSupport.awaitUntil(sent.size() >= 2 && judgeCalls.get() >= 1, timeoutMs = 12000L)
+        _ <- TestSupport.awaitUntil(
+          sent.size() >= 2 && judgeCalls.get() >= 1 && spokeCount.get() >= 1,
+          timeoutMs = 12000L,
+        )
       } yield ()
     }
 
@@ -256,7 +259,7 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
     TestSupport.runZio {
       for {
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(889L, "[CQ:reply,id=888] 真掉线了吗", 11L, groupId, out, timeSeconds = System.currentTimeMillis() / 1000L))
-        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 1000L)
+        _ <- TestSupport.awaitUntil(sent.size() >= 1 && spokeCount.get() >= 1, timeoutMs = 1000L)
       } yield ()
     }
     val elapsed = System.currentTimeMillis() - start

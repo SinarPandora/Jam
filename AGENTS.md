@@ -10,6 +10,8 @@
 
 ## 通用经验（重试后成功）
 
+能用程序拦住的几条，由 `o.lartifa.jam.sourcecheck.LessonScanSpec` 检查（CI 跑 `sbt testFull`）。
+
 - Scala 3.9：Slick 生成的 `Row.tupled` 不存在 → 改成 `Row.apply.tupled`。`Future.sequence` 若整段表达式被期待成 `Unit`，集合类型会推失败 → 调用后补 `()`。sbt 2 里返回 `File` 或碰 Zinc/Flyway classpath 的任务用 `Def.uncached`，`installDist` 仍写到 `jam_self/target/install`
 - Scala 3 字符串插值后紧跟中文：❌ `$when下面是` 报 Not found → ✅ `${when}下面是`
 - Scala 3.9 + `zio-blocks-next-*`：❌ 仍用 ThisBuild `-source:3.0-migration` 且不加 `-experimental` → `given`/`derives` 与 `@experimental` 引用失败 → ✅ 新模块去掉 migration、加 `-experimental`；依赖该模块的 `jam_self` 同样加 `-experimental`

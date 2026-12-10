@@ -33,7 +33,7 @@ object LegacyStackFreeze {
   val SlickOutsideBaseline: Int = 0
 
   /** 产品代码里使用 HyLogger 的文件数。 */
-  val HyLoggerBaseline: Int = 53
+  val HyLoggerBaseline: Int = 50
 
   /**
    * 允许继续出现 `slick.` 的文件。
@@ -83,9 +83,6 @@ object LegacyStackFreeze {
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala",
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatSessionGate.scala",
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMDreamService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMThinkGate.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMVisionGate.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMWebSearchGate.scala",
     "jam_self/src/main/scala/o/lartifa/jam/llm/PersonaFactsSync.scala",
     "jam_self/src/main/scala/o/lartifa/jam/llm/memory/net_sense/NetSenseMemoryService.scala",
     "jam_self/src/main/scala/o/lartifa/jam/llm/memory/preference/PreferenceMemoryService.scala",

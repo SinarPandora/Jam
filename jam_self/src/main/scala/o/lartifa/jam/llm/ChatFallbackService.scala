@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
@@ -19,7 +20,6 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Duration, Task, ZIO}
 
 /**
@@ -1817,7 +1817,6 @@ class ChatFallbackService(
       }
     loop(parts, 0, Nil)
   }
-
 
   private[llm] def loadPersonaFacts(
     queryText: String,

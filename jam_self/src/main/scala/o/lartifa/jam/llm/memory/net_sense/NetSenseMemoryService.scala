@@ -1,11 +1,11 @@
 package o.lartifa.jam.llm.memory.net_sense
 
 import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord, NetSenseTermRecord}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{ChatPromptBuilder, LLMChatConfig, LLMChatSessionGate, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, NetSensePool}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}

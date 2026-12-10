@@ -1,11 +1,11 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import o.lartifa.jam.pool.JamContext
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**

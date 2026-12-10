@@ -1,10 +1,10 @@
 package o.lartifa.jam.cool.qq.command
 
 import o.lartifa.jam.cool.qq.command.base.{PublicCommandResult, PublicEverywhereCommand}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.{ChatFallbackService, LLMChatConfig, LLMChatSessionGate}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**

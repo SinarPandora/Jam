@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.onebot.cq.ReplyExpand
@@ -8,7 +9,6 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.JamContext
 import org.json4s.jackson.JsonMethods.parse as parseJson
 import org.json4s.{JArray, JBool, JObject, JString, JValue}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**

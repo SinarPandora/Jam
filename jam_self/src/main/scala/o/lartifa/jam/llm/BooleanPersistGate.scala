@@ -14,12 +14,9 @@ final class BooleanPersistGate(val persistKey: String, logLabel: String) {
   def load(): Task[Unit] =
     JamContext.variablePool
       .getOrElseUpdate(persistKey, "false")
-      .map { raw =>
+      .flatMap { raw =>
         enabled = BooleanPersistGate.parsePersisted(raw)
-        JamContext.loggerFactory
-          .get()
-          .system
-          .log(s"${logLabel}：${if (enabled) "开" else "关"}")
+        ZIO.logInfo(s"${logLabel}：${if (enabled) "开" else "关"}")
       }
 
   def isEnabled: Boolean = enabled

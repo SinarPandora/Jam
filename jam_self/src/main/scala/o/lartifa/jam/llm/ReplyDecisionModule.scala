@@ -1,13 +1,13 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip as GateSkip, TopicShiftSilence}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -425,16 +425,7 @@ final class ReplyDecisionModule(
     turnText: String,
     extraHint: String,
   ): Task[String] =
-    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val baseSilence =
-        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      memoryEngine()
-        .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-        .orLogDefault("静默提示读取记忆失败", "")
-        .map { memoryHint =>
-          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        }
-    }
+    composeSilence(event, chat, turnText, extraHint, attachMemoryHint = true, "静默提示读取记忆失败")
 
   private def judgeCandidateLines(
     event: ChatMessage,
@@ -473,20 +464,27 @@ final class ReplyDecisionModule(
     extraHint: String,
     attachMemoryHint: Boolean,
   ): Task[Verdict] =
+    composeSilence(event, chat, turnText, extraHint, attachMemoryHint, "回复判决读取记忆提示失败")
+      .flatMap(silence => replyJudge(event, lull, silence, turnText, excludeIds))
+
+  private def composeSilence(
+    event: ChatMessage,
+    chat: ChatInfo,
+    turnText: String,
+    extraHint: String,
+    attachMemoryHint: Boolean,
+    memoryFailScene: String,
+  ): Task[String] =
     replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val baseSilence =
+      val base =
         Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      val hintEffect: Task[String] =
+      val hint =
         if (!attachMemoryHint) ZIO.succeed("")
         else
           memoryEngine()
             .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-            .orLogDefault("回复判决读取记忆提示失败", "")
-      hintEffect.flatMap { memoryHint =>
-        val silence =
-          Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        replyJudge(event, lull, silence, turnText, excludeIds)
-      }
+            .orLogDefault(memoryFailScene, "")
+      hint.map(m => Seq(base, m).map(_.trim).filter(_.nonEmpty).mkString("\n"))
     }
 
   private def useDeepThink(

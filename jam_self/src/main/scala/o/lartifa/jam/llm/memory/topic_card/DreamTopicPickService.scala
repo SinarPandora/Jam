@@ -1,13 +1,13 @@
 package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Curious, Love}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, MessagePool}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 import java.time.{LocalDateTime, ZonedDateTime}
