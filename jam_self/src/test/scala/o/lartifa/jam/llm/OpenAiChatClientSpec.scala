@@ -179,7 +179,7 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
       thinking = false,
       reflectModel = "deepseek-flash",
       reflectThinking = false,
-      reflectReasoningEffort = "high",
+      reflectReasoningEffort = "low",
       reflectMaxTokens = 2048,
     )
     val json = org.json4s.jackson.JsonMethods.compact(
@@ -197,10 +197,51 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     )
     json should include("\"model\":\"deepseek-flash\"")
     json should include("\"thinking\":{\"type\":\"enabled\"}")
+    // 例行 reflect 可配 low；deepThink 仍固定 high
     json should include("\"reasoning_effort\":\"high\"")
     json should include("\"max_tokens\":2048")
     json should include("image_url")
     json should not include "\"temperature\""
+  }
+
+  it should "keep routine reflect on configured low effort while deepThink and dream stay high" in {
+    val cfg = clientCfg.copy(
+      baseUrl = "https://api.deepseek.com/v1",
+      model = "deepseek-flash",
+      reflectThinking = true,
+      reflectReasoningEffort = "low",
+    )
+    val reflectJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 128, webSearch = false, reflect = true),
+      ),
+    )
+    reflectJson should include("\"thinking\":{\"type\":\"enabled\"}")
+    reflectJson should include("\"reasoning_effort\":\"low\"")
+
+    val deepJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(cfg, "sys", "usr", 128, webSearch = false, deepThink = true),
+      ),
+    )
+    deepJson should include("\"thinking\":{\"type\":\"enabled\"}")
+    deepJson should include("\"reasoning_effort\":\"high\"")
+
+    val dreamJson = org.json4s.jackson.JsonMethods.compact(
+      org.json4s.jackson.JsonMethods.render(
+        client.buildPayload(
+          cfg,
+          "sys",
+          "usr",
+          128,
+          webSearch = false,
+          reflect = true,
+          reasoningEffortOverride = Some("high"),
+        ),
+      ),
+    )
+    dreamJson should include("\"thinking\":{\"type\":\"enabled\"}")
+    dreamJson should include("\"reasoning_effort\":\"high\"")
   }
 
   "OpenAiChatClient.buildAttributedPayload" should "interleave per-image speaker text labels right before each image_url" in {

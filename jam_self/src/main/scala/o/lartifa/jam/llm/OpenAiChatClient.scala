@@ -47,8 +47,19 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       deepThink = deepThink,
       callKind = "",
       hasImages = images.nonEmpty,
-    ) { (c, tokens) =>
-      buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)
+    ) { (c, tokens, effortOverride) =>
+      buildPayload(
+        c,
+        system,
+        user,
+        tokens,
+        webSearch,
+        images,
+        imageDetail,
+        reflect,
+        deepThink,
+        reasoningEffortOverride = effortOverride,
+      )
     }
 
   /**
@@ -85,8 +96,19 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
         deepThink = deepThink,
         callKind = callKind,
         hasImages = images.nonEmpty,
-      ) { (c, tokens) =>
-        buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)
+      ) { (c, tokens, effortOverride) =>
+        buildPayload(
+          c,
+          system,
+          user,
+          tokens,
+          webSearch,
+          images,
+          imageDetail,
+          reflect,
+          deepThink,
+          reasoningEffortOverride = effortOverride,
+        )
       }
 
   /**
@@ -123,7 +145,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
         deepThink = deepThink,
         callKind = "",
         hasImages = images.nonEmpty,
-      ) { (c, tokens) =>
+      ) { (c, tokens, effortOverride) =>
         buildAttributedPayload(
           c,
           system,
@@ -134,6 +156,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
           imageDetail,
           reflect,
           deepThink,
+          reasoningEffortOverride = effortOverride,
         )
       }
 
@@ -144,13 +167,14 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     deepThink: Boolean,
     callKind: String,
     hasImages: Boolean,
-  )(makePayload: (LLMChatConfig, Int) => JValue): Task[String] = {
+  )(makePayload: (LLMChatConfig, Int, Option[String]) => JValue): Task[String] = {
     val kind =
       resolveCallKind(callKind, reflect = reflect, deepThink = deepThink, webSearch = webSearch, hasImages = hasImages)
+    val effortOverride = reasoningEffortOverrideFor(kind, deepThink = deepThink)
     ZIO
       .attemptBlocking {
         val c = cfg()
-        val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
+        val ep = endpointFor(c, reflect = reflect, deepThink = deepThink, reasoningEffortOverride = effortOverride)
         if (ep.apiKey.isBlank) {
           val keyHint =
             if (reflect || deepThink) "llm_chat.reflect.api_key / chat.api_key"
@@ -163,7 +187,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
         val timeoutMs =
           if (webSearch) math.max(ep.timeoutMs, 45000)
           else ep.timeoutMs
-        val body = compact(render(makePayload(c, tokens)))
+        val body = compact(render(makePayload(c, tokens, effortOverride)))
         val resp = requests.post(
           s"${ep.baseUrl}/chat/completions",
           data = body,
@@ -200,6 +224,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     imageDetail: String = "low",
     reflect: Boolean = false,
     deepThink: Boolean = false,
+    reasoningEffortOverride: Option[String] = None,
   ): JValue =
     buildAttributedPayload(
       c = c,
@@ -211,6 +236,7 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       imageDetail = imageDetail,
       reflect = reflect,
       deepThink = deepThink,
+      reasoningEffortOverride = reasoningEffortOverride,
     )
 
   /** 组装带逐图前置归属说明的请求体：label 非空时在对应 image_url 前插入一条 text 段。 */
@@ -224,8 +250,15 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     imageDetail: String = "low",
     reflect: Boolean = false,
     deepThink: Boolean = false,
+    reasoningEffortOverride: Option[String] = None,
   ): JValue = {
-    val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
+    val ep =
+      endpointFor(
+        c,
+        reflect = reflect,
+        deepThink = deepThink,
+        reasoningEffortOverride = reasoningEffortOverride,
+      )
     val userContent: JValue =
       if (images.isEmpty) JString(user)
       else {
@@ -262,10 +295,30 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
         ("safety_check" -> ("level" -> "high"))
   }
 
-  private def endpointFor(c: LLMChatConfig, reflect: Boolean, deepThink: Boolean): LLMEndpoint =
-    if (deepThink) c.reflectEndpoint.copy(thinking = true)
-    else if (reflect) c.reflectEndpoint
+  /**
+   * deepThink / 梦境固定 high；其余例行 reflect 用配置（默认 low）。
+   * 不关 thinking，只压思考深度。
+   */
+  private def reasoningEffortOverrideFor(callKind: String, deepThink: Boolean): Option[String] =
+    if (deepThink || callKind == "dream") Some("high")
+    else None
+
+  private def endpointFor(
+    c: LLMChatConfig,
+    reflect: Boolean,
+    deepThink: Boolean,
+    reasoningEffortOverride: Option[String] = None,
+  ): LLMEndpoint = {
+    val overrideEffort = reasoningEffortOverride.map(_.trim).filter(_.nonEmpty)
+    if (deepThink)
+      c.reflectEndpoint.copy(thinking = true, reasoningEffort = overrideEffort.getOrElse("high"))
+    else if (reflect)
+      overrideEffort match {
+        case Some(effort) => c.reflectEndpoint.copy(reasoningEffort = effort)
+        case None         => c.reflectEndpoint
+      }
     else c.chatEndpoint
+  }
 
   private def applyThinkingParams(base: JObject, ep: LLMEndpoint): JObject = {
     val isDeepSeek =
