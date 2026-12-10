@@ -1,11 +1,9 @@
 package o.lartifa.jam.llm.memory.topic_card
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.LoggedFallback.*
-import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.database.MessageRecord
-import o.lartifa.jam.llm.gate.{TopicShiftSilence, TopicShiftSilenceLogic}
+import o.lartifa.jam.llm.gate.TopicShiftSilence
 import o.lartifa.jam.llm.memory.net_sense.{NetSenseFastDetector, NetSenseMemoryService, NetSensePromptFormatter}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter, PreferenceStance}
 import o.lartifa.jam.llm.memory.social.{
@@ -29,23 +27,23 @@ import java.util.concurrent.ConcurrentHashMap
  * 第三期同时编排 B 区社交与 C 区喜好；第四期挂 D 区网感近景与快车道。
  */
 final class TopicCardMemoryEngine(
-  pool: ChatTopicCardPool = ChatTopicCardPool.shared,
-  embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
-  chatClient: OpenAiChatClient = OpenAiChatClient.shared,
-  buffer: TopicCardBuffer = TopicCardBuffer.shared,
-  social: SocialMemoryService = SocialMemoryService.shared,
-  preference: PreferenceMemoryService = PreferenceMemoryService.shared,
-  netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
-  socialPool: SocialMemoryPool = SocialMemoryPool.shared,
-  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
-  nowMs: () => Long = () => System.currentTimeMillis(),
-  topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
-) extends MemoryEngine {
+  protected val pool: ChatTopicCardPool = ChatTopicCardPool.shared,
+  protected val embedder: OpenAiEmbeddingClient = OpenAiEmbeddingClient.shared,
+  protected val chatClient: OpenAiChatClient = OpenAiChatClient.shared,
+  protected val buffer: TopicCardBuffer = TopicCardBuffer.shared,
+  protected val social: SocialMemoryService = SocialMemoryService.shared,
+  protected val preference: PreferenceMemoryService = PreferenceMemoryService.shared,
+  protected val netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
+  protected val socialPool: SocialMemoryPool = SocialMemoryPool.shared,
+  protected val cfg: () => LLMChatConfig = () => LLMChatConfig.config,
+  protected val nowMs: () => Long = () => System.currentTimeMillis(),
+  protected val topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
+) extends MemoryEngine with TopicCardEngineWrite {
 
-  private val chatLocks: ConcurrentHashMap[String, Semaphore] = new ConcurrentHashMap()
-  private val latestTopicByChat: ConcurrentHashMap[String, ActiveTopicSnapshot] = new ConcurrentHashMap()
+  protected val chatLocks: ConcurrentHashMap[String, Semaphore] = new ConcurrentHashMap()
+  protected val latestTopicByChat: ConcurrentHashMap[String, ActiveTopicSnapshot] = new ConcurrentHashMap()
 
-  private def logDebug(msg: String): Unit =
+  protected def logDebug(msg: String): Unit =
     Option(JamContext.loggerFactory.get())
       .map(_.getLogger(classOf[TopicCardMemoryEngine]))
       .foreach(_.debug(msg))
@@ -322,144 +320,7 @@ final class TopicCardMemoryEngine(
         } yield ()
     }
 
-  private def withChatLock[A](chatKey: String)(effect: Task[A]): Task[A] =
-    ZIO
-      .succeed(chatLocks.get(chatKey))
-      .flatMap {
-        case null =>
-          Semaphore.make(1).map { fresh =>
-            val prev = chatLocks.putIfAbsent(chatKey, fresh)
-            if (prev != null) prev else fresh
-          }
-        case existing => ZIO.succeed(existing)
-      }
-      .flatMap(_.withPermit(effect))
-
-  private def reflectActions(
-    batch: List[IncomingLine],
-    open: Seq[ChatTopicCardRecord],
-    t: Long,
-  ): Task[List[TopicCardAction]] = {
-    val c = cfg()
-    if (c.resolvedReflectApiKey.isBlank) {
-      ZIO.succeed(TopicCardReflector.fallbackAction(batch, open, t).toList)
-    } else {
-      val prompt = TopicCardReflector.buildPrompt(batch, open)
-      chatClient
-        .complete(prompt.system, prompt.user, reflect = true)
-        .map { raw =>
-          TopicCardReflector.parseActionsStrict(raw, open.map(_.id).toSet) match {
-            case Some(actions) => actions
-            case None          => TopicCardReflector.fallbackAction(batch, open, t).toList
-          }
-        }
-        .catchAll { err =>
-          ZIO
-            .succeed(logDebug(s"topic_card reflect 失败，降级：${err.getMessage}"))
-            .as(TopicCardReflector.fallbackAction(batch, open, t).toList)
-        }
-    }
-  }
-
-  private def applyAction(
-    chat: ChatInfo,
-    batch: List[IncomingLine],
-    open: Seq[ChatTopicCardRecord],
-    action: TopicCardAction,
-    t: Long,
-    armTopicSilence: Boolean,
-  ): Task[Unit] = {
-    val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(t), ZoneId.systemDefault())
-    val firstMsg = batch.map(_.messageId).filter(_ > 0).minOption.getOrElse(0L)
-    val lastMsg = batch.map(_.messageId).filter(_ > 0).maxOption.getOrElse(0L)
-    action match {
-      case TopicCardAction.CreateCard(title, summary, participants, messageCount) =>
-        val botInvolved = batch.exists(_.isBot)
-        for {
-          embPair <- embedTextWithVector(s"$title\n$summary")
-          (embLit, embVec) = embPair
-          _ <- pool
-            .insertCard(
-              chat = chat,
-              title = title,
-              summary = summary,
-              participants = participants.mkString("、"),
-              messageCount = messageCount,
-              firstMsgId = firstMsg,
-              lastMsgId = lastMsg,
-              embeddingLiteral = embLit,
-              startedAt = now,
-              lastActiveAt = now,
-            )
-            .unit
-          _ <- ZIO.succeed {
-            latestTopicByChat.put(
-              chat.serialize,
-              ActiveTopicSnapshot(
-                title = title,
-                participants = participants.mkString("、"),
-                messageCount = messageCount,
-                lastActiveAtMs = t,
-                embedding = embVec,
-                botParticipated = botInvolved,
-              ),
-            )
-          }
-          _ <- {
-            val hadRecentActiveCard = open.exists { c =>
-              t - c.lastActiveAt.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli <= 120_000L
-            }
-            if (
-              armTopicSilence &&
-              !botInvolved &&
-              messageCount >= 2 &&
-              !hadRecentActiveCard &&
-              chat.chatType == MessageType.GROUP &&
-              TopicShiftSilenceLogic.isEnabled(cfg().replyGate)
-            ) topicShiftSilence.arm(chat.serialize, title, t)
-            else ZIO.unit
-          }
-        } yield ()
-      case TopicCardAction.UpdateCard(id, title, summary, participants, messageCountDelta) =>
-        val old = open.find(_.id == id)
-        val mergedPeople =
-          (old.map(o => splitPeople(o.participants)).getOrElse(Nil) ++ participants).distinct
-        val mc = old.map(_.messageCount).getOrElse(0) + math.max(1, messageCountDelta)
-        val prevBot = Option(latestTopicByChat.get(chat.serialize)).exists(_.botParticipated)
-        for {
-          embPair <- embedTextWithVector(s"$title\n$summary")
-          (embLit, embVec) = embPair
-          _ <- pool
-            .updateCard(
-              chat = chat,
-              id = id,
-              title = title,
-              summary = summary,
-              participants = mergedPeople.mkString("、"),
-              messageCount = mc,
-              lastMsgId = if (lastMsg > 0) lastMsg else old.map(_.lastMsgId).getOrElse(0L),
-              embeddingLiteral = embLit,
-              lastActiveAt = now,
-            )
-            .unit
-          _ <- ZIO.succeed {
-            latestTopicByChat.put(
-              chat.serialize,
-              ActiveTopicSnapshot(
-                title = title,
-                participants = mergedPeople.mkString("、"),
-                messageCount = mc,
-                lastActiveAtMs = t,
-                embedding = embVec,
-                botParticipated = prevBot || batch.exists(_.isBot),
-              ),
-            )
-          }
-        } yield ()
-    }
-  }
-
-  private def loadSemanticOrLatest(
+  protected def loadSemanticOrLatest(
     chat: ChatInfo,
     recentLines: Seq[String],
     currentText: String,
@@ -535,38 +396,20 @@ final class TopicCardMemoryEngine(
     }
   }
 
-  private def embedText(text: String): Task[Option[String]] =
-    embedTextWithVector(text).map(_._1)
+  private def withChatLock[A](chatKey: String)(effect: Task[A]): Task[A] =
+    ZIO
+      .succeed(chatLocks.get(chatKey))
+      .flatMap {
+        case null =>
+          Semaphore.make(1).map { fresh =>
+            val prev = chatLocks.putIfAbsent(chatKey, fresh)
+            if (prev != null) prev else fresh
+          }
+        case existing => ZIO.succeed(existing)
+      }
+      .flatMap(_.withPermit(effect))
 
-  private def embedTextWithVector(text: String): Task[(Option[String], Option[Array[Float]])] = {
-    val c = cfg()
-    if (c.embeddingModel.isBlank || c.resolvedEmbeddingApiKey.isBlank)
-      ZIO.succeed((None, None))
-    else
-      embedder
-        .embed(text.take(800))
-        .map { arr =>
-          if (arr.isEmpty) (None, None)
-          else (Some(PgVectorLiteral.fromFloats(arr)), Some(arr))
-        }
-        .catchAll { err =>
-          ZIO.succeed(logDebug(s"topic_card 嵌入失败：${err.getMessage}")).as((None, None))
-        }
-  }
-
-  private def splitPeople(raw: String): List[String] =
-    Option(raw).getOrElse("").split("[,，、]").iterator.map(_.trim).filter(_.nonEmpty).toList
 }
-
-/** A 区最近活跃话题内存快照：供裁判软信号与 C 区零 API 向量匹配。 */
-final case class ActiveTopicSnapshot(
-  title: String,
-  participants: String,
-  messageCount: Int,
-  lastActiveAtMs: Long,
-  embedding: Option[Array[Float]],
-  botParticipated: Boolean = false,
-)
 
 object TopicCardMemoryEngine {
   lazy val shared: TopicCardMemoryEngine = new TopicCardMemoryEngine()
