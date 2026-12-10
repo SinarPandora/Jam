@@ -3,6 +3,7 @@
 ## 测试约定（M1 / #22）
 
 - 框架：**ScalaTest**（`AnyFlatSpec` + `Matchers`，经 `JUnitRunner` 接入 `sbtn test` / `sbtn jam_self/test`）
+- 源文件行数：`SourceLineLimitSpec` 会扫 `src/main/scala` 和 `src/test/scala`。每个文件最多 500 行；已经更长的记在 `SourceLineBaseline`，只许变短，变短后把基线改成现在的行数。新文件超限就拆开，不要加进基线。
 - 策略：**跟改动补测**——每个 M1 子任务触及的纯逻辑 / 可注入边界必须有对应测试
 - 不做 Testcontainers、不做完整 NapCat/OneBot 集成测试；生产冒烟须维护者同意
 - `Playground.scala` 是本地实验入口，已从 test 源集排除
