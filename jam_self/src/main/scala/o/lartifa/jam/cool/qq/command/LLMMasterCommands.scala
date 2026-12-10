@@ -27,7 +27,6 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 import java.time.format.DateTimeFormatter

@@ -6,7 +6,6 @@ import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.pool.{BotPreferencePool, JamContext, SocialMemoryPool}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}

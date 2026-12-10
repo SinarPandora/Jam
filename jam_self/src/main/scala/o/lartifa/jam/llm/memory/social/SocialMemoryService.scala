@@ -9,7 +9,6 @@ import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}

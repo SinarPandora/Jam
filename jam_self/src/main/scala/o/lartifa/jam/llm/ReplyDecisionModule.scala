@@ -7,7 +7,6 @@ import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip as GateSkip
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**

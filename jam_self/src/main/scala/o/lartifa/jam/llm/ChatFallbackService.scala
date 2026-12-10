@@ -19,7 +19,6 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
-import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Duration, Task, ZIO}
 
 /**

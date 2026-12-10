@@ -18,7 +18,6 @@ import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
-import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Duration, Semaphore, Task, UIO, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -181,11 +180,11 @@ final class TopicCardMemoryEngine(
             s"当前说话的人是$name（$tone）。"
           }
         }
+    val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
+      .map(_.trim)
+      .filter(_.nonEmpty)
     bEffect
       .map { bLine =>
-        val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
-          .map(_.trim)
-          .filter(_.nonEmpty)
         Seq(aLine, bLine, cLine, interestGateLine, stall)
           .flatten
           .map(_.trim)
@@ -194,12 +193,7 @@ final class TopicCardMemoryEngine(
       }
       .orLogDefault(
         "判决提示读取说话人档案失败",
-        {
-          val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
-            .map(_.trim)
-            .filter(_.nonEmpty)
-          Seq(aLine, cLine, interestGateLine, stall).flatten.mkString("\n")
-        },
+        Seq(aLine, cLine, interestGateLine, stall).flatten.mkString("\n"),
       )
   }
 

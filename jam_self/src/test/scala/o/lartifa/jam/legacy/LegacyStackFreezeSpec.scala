@@ -63,7 +63,7 @@ class LegacyStackFreezeSpec extends AnyFlatSpec with Matchers {
     )
     val drift = LegacyStackFreeze.drift(hits, LegacyStackFreeze.hyLoggerBaselineFiles)
     val message = LegacyStackFreeze.explainHyLogger(drift)
-    message should include("从 53 个文件涨到 54 个")
+    message should include("从 50 个文件涨到 51 个")
     message should include("ZIO.logInfo")
     message should include("ZIO.logWarning")
     message should include("hyLoggerBaseline 只能往小改")

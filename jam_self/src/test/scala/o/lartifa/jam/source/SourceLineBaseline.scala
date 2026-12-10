@@ -17,11 +17,11 @@ object SourceLineBaseline {
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 761,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ReplyBubbles.scala" -> 534,
     "jam_self/src/main/scala/o/lartifa/jam/llm/memory/social/SocialMemoryService.scala" -> 715,
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/topic_card/TopicCardMemoryEngine.scala" -> 574,
+    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/topic_card/TopicCardMemoryEngine.scala" -> 572,
     "jam_self/src/main/scala/o/lartifa/jam/pool/BotPreferencePool.scala" -> 581,
     "jam_self/src/main/scala/o/lartifa/jam/pool/SocialMemoryPool.scala" -> 1605,
-    "jam_self/src/test/scala/o/lartifa/jam/llm/ReplyDecisionModuleSpec.scala" -> 645,
-    "jam_self/src/test/scala/o/lartifa/jam/llm/memory/social/TopicCardSocialIntegrationSpec.scala" -> 1232,
-    "jam_self/src/test/scala/o/lartifa/jam/pool/SocialMemoryPoolSpec.scala" -> 816,
+    "jam_self/src/test/scala/o/lartifa/jam/llm/ReplyDecisionModuleSpec.scala" -> 644,
+    "jam_self/src/test/scala/o/lartifa/jam/llm/memory/social/TopicCardSocialIntegrationSpec.scala" -> 1223,
+    "jam_self/src/test/scala/o/lartifa/jam/pool/SocialMemoryPoolSpec.scala" -> 815,
   )
 }
