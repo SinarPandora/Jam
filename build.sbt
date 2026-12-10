@@ -6,7 +6,15 @@ ThisBuild / version := "4.2.0"
 ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / javacOptions ++= Seq("--release", "25")
 // 3.0-migration：保留 2.13 写法可编译，并把差异报成警告（json4s Manifest、package object）
-ThisBuild / scalacOptions ++= Seq("-source:3.0-migration")
+// 警告不升成错误。全仓 -deprecation 61 条，-Wunused:all 88 条。-feature / -unchecked 为 0。
+// 不开 -Wnonunit-statement：仅 jam_self 一带就有 1345 条，而且会把 ScalaTest 的 shouldBe 当成丢掉的返回值。
+ThisBuild / scalacOptions ++= Seq(
+  "-source:3.0-migration",
+  "-deprecation",
+  "-feature",
+  "-unchecked",
+  "-Wunused:all",
+)
 ThisBuild / resolvers += "jitpack" at "https://jitpack.io"
 // 打包不带 javadoc / scaladoc
 ThisBuild / Compile / packageDoc / publishArtifact := false
