@@ -12,9 +12,9 @@ import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.plugins.lambda.context.LambdaContext
 import o.lartifa.jam.plugins.lambda.wrapper.DBVarPoolWrapper
 import o.lartifa.jam.pool.JamContext
+import zio.{Task, ZIO}
 
 import java.lang.reflect.Method
-import scala.concurrent.Future
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -41,34 +41,34 @@ object ScriptRunner {
   }
 
   /**
-   * 运行脚本
+   * 运行脚本（#43 刀 1：直接返回 Task，不再经 Future 桥）
    *
    * @param scriptPath 脚本路径
    * @param ctx        指令执行上下文
    * @param args       用户输入参数
    */
-  @throws[ExecutionException]
-  def eval(scriptPath: String, ctx: CommandExecuteContext, args: Map[String, Any]): Future[Object] = Future {
-    if ((scriptRootPath / scriptPath.stripPrefix("/")).notExists()) throw ExecutionException(s"Lambda 脚本不存在：$scriptPath")
-    val binding = new Binding()
-    binding.setVariable("$ctx", new LambdaContext(ctx))
-    binding.setVariable("$ec", ZioRuntime.executionContext)
-    binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage))
-    binding.setVariable("$temp", ctx.tempVars._commandScopeParameters.asJava)
-    binding.setVariable("$msg", ctx.eventMessage)
-    binding.setVariable("log", logger)
-    binding.setVariable("$bot", JamContext.bot.get())
-    binding.setVariable("$api", JamContext.apiClient) // BotApi（#38）
-    args.foreach {
-      case (key, value) => binding.setVariable(key, value)
+  def eval(scriptPath: String, ctx: CommandExecuteContext, args: Map[String, Any]): Task[Object] =
+    ZIO.attemptBlocking {
+      if ((scriptRootPath / scriptPath.stripPrefix("/")).notExists()) throw ExecutionException(s"Lambda 脚本不存在：$scriptPath")
+      val binding = new Binding()
+      binding.setVariable("$ctx", new LambdaContext(ctx))
+      binding.setVariable("$ec", ZioRuntime.executionContext)
+      binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage))
+      binding.setVariable("$temp", ctx.tempVars._commandScopeParameters.asJava)
+      binding.setVariable("$msg", ctx.eventMessage)
+      binding.setVariable("log", logger)
+      binding.setVariable("$bot", JamContext.bot.get())
+      binding.setVariable("$api", JamContext.apiClient) // BotApi（#38）
+      args.foreach {
+        case (key, value) => binding.setVariable(key, value)
+      }
+      dslWrapper.invoke(null, binding, ctx)
+      try {
+        groovyEngine.run(scriptPath, binding)
+      } catch {
+        case e: Throwable =>
+          logger.error("执行脚本过程中出错", e)
+          throw ExecutionException(s"执行脚本过程中出错：${e.getMessage}")
+      }
     }
-    dslWrapper.invoke(null, binding, ctx)
-    try {
-      groovyEngine.run(scriptPath, binding)
-    } catch {
-      case e: Throwable =>
-        logger.error("执行脚本过程中出错", e)
-        throw ExecutionException(s"执行脚本过程中出错：${e.getMessage}")
-    }
-  }(ZioRuntime.executionContext)
 }
