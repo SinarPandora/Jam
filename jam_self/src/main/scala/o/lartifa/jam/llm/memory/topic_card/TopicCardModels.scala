@@ -72,3 +72,13 @@ final case class RecapRange(
   start: LocalDateTime,
   end: LocalDateTime,
 )
+
+/** A 区最近活跃话题内存快照：供裁判软信号与 C 区零 API 向量匹配。 */
+private[topic_card] final case class ActiveTopicSnapshot(
+  title: String,
+  participants: String,
+  messageCount: Int,
+  lastActiveAtMs: Long,
+  embedding: Option[Array[Float]],
+  botParticipated: Boolean = false,
+)

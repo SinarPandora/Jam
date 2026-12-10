@@ -15,7 +15,6 @@ object SourceLineBaseline {
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 726,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ReplyBubbles.scala" -> 534,
     "jam_self/src/main/scala/o/lartifa/jam/llm/memory/social/SocialMemoryService.scala" -> 715,
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/topic_card/TopicCardMemoryEngine.scala" -> 573,
     "jam_self/src/main/scala/o/lartifa/jam/pool/BotPreferencePool.scala" -> 581,
     "jam_self/src/main/scala/o/lartifa/jam/pool/SocialMemoryPool.scala" -> 1605,
     "jam_self/src/test/scala/o/lartifa/jam/llm/ReplyDecisionModuleSpec.scala" -> 552,
