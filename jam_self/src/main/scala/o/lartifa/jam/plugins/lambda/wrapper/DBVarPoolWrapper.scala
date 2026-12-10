@@ -1,7 +1,7 @@
 package o.lartifa.jam.plugins.lambda.wrapper
 
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.database.schema.Tables
+import o.lartifa.jam.database.VariableRecord
 import o.lartifa.jam.pool.{DBVarPool, JamContext}
 
 import java.util.Optional
@@ -84,14 +84,14 @@ class DBVarPoolWrapper(pool: DBVarPool, eventMessage: ChatMessage) {
    *
    * @return 全部变量
    */
-  def listAll(): java.util.List[Tables.VariablesRow] = await(pool.listAll()).asJava
+  def listAll(): java.util.List[VariableRecord] = await(pool.listAll()).asJava
 
   /**
    * 获取当前会话中全部变量
    *
    * @return 全部变量
    */
-  def listAllInChart(): java.util.List[Tables.VariablesRow] = await(pool.listAllInChart(eventMessage)).asJava
+  def listAllInChart(): java.util.List[VariableRecord] = await(pool.listAllInChart(eventMessage)).asJava
 
   private def await[A](task: zio.Task[A]): A =
     JamContext.runZIO(task)

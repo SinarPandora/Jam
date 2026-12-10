@@ -1,6 +1,5 @@
 package o.lartifa.jam.database
 
-import o.lartifa.jam.database.schema.Tables
 import zio.blocks.schema.Schema
 
 /**
@@ -21,18 +20,4 @@ final case class WebPictureRecord(
 
 object WebPictureRecord {
   implicit val schema: Schema[WebPictureRecord] = Schema.derived
-
-  def toWebPicturesRow(row: WebPictureRecord): Tables.WebPicturesRow =
-    Tables.WebPicturesRow(
-      pid = row.pid,
-      uid = row.uid,
-      title = row.title,
-      author = row.author,
-      url = row.url,
-      isR18 = row.isR18,
-      width = row.width,
-      height = row.height,
-      tags = row.tags,
-      base64Data = row.base64Data,
-    )
 }

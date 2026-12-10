@@ -7,8 +7,6 @@ import o.lartifa.jam.common.util.{MasterUtil, TimeUtil}
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.cool.qq.listener.posthandle.PostHandleTask
 import o.lartifa.jam.cool.qq.listener.prehandle.PreHandleTask
-import o.lartifa.jam.database.schema.Tables
-import o.lartifa.jam.database.schema.Tables.*
 import o.lartifa.jam.database.{BlocksSql, PluginRecord}
 import o.lartifa.jam.engine.JamLoader
 import o.lartifa.jam.engine.ssdl.parser.SSDLCommandParser
@@ -69,7 +67,7 @@ object JamPluginLoader {
    */
   def initJamPluginSystems(): Task[Unit] =
     listPlugin().flatMap { pluginRows =>
-      val installedPlugins = pluginRows.map(it => it.`package` -> it).toMap[String, Tables.PluginsRow]
+      val installedPlugins = pluginRows.map(it => it.packageName -> it).toMap[String, PluginRecord]
       if (installers.nonEmpty || installedPlugins.nonEmpty) {
         val missingPlugins = installedPlugins.view.filterKeys(it => !installers.keySet.contains(it)).map {
           case (packageName, record) => s"名称：${record.name}，作者：${record.author}，包名：$packageName"
@@ -84,7 +82,7 @@ object JamPluginLoader {
           installResult <- autoInstallTask(installedPlugins.keySet)
           _ <- autoUpgradeTask(installedPlugins)
         } yield {
-          val needLoad: Set[String] = installedPlugins.values.groupBy(_.isEnabled).getOrElse(true, Nil).map(_.`package`).toSet ++ {
+          val needLoad: Set[String] = installedPlugins.values.groupBy(_.isEnabled).getOrElse(true, Nil).map(_.packageName).toSet ++ {
             if (JamPluginConfig.autoEnablePlugins) installResult.getOrElse(true, Nil)
             else Nil
           }.toSet
@@ -139,7 +137,7 @@ object JamPluginLoader {
    * @param exec             异步执行上下文
    * @return 安装结果
    */
-  private def autoUpgradeTask(installedPlugins: Map[String, Tables.PluginsRow]): Task[Unit] =
+  private def autoUpgradeTask(installedPlugins: Map[String, PluginRecord]): Task[Unit] =
     ZIO.foreachPar {
       installedPlugins.flatMap {
         case (packageName, record) =>
@@ -273,7 +271,7 @@ object JamPluginLoader {
    *
    * @return 全部插件记录
    */
-  def listPlugin(): Task[Seq[PluginsRow]] =
+  def listPlugin(): Task[Seq[PluginRecord]] =
     BlocksSql.sharedTransactor.connect {
       sql"""
         SELECT id, name, keywords, author, "package" AS package_name,
@@ -281,7 +279,7 @@ object JamPluginLoader {
         FROM plugins
         ORDER BY id ASC
       """.query[PluginRecord]
-    }.map(_.map(PluginRecord.toPluginsRow).toSeq)
+    }.map(_.toSeq)
 
   /**
    * 启用插件
@@ -379,7 +377,7 @@ object JamPluginLoader {
    * @param id 插件 id
    * @return 查询结果
    */
-  private def getPluginById(id: Long): Task[Option[(PluginsRow, JamPluginInstaller)]] =
+  private def getPluginById(id: Long): Task[Option[(PluginRecord, JamPluginInstaller)]] =
     BlocksSql.sharedTransactor.connect {
       sql"""
         SELECT id, name, keywords, author, "package" AS package_name,
@@ -388,6 +386,6 @@ object JamPluginLoader {
         WHERE id = $id
         LIMIT 1
       """.query[PluginRecord]
-    }.map(_.headOption.map(PluginRecord.toPluginsRow))
-      .map(_.flatMap(it => installers.get(it.`package`).map(it -> _)))
+    }.map(_.headOption)
+      .map(_.flatMap(it => installers.get(it.packageName).map(it -> _)))
 }

@@ -3,7 +3,7 @@ package o.lartifa.jam.pool
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.common.exception.{ExecutionException, VarNotFoundException}
 import o.lartifa.jam.common.util.EventMessageHelper.*
-import o.lartifa.jam.database.schema.Tables
+import o.lartifa.jam.database.VariableRecord
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import zio.{Task, ZIO}
 
@@ -134,10 +134,19 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp) extend
    *
    * @return 全部变量
    */
-  override def listAll(): Task[Seq[Tables.VariablesRow]] = ZIO.succeed {
+  override def listAll(): Task[Seq[VariableRecord]] = ZIO.succeed {
     val chatInfo = ChatInfo(eventMessage)
     _commandScopeParameters.map {
-      case (key, value) => Tables.VariablesRow(-1, key, chatInfo.chatType, chatInfo.chatId, value, "TEXT", commandStartTime)
+      case (key, value) =>
+        VariableRecord(
+          id = -1,
+          name = key,
+          chatType = chatInfo.chatType,
+          chatId = chatInfo.chatId,
+          value = value,
+          valueType = "TEXT",
+          lastUpdateDate = commandStartTime.toLocalDateTime,
+        )
     }.toSeq
   }
 
@@ -147,7 +156,7 @@ class TempVarPool(eventMessage: ChatMessage, commandStartTime: Timestamp) extend
    * @param eventMessage 消息事件
    * @return 全部变量
    */
-  override def listAllInChart(eventMessage: ChatMessage): Task[Seq[Tables.VariablesRow]] = listAll()
+  override def listAllInChart(eventMessage: ChatMessage): Task[Seq[VariableRecord]] = listAll()
 
   /**
    * 获取临时变量

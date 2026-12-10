@@ -3,7 +3,7 @@ package o.lartifa.jam.plugins.picbot
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.EventMessageHelper.*
 import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.database.schema.Tables
+import o.lartifa.jam.database.WebPictureRecord
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import o.lartifa.jam.onebot.cq.Cq
@@ -46,7 +46,7 @@ case class FetchAndSendPic(amount: Int) extends Command[Unit] {
       }
     } yield ()
 
-  def sendPic(record: Tables.WebPicturesRow)(implicit context: CommandExecuteContext): Unit =
+  def sendPic(record: WebPictureRecord)(implicit context: CommandExecuteContext): Unit =
     record.base64Data match {
       case Some(data) =>
         Try(context.eventMessage.respond(Cq.ImageBase64(data).toString))
