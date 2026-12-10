@@ -91,7 +91,26 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     built.user should not include "对方刚说："
   }
 
-  it should "put a fixed clock hint at the top of the user prompt" in {
+  it should "put stable rules before variable memory in system (DeepSeek prefix cache)" in {
+    val built = ChatPromptBuilder.build(
+      persona = "人设A",
+      history = Nil,
+      current = current("吃了吗"),
+      botSelfId = 90001L,
+      personNote = Some("喜欢猫"),
+      expressionHabits = "在「打招呼」时可以说成「哈喽呀」",
+      replyRules = "- 用日常口语回复\n- 只输出你要说的话",
+    )
+    val sys = built.system
+    val rulesAt = sys.indexOf("规则：")
+    val noteAt = sys.indexOf("喜欢猫")
+    val exprAt = sys.indexOf("哈喽呀")
+    rulesAt should be >= 0
+    noteAt should be > rulesAt
+    exprAt should be > rulesAt
+  }
+
+  it should "put a fixed clock hint after dialogue in the user prompt" in {
     val built = ChatPromptBuilder.build(
       persona = "人设A",
       history = Nil,
@@ -99,7 +118,12 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
       botSelfId = 90001L,
       clockHint = "现在是：2026年12月1日 17:03",
     )
-    built.user.linesIterator.next() shouldBe "现在是：2026年12月1日 17:03"
+    built.user.linesIterator.next() shouldBe "下面是最近的聊天（每行都是「谁：说了什么」）："
+    val lines = built.user.linesIterator.toList
+    val clockIdx = lines.indexWhere(_.contains("现在是：2026年12月1日 17:03"))
+    val sayIdx = lines.indexWhere(_.contains("现在，你说："))
+    clockIdx should be >= 0
+    sayIdx should be > clockIdx
   }
 
   it should "prefer sender display name and drop placeholders" in {

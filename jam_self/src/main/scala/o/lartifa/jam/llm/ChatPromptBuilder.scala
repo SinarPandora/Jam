@@ -262,24 +262,28 @@ object ChatPromptBuilder {
       } else if (hasDialogueSticker) {
         "\n- 对话里的「[表情]」只是动画表情占位，不是发不出来的图片；不要说「啥图啊」「图加载不出来」「看不到图」，顺着对方文字接话即可"
       } else ""
+    // DeepSeek 前缀缓存：稳定段必须连续靠前。人设+回复风格固定，人物/话题等可变块放后，
+    // 短条件规则（联网/看图等）再垫底，避免每轮记忆变化把整段风格冲成未命中。
     val system =
       s"""$persona
-         |$noteBlock$eventBlock$factsBlock$preferenceBlock$exprBlock$jargonBlock$focusBlock$refBlock
+         |
          |规则：
-         |$rulesBody$searchRule$visionRule$imageAttributionHardRule$rewriteRule$recapRule
+         |$rulesBody
+         |$noteBlock$eventBlock$factsBlock$preferenceBlock$exprBlock$jargonBlock$focusBlock$refBlock$searchRule$visionRule$imageAttributionHardRule$rewriteRule$recapRule
          |""".stripMargin.trim
 
-    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
     val multiBlock = multiLineInstruction
       .map(_.trim)
       .filter(_.nonEmpty)
       .map(s => s"\n\n$s")
       .getOrElse("")
+    // 时钟放对话后：避免「现在是：HH:mm」顶在最前每分钟打断 user 公共前缀
     val user =
-      s"""${when}下面是最近的聊天（每行都是「谁：说了什么」）：
+      s"""下面是最近的聊天（每行都是「谁：说了什么」）：
          |$dialogue
          |
-         |$who：$justSaid$multiBlock
+         |$who：$justSaid$multiBlock$when
          |现在，你说：""".stripMargin
     BuiltPrompt(system = system, user = user)
   }

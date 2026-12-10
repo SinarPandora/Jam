@@ -62,6 +62,18 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     }.getMessage should include("choices")
   }
 
+  "OpenAiChatClient.extractUsage" should "read DeepSeek cache hit/miss fields" in {
+    val raw =
+      """{"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20,"completion_tokens":5},"choices":[{"message":{"content":"ok"}}]}"""
+    client.extractUsage(raw) shouldBe OpenAiChatClient.Usage(cacheHit = 80, cacheMiss = 20, completion = 5)
+  }
+
+  it should "fall back to prompt_tokens_details.cached_tokens" in {
+    val raw =
+      """{"usage":{"prompt_tokens":50,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":40}},"choices":[{"message":{"content":"ok"}}]}"""
+    client.extractUsage(raw) shouldBe OpenAiChatClient.Usage(cacheHit = 40, cacheMiss = 10, completion = 3)
+  }
+
   "OpenAiChatClient.buildPayload" should "omit search tools when webSearch is false" in {
     val cfg = clientCfg
     val json = org.json4s.jackson.JsonMethods.compact(

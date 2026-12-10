@@ -115,12 +115,13 @@ object ReplyJudge {
     val turn =
       if (said.contains('\n')) s"$who 连着说：$said"
       else s"$who：$said"
-    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
-    s"""${when}最近的聊天（每行都是「谁：说了什么」）：
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
+    // 时钟放对话后，避免每分钟打断 DeepSeek 前缀缓存
+    s"""最近的聊天（每行都是「谁：说了什么」）：
        |$hist
        |
        |$turn
-       |$scene$quiet
+       |$scene$quiet$when
        |只输出：不回、回 或 想""".stripMargin
   }
 
@@ -167,7 +168,7 @@ object ReplyJudge {
         val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
         val user = buildUser(lines, shownCurrent, lull, combinedHint, speaker = ChatPromptBuilder.speakerOf(event))
         client
-          .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
+          .completeAs("judge", system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))
           .orLogDefault("回复判决调用失败", Verdict.Skip)
       }
@@ -302,13 +303,13 @@ object ReplyJudge {
       if (historyLines.isEmpty) "(暂无更早的聊天)"
       else historyLines.mkString("\n")
     val quiet = Option(silence).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
-    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
     val candBlock = candidates.map(c => s"[${c.id}] ${c.summaryLine}").mkString("\n")
-    s"""${when}最近的聊天背景（每行都是「谁：说了什么」）：
+    s"""最近的聊天背景（每行都是「谁：说了什么」）：
        |$hist
        |
        |待判断是否接话的未接话线：
-       |$candBlock$quiet
+       |$candBlock$quiet$when
        |请逐行输出每条线的判断（格式「L编号: 动作」，可选：不回、点一下、深追、深追(想)）：""".stripMargin
   }
 
@@ -356,7 +357,7 @@ object ReplyJudge {
         val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
         val user = buildLinesUser(lines, candidates, combinedHint)
         client
-          .complete(system, user, maxTokensOverride = Some(64), webSearch = false)
+          .completeAs("judge_lines", system, user, maxTokensOverride = Some(64), webSearch = false)
           .map(raw => parseLines(raw, candidates.map(_.id)))
           .orLogDefault("多线判决调用失败", Map.empty)
       }
