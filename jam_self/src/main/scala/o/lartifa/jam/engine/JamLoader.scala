@@ -9,7 +9,7 @@ import o.lartifa.jam.common.util.{LoggerFactory, MasterUtil}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.cool.qq.command.MasterCommands
 import o.lartifa.jam.cool.qq.listener.{BanList, EvtMatchers, MsgMatchers, QMessageListener}
-import o.lartifa.jam.onebot.{JamBot, ZioRuntime}
+import o.lartifa.jam.onebot.JamBot
 import o.lartifa.jam.database.Memory
 import o.lartifa.jam.engine.SXDLParseEngine.{SSDLParseSuccessResult, STDLParseSuccessResult, SXDLParseFailResult, SXDLParseSuccessResult}
 import o.lartifa.jam.engine.stdl.ast.DTExpInterpreter.InterpreterResult
@@ -28,7 +28,6 @@ import zio.{Task, ZIO}
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
 import scala.collection.parallel.CollectionConverters.*
-import scala.concurrent.ExecutionContext
 import scala.util.Try
 
 /**
@@ -38,8 +37,6 @@ import scala.util.Try
  * 2020/1/4 23:50
  */
 object JamLoader {
-  private implicit val exec: ExecutionContext = ZioRuntime.executionContext
-
   private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamLoader.getClass)
   private val shutdownHookThread: Thread = new Thread(() => {
     val tasks = JamPluginLoader.loadedComponents.shutdownTasks

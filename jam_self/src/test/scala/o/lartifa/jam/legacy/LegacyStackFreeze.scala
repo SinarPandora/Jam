@@ -12,7 +12,7 @@ import scala.jdk.CollectionConverters.*
  * 新文件用了旧栈，数字就加一。这样改格式、补一行日志不会让检查抖动，新代码换回旧栈会被挡住。
  *
  * Slick：只数「旧栈区域」以外、注释之外出现的 `slick.`（import、全限定名、配置字符串都算）。
- * 旧栈区域是现在还得留着的那几份：记忆库初始化、取出 Hikari 连接池、已生成的表、codegen、bot.conf。
+ * #43 刀 3 后旧栈区域已清空：连接池自建 Hikari，生成表与 codegen 已删。
  *
  * HyLogger：只数产品代码（`src/main/scala` 和插件）。注释之外出现
  * `cc.moecraft.logger` 或 `loggerFactory` 的文件算一个。
@@ -37,20 +37,9 @@ object LegacyStackFreeze {
 
   /**
    * 允许继续出现 `slick.` 的文件。
-   * 只保留现状，不往这里加新表或新查询。
+   * #43 刀 3 后已清空；不往这里加新文件。新库访问只走 Blocks SQL。
    */
-  val slickLegacyArea: Set[String] = Set(
-    "jam_self/conf/bot.conf",
-    "jam_self/src/main/scala/o/lartifa/jam/database/BlocksSql.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/Memory.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/MessageRecordsTable.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/PluginsTable.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/Tables.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/VariablesTable.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/WebPicturesTable.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/schema/schema.scala",
-    "jam_self/src/test/scala/code_generator/CodeGen.scala",
-  )
+  val slickLegacyArea: Set[String] = Set.empty
 
   /** 旧栈区域以外、目前允许的 Slick 文件。空名单表示一个都不能有。 */
   val slickOutsideBaselineFiles: Set[String] = Set.empty
