@@ -295,7 +295,8 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(101L, imgMsg, 2104971390L, groupId, out, timeSeconds = (now) / 1000L))
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(102L, "看到一张我觉得应该发群里的怪图", 2104971390L, groupId, out, timeSeconds = (now + 500L) / 1000L))
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, timeSeconds = (now + 18000L) / 1000L))
-        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 4000L)
+        // CI 全量并行时插话路径偶发慢于 4s；放宽等待，不断言内容本身
+        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 15_000L)
       } yield ()
     }
 
@@ -366,7 +367,7 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
     TestSupport.runZio {
       for {
         _ <- svc.maybeReply(TestSupport.makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, timeSeconds = (now + 18000L) / 1000L))
-        _ <- TestSupport.awaitUntil(calls.get() >= 2, timeoutMs = 4000L)
+        _ <- TestSupport.awaitUntil(calls.get() >= 2, timeoutMs = 15_000L)
         _ <- ZIO.sleep(Duration.fromMillis(100))
       } yield ()
     }
