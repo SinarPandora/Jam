@@ -3,7 +3,7 @@ package o.lartifa.jam.llm.memory.social
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
-import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
+import o.lartifa.jam.database.SocialProfileRecord
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardBuffer}
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
@@ -18,27 +18,30 @@ import java.util.concurrent.ConcurrentHashMap
  * B 区社交记忆编排：触达、快慢车道提炼、小饭桌召回、夜间整理。
  */
 class SocialMemoryService(
-  pool: SocialMemoryPool = SocialMemoryPool.shared,
-  topicPool: ChatTopicCardPool = ChatTopicCardPool.shared,
-  chatClient: OpenAiChatClient = OpenAiChatClient.shared,
-  cfg: () => LLMChatConfig = () => LLMChatConfig.config,
-  nowMs: () => Long = () => System.currentTimeMillis(),
-  groupMembersLookup: Long => Task[List[GroupMemberInfo]] = SocialMemoryService.defaultGroupMembersLookup,
-  botSelfId: () => Long = SocialMemoryService.defaultBotSelfId,
-  botName: () => String = SocialMemoryService.defaultBotName,
-  masterIds: () => Set[Long] = SocialMemoryService.defaultMasterIds,
-) {
+  protected val pool: SocialMemoryPool = SocialMemoryPool.shared,
+  protected val topicPool: ChatTopicCardPool = ChatTopicCardPool.shared,
+  protected val chatClient: OpenAiChatClient = OpenAiChatClient.shared,
+  protected val cfg: () => LLMChatConfig = () => LLMChatConfig.config,
+  protected val nowMs: () => Long = () => System.currentTimeMillis(),
+  protected val groupMembersLookup: Long => Task[List[GroupMemberInfo]] = SocialMemoryService.defaultGroupMembersLookup,
+  protected val botSelfId: () => Long = SocialMemoryService.defaultBotSelfId,
+  protected val botName: () => String = SocialMemoryService.defaultBotName,
+  protected val masterIds: () => Set[Long] = SocialMemoryService.defaultMasterIds,
+) extends SocialMemorySeat with SocialMemoryNightly {
   private lazy val logger: HyLogger =
     JamContext.loggerFactory.get().getLogger(classOf[SocialMemoryService])
 
+  protected def logSocialDebug(msg: String): Unit =
+    logger.debug(msg)
+
   private val memberCache: ConcurrentHashMap[Long, (Long, List[GroupMemberInfo])] = new ConcurrentHashMap()
 
-  private def settings: SocialSettings = cfg().topicCard.social
+  protected def settings: SocialSettings = cfg().topicCard.social
 
-  private def now: LocalDateTime =
+  protected def now: LocalDateTime =
     LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs()), ZoneId.systemDefault())
 
-  private def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]] =
+  protected def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]] =
     if (groupId <= 0) ZIO.succeed(Nil)
     else {
       val current = nowMs()
@@ -322,372 +325,6 @@ class SocialMemoryService(
     (profOut.result(), relOut.result(), restOut.result())
   }
 
-  def buildSeatMap(
-    chat: ChatInfo,
-    event: ChatMessage,
-    history: Seq[MessageRecord],
-    currentText: String,
-  ): Task[SocialSeatPrompt] = {
-    if (!settings.enabled) ZIO.succeed(SocialSeatPrompt())
-    else {
-      val s = settings
-      val selfId = math.max(0L, botSelfId())
-      val text = Option(currentText).getOrElse("")
-      val rosterIntent = SocialRosterQuery.detect(text)
-      val mentionQueries = SocialParticipantResolver.extractMentionQueryNames(text)
-      val historySpeakerIds =
-        history.iterator.map(_.senderId).filter(_ > 0).toList ++
-          Option(event.senderId).filter(_ > 0).toList
-      for {
-        recentAliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN)
-        // 点名句式时拉全量档案，避免单字外号人不在近期 topN 里漏座
-        aliasProfiles <-
-          if (mentionQueries.isEmpty) ZIO.succeed(recentAliasProfiles)
-          else pool.listAllProfiles().orLogDefault("点名全量档案读取失败", recentAliasProfiles)
-        resolved = SocialParticipantResolver.resolve(
-          event = event,
-          currentText = currentText,
-          history = history,
-          profiles = aliasProfiles,
-          maxRelated = s.maxMentionedPeople,
-        )
-        pendingAll <- pool.listPending(chat).orLogDefault("待认领人物读取失败", Nil)
-        mentionTexts = Option(currentText).toList ++ history.take(3).map(r => Option(r.message).getOrElse(""))
-        pendingMentions = SocialParticipantResolver.matchPendingMentions(mentionTexts, pendingAll, limit = 2)
-        introducerIds = pendingMentions.map(_.introducerQQ).filter(_ > 0)
-        seatIds = (resolved.speakerId :: resolved.relatedIds ++ introducerIds).filter(_ > 0).distinct
-        // 对话行标签也要盖过历史里其他人的群名片，故一并拉档案
-        nameIds = (seatIds ++ historySpeakerIds ++ Option(selfId).filter(_ > 0)).distinct
-        profiles <- pool.getProfiles(nameIds)
-        suppressByQQ <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
-        facts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
-        relations <-
-          pool.listRelationsAmong(
-            resolved.speakerId :: resolved.relatedIds,
-            s.relationMinEvidence,
-            chat,
-          )
-        selfRelations <-
-          if (selfId <= 0) ZIO.succeed(Nil)
-          else
-            pool
-              .listRelationsFor(selfId, chat)
-              .map(
-                _.filter(r =>
-                  (SocialKinds.normalizeSource(r.source) == SocialKinds.SourceMaster ||
-                    r.evidenceCount >= s.relationMinEvidence) &&
-                    (seatIds.contains(r.userA) || seatIds.contains(r.userB)),
-                ),
-              )
-              .orLogDefault("读取与机器人的关系失败", Nil)
-        members <-
-          rosterIntent match {
-            case Some(intent)
-                if intent != SocialRosterQuery.Intent.OpenPickKnown &&
-                  chat.chatType == "group" && chat.chatId > 0 =>
-              loadGroupMembers(chat.chatId)
-            case _ => ZIO.succeed(Nil)
-          }
-        allKnownForRoster <-
-          rosterIntent match {
-            case Some(SocialRosterQuery.Intent.OpenPickKnown)
-                if chat.chatType == "group" && chat.chatId > 0 && resolved.relatedIds.isEmpty =>
-              pool
-                .listQqIdsKnownInChat(chat)
-                .flatMap(ids => pool.getProfiles(ids))
-                .map(_.values.toList)
-                .orLogDefault("花名册已知人物读取失败", Nil)
-            case Some(_) if chat.chatType == "group" && chat.chatId > 0 =>
-              pool.listAllProfiles().orLogDefault("花名册全量档案读取失败", aliasProfiles)
-            case _ => ZIO.succeed(Nil)
-          }
-        rosterHint =
-          if (chat.chatType == "group" && chat.chatId > 0)
-            rosterIntent.flatMap {
-              case SocialRosterQuery.Intent.OpenPickKnown =>
-                // 句中已解析出第三人名：走座位图，不注入开放全池
-                if (resolved.relatedIds.nonEmpty) None
-                else {
-                  val known = SocialRosterQuery.fromChatProfiles(allKnownForRoster, selfId)
-                  Some(
-                    SocialRosterQuery.format(
-                      SocialRosterQuery.Intent.OpenPickKnown,
-                      known,
-                      math.max(80, s.maxPromptChars),
-                    ),
-                  )
-                }
-              case intent =>
-                val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId)
-                Some(SocialRosterQuery.format(intent, known, math.max(80, s.maxPromptChars)))
-            }
-          else None
-        speakerProfile = profiles.get(resolved.speakerId)
-        needFallback =
-          speakerProfile.isEmpty ||
-            facts.getOrElse(resolved.speakerId, Nil).isEmpty
-        fallback <-
-          if (!needFallback) ZIO.succeed(Nil)
-          else loadTopicFallback(chat, speakerProfile, resolved.speakerId, s.topicFallbackCards)
-        preferredNames =
-          profiles.iterator
-            .flatMap { case (k, v) =>
-              Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
-            }
-            .toMap ++
-            (if (selfId > 0)
-               Map(selfId -> Option(botName()).map(_.trim).filter(_.nonEmpty).getOrElse("你"))
-             else Map.empty)
-        nameMap = preferredNames
-        scrubbedSelfAliases =
-          if (selfId > 0)
-            profiles
-              .get(selfId)
-              .map { p =>
-                val blocked = suppressByQQ.getOrElse(selfId, Nil)
-                SocialAliasCodec
-                  .decode(SocialAliasCodec.filterNotSuppressed(p.aliases, blocked))
-              }
-              .getOrElse(Nil)
-          else Nil
-        seat = SocialSeatContext(
-          speaker = speakerProfile.map { p =>
-            val blocked = suppressByQQ.getOrElse(p.qqId, Nil)
-            SocialPersonSeat(
-              profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
-              facts = facts.getOrElse(p.qqId, Nil),
-              isCurrentSpeaker = true,
-              highlightedAliases = resolved.matchedAliasesByQQ
-                .getOrElse(p.qqId, Nil)
-                .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
-              suppressedAliases = blocked,
-            )
-          },
-          others = resolved.relatedIds.flatMap { id =>
-            profiles.get(id).map { p =>
-              val blocked = suppressByQQ.getOrElse(id, Nil)
-              SocialPersonSeat(
-                profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
-                facts = facts.getOrElse(id, Nil),
-                isCurrentSpeaker = false,
-                highlightedAliases = resolved.matchedAliasesByQQ
-                  .getOrElse(id, Nil)
-                  .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
-                suppressedAliases = blocked,
-              )
-            }
-          },
-          relations = relations,
-          topicFallback = fallback,
-          pendingMentions = pendingMentions,
-          extraNamesByQQ = nameMap,
-          selfFacts = if (selfId > 0) facts.getOrElse(selfId, Nil) else Nil,
-          selfAliases = scrubbedSelfAliases,
-          selfRelations = selfRelations,
-          rosterHint = rosterHint,
-        )
-        body = SocialPromptFormatter.format(seat, s)
-      } yield SocialSeatPrompt(
-        body = Option(body).map(_.trim).filter(_.nonEmpty),
-        preferredNamesByQQ = preferredNames,
-      )
-    }.catchAll { err =>
-      ZIO.succeed(logger.debug(s"社交座位图失败：${err.getMessage}")).as(SocialSeatPrompt())
-    }
-  }
-
-  private def loadTopicFallback(
-    chat: ChatInfo,
-    profile: Option[o.lartifa.jam.database.SocialProfileRecord],
-    speakerId: Long,
-    limit: Int,
-  ): Task[List[o.lartifa.jam.database.ChatTopicCardRecord]] = {
-    val n = math.max(0, limit)
-    if (n == 0) ZIO.succeed(Nil)
-    else {
-      val needles =
-        profile
-          .map { p =>
-            (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
-              .map(_.trim)
-              .filter(_.nonEmpty)
-          }
-          .getOrElse(Nil)
-          .distinct
-      topicPool
-        .listLatest(chat, math.max(8, n * 4))
-        .map { cards =>
-          cards.iterator
-            .filter { c =>
-              val people = Option(c.participants).getOrElse("")
-              needles.exists(people.contains) || people.contains(speakerId.toString)
-            }
-            .take(n)
-            .toList
-        }
-        .orLogDefault("按人物检索话题卡失败", Nil)
-    }
-  }
-
-  def runNightlyMaintenance(): Task[Unit] =
-    if (!settings.enabled) ZIO.unit
-    else {
-      val s = settings
-      for {
-        retiredFacts <- pool.retireStaleAutoFacts(s, now)
-        retiredRels <- pool.retireStaleRelations(s, now)
-        collapsed <- pool.collapseAllNearDuplicateAutoFacts()
-        consolidated <- consolidateAllProfiles(now)
-        trimmed <- pool.trimAllFactsOverBucketCap(s.maxFactsPerBucket)
-        expired <- pool.expireOldSuppressions(now)
-        expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).orLogDefault("过期待认领人物清理失败", 0)
-        _ <- ZIO.succeed(
-          logger.debug(
-            s"社交夜间整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
-          ),
-        )
-      } yield ()
-    }.catchAll { err =>
-      ZIO.succeed(logger.debug(s"社交夜间整理失败：${err.getMessage}"))
-    }
-
-  private[social] def consolidateAllProfiles(tNow: LocalDateTime): Task[Int] =
-    if (cfg().resolvedReflectApiKey.isBlank) ZIO.succeed(0)
-    else {
-      pool
-        .listRecentProfilesForAliasMatch(5000)
-        .flatMap { profiles =>
-          ZIO.foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
-            consolidateProfileBuckets(qqId, tNow)
-              .catchAll { err =>
-                ZIO.succeed(logger.debug(s"社交夜间分桶整理 qq=$qqId 失败：${err.getMessage}")).as(0)
-              }
-              .map(acc + _)
-          }
-        }
-    }
-
-  private[social] def consolidateProfileBuckets(
-    qqId: Long,
-    tNow: LocalDateTime = now,
-  ): Task[Int] =
-    if (qqId <= 0 || !settings.enabled || cfg().resolvedReflectApiKey.isBlank) ZIO.succeed(0)
-    else {
-      val minFacts = settings.consolidateMinFacts
-      pool.listActiveFactsForConsolidation(qqId).flatMap { facts =>
-        val byBucket = SocialFactConsolidator.partitionByBucket(facts)
-        val globalBucket = SocialFactConsolidator.BucketKey(SocialKinds.ScopeGlobal, "")
-        val globalPart =
-          byBucket.getOrElse(
-            globalBucket,
-            SocialFactConsolidator.BucketPartition(Nil, Nil),
-          )
-
-        val stepGlobal: Task[(Int, List[o.lartifa.jam.database.SocialProfileFactRecord])] =
-          if (!SocialFactConsolidator.shouldConsolidateGlobal(globalPart.autoFacts, minFacts)) {
-            ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
-          } else {
-            val prompt =
-              SocialFactConsolidator.buildGlobalPrompt(globalPart.autoFacts, globalPart.masterFacts)
-            chatClient
-              .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
-              .flatMap { raw =>
-                SocialFactConsolidator.parseAndValidateGlobal(
-                  qqId = qqId,
-                  raw = raw,
-                  beforeAuto = globalPart.autoFacts,
-                  masterReadOnly = globalPart.masterFacts,
-                ) match {
-                  case None =>
-                    ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
-                  case Some(newDrafts) =>
-                    val latestConfirmed =
-                      globalPart.autoFacts
-                        .flatMap(f => Option(f.lastConfirmedAt))
-                        .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
-                        .lastOption
-                        .orElse(Some(tNow))
-                    pool
-                      .replaceBucketAutoFacts(
-                        qqId = qqId,
-                        bucket = globalBucket,
-                        expectedReplacedIds = globalPart.autoFacts.map(_.id),
-                        newDrafts = newDrafts,
-                        now = tNow,
-                        confirmedAt = latestConfirmed,
-                      )
-                      .as(1)
-                      .flatMap { changed =>
-                        pool.listActiveFactsForConsolidation(qqId).map { updated =>
-                          val updatedGlobals =
-                            SocialFactConsolidator
-                              .partitionByBucket(updated)
-                              .get(globalBucket)
-                              .map(p => p.masterFacts ++ p.autoFacts)
-                              .getOrElse(Nil)
-                          (changed, updatedGlobals)
-                        }
-                      }
-                }
-              }
-              .orLogDefault("全局事实压缩失败", (0, globalPart.masterFacts ++ globalPart.autoFacts))
-          }
-
-        stepGlobal.flatMap { case (globalChanged, globalReadOnly) =>
-          val chatBuckets =
-            byBucket.toList
-              .filter { case (k, _) => k.scope == SocialKinds.ScopeChat }
-              .sortBy { case (k, _) => k.sourceChat }
-
-          ZIO
-            .foldLeft(chatBuckets)(globalChanged) { case (acc, (bucket, part)) =>
-              if (!SocialFactConsolidator.shouldConsolidateChat(part.autoFacts, globalReadOnly, minFacts)) {
-                ZIO.succeed(acc)
-              } else {
-                val prompt =
-                  SocialFactConsolidator.buildChatPrompt(
-                    sourceChat = bucket.sourceChat,
-                    chatAuto = part.autoFacts,
-                    chatMaster = part.masterFacts,
-                    globalReadOnly = globalReadOnly,
-                  )
-                chatClient
-                  .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
-                  .flatMap { raw =>
-                    SocialFactConsolidator.parseAndValidateChat(
-                      qqId = qqId,
-                      bucket = bucket,
-                      raw = raw,
-                      beforeAuto = part.autoFacts,
-                      masterReadOnly = part.masterFacts,
-                      globalReadOnly = globalReadOnly,
-                    ) match {
-                      case None => ZIO.succeed(acc)
-                      case Some(newDrafts) =>
-                        val latestConfirmed =
-                          part.autoFacts
-                            .flatMap(f => Option(f.lastConfirmedAt))
-                            .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
-                            .lastOption
-                            .orElse(Some(tNow))
-                        pool
-                          .replaceBucketAutoFacts(
-                            qqId = qqId,
-                            bucket = bucket,
-                            expectedReplacedIds = part.autoFacts.map(_.id),
-                            newDrafts = newDrafts,
-                            now = tNow,
-                            confirmedAt = latestConfirmed,
-                          )
-                          .as(acc + 1)
-                    }
-                  }
-                  .orLogDefault("会话事实压缩失败", acc)
-              }
-            }
-        }
-      }
-    }
 }
 
 object SocialMemoryService {
