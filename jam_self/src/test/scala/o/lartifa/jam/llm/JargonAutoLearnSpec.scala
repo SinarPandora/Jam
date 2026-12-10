@@ -30,5 +30,11 @@ class JargonAutoLearnSpec extends AnyFlatSpec with Matchers {
     JargonAutoLearn.extract("我的第一盆植物其实就是球兰") shouldBe None
     JargonAutoLearn.extract("那最适合的就是虎皮兰，球兰，还有zz plant了（") shouldBe None
     JargonAutoLearn.extract("养植物就是会先死几盆当经验包（") shouldBe None
+    JargonAutoLearn.extract("别人抓你抓到了就是随便拿走【】") shouldBe None
+    JargonAutoLearn.extract("我这边就是比大连早几天冻雨") shouldBe None
+    JargonAutoLearn.extract("如果失败了那我就是claude的狗") shouldBe None
+    JargonAutoLearn.extract("没有反派的集数里主角就是反派") shouldBe None
+    JargonAutoLearn.extract("喵君就是嫉妒我和艾尔菲斯好！") shouldBe None
+    JargonAutoLearn.extract("@艾尔菲斯 就是说 有三个玛雅儒") shouldBe None
   }
 }

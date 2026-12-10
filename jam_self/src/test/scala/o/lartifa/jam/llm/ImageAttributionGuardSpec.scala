@@ -406,4 +406,66 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
     calls.get() shouldBe 2
     sent.size() shouldBe 0
   }
+
+  "ChatFallbackService.collectApprovedPhotoIds" should "keep speaker's own recent photo and followup photo bursts across split lines" in {
+    val now = 1_765_000_000_000L
+    val imgA = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    val imgB = "[CQ:image,file=b.jpg,sub_type=0,url=https://x/b.jpg]"
+    val duckId = 540893205L
+    val mayaruId = 3985404603L
+    val hist = Seq(
+      rec(4L, "气冷抖了", 204L, mayaruId, "马雅茹", now + 40_000L),
+      rec(3L, "草", 203L, duckId, "欢迎来到鸭餐馆", now + 38_000L),
+      rec(2L, imgB, 202L, mayaruId, "马雅茹", now + 2_000L),
+      rec(1L, imgA, 201L, mayaruId, "马雅茹", now),
+    )
+
+    // 1. 说话人前缀被正确剥离，长昵称下的短反应也能识别为追图跟评
+    ChatFallbackService.stripTurnSpeakerPrefix("欢迎来到鸭餐馆：草") shouldBe "草"
+    ChatFallbackService.looksLikeImageFollowup(
+      ChatFallbackService.stripTurnSpeakerPrefix("欢迎来到鸭餐馆：草"),
+    ) shouldBe true
+
+    // 2. 马雅茹的话头被拆进独立线（只含 204L），她自己最近 5 条里的图 201L/202L 仍应入选
+    val mayaruLine = TopicLineGrouper.CandidateLine(
+      id = "L2",
+      lastMessageId = 204L,
+      lastSenderId = mayaruId,
+      speakers = List("马雅茹"),
+      turns = List("马雅茹：气冷抖了"),
+      isLatest = true,
+      mentionsOrQuotesBot = false,
+      hasQuestion = false,
+      turnCount = 1,
+      lastAtMs = now + 40_000L,
+      messageIds = List(204L),
+      senderIds = Set(mayaruId),
+    )
+    val ownPicked = ChatFallbackService.collectApprovedPhotoIds(
+      List(ReplyBudgetEnforcer.ApprovedLine(mayaruLine, LineAction.Light)),
+      hist,
+    )
+    ownPicked should contain allOf (201L, 202L)
+
+    // 3. 鸭餐馆对刚发的图紧邻评一句「草」（不同线），也应把刚发的连图 201L/202L 带入视觉
+    val duckLine = TopicLineGrouper.CandidateLine(
+      id = "L1",
+      lastMessageId = 203L,
+      lastSenderId = duckId,
+      speakers = List("欢迎来到鸭餐馆"),
+      turns = List("欢迎来到鸭餐馆：草"),
+      isLatest = false,
+      mentionsOrQuotesBot = false,
+      hasQuestion = false,
+      turnCount = 1,
+      lastAtMs = now + 38_000L,
+      messageIds = List(203L),
+      senderIds = Set(duckId),
+    )
+    val followupPicked = ChatFallbackService.collectApprovedPhotoIds(
+      List(ReplyBudgetEnforcer.ApprovedLine(duckLine, LineAction.Light)),
+      hist,
+    )
+    followupPicked should contain allOf (201L, 202L)
+  }
 }

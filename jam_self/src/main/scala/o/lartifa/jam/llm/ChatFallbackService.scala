@@ -1442,20 +1442,7 @@ class ChatFallbackService(
         currentTextOverride = Some(currentText),
         preferredNamesByQQ = visionPreferred,
       )
-      approvedPhotoEligibleIds = approved.iterator.flatMap { item =>
-        val line = item.line
-        val linePhotoFollowup = line.turns.lastOption.exists(ChatFallbackService.looksLikeImageFollowup)
-        if (linePhotoFollowup) line.messageIds
-        else {
-          // 只有发图人本人仍在收尾或这条线就是围绕最新图，才把该线里的历史图送视觉；
-          // 避免不同人同一簇里前人发图、后人聊别的事时把前人图喂给视觉
-          val lastSender = line.lastSenderId
-          hist.iterator
-            .filter(r => line.messageIds.contains(r.messageId) && r.senderId == lastSender)
-            .map(_.messageId)
-            .toList
-        }
-      }.toSet
+      approvedPhotoEligibleIds = ChatFallbackService.collectApprovedPhotoIds(approved, hist)
       selectedSlots = ChatFallbackService.selectVisionSlots(
         visionOn = visionOn,
         replyScoped = replyScopedVision,
@@ -2279,6 +2266,75 @@ object ChatFallbackService {
 
   private val ShortReactionWords =
     Set("草", "？", "?", "！", "!", "卧槽", "我靠", "笑死", "牛", "牛逼", "真假", "好野", "离谱", "好怪", "哈哈", "哈哈哈", "666", "6", "啊？")
+
+  /** 去掉候选线总结里的「说话人：」前缀并取最后一句，供跟评判别。 */
+  def stripTurnSpeakerPrefix(turn: String): String = {
+    val raw = Option(turn).getOrElse("").trim
+    val body = raw.replaceFirst("""^[^：\n]{1,40}：\s*""", "")
+    val idx = body.lastIndexOf(" / ")
+    if (idx >= 0) body.substring(idx + 3).trim else body.trim
+  }
+
+  /**
+   * 为多线插空选出有资格进视觉的图片 messageId：
+   * 1. 获批线内由最后说话人自己发过的图（含其在最近 5 条历史里刚发的图，防拆线丢图）；
+   * 2. 若获批线末尾在追问/跟评上一张图（去掉说话人前缀后判定），或最新线本身紧贴刚发的图，带入最近 4 条内紧邻的那批图。
+   */
+  def collectApprovedPhotoIds(
+    approved: Seq[ReplyBudgetEnforcer.ApprovedLine],
+    historyNewestFirst: Seq[MessageRecord],
+  ): Set[Long] = {
+    val recent5 = historyNewestFirst.take(5)
+    val recent4 = historyNewestFirst.take(4)
+    val latestIsPhoto =
+      historyNewestFirst.headOption.exists(r =>
+        ChatCurrentImages.containsNormalPhoto(Option(r.message).getOrElse("")),
+      )
+    val recentPhotoBurstIds: List[Long] = {
+      val firstPhotoIdx = recent4.indexWhere(r =>
+        ChatCurrentImages.containsNormalPhoto(Option(r.message).getOrElse("")),
+      )
+      if (firstPhotoIdx < 0) Nil
+      else {
+        val photoSender = recent4(firstPhotoIdx).senderId
+        recent4
+          .drop(firstPhotoIdx)
+          .takeWhile(r =>
+            r.senderId == photoSender &&
+              ChatCurrentImages.containsNormalPhoto(Option(r.message).getOrElse("")),
+          )
+          .map(_.messageId)
+          .toList
+      }
+    }
+    approved.iterator.flatMap { item =>
+      val line = item.line
+      val lastTurnPlain = line.turns.lastOption.map(stripTurnSpeakerPrefix).getOrElse("")
+      val linePhotoFollowup = looksLikeImageFollowup(lastTurnPlain)
+      val ownRecentIds =
+        recent5.iterator
+          .filter(r =>
+            r.senderId == line.lastSenderId &&
+              ChatCurrentImages.containsNormalPhoto(Option(r.message).getOrElse("")),
+          )
+          .map(_.messageId)
+          .toList
+      val inLineOwnIds =
+        if (linePhotoFollowup) line.messageIds
+        else {
+          val byLast =
+            historyNewestFirst.iterator
+              .filter(r => line.messageIds.contains(r.messageId) && r.senderId == line.lastSenderId)
+              .map(_.messageId)
+              .toList
+          if (byLast.nonEmpty) byLast else Nil
+        }
+      val burstIds =
+        if (linePhotoFollowup || (line.isLatest && latestIsPhoto)) recentPhotoBurstIds
+        else Nil
+      inLineOwnIds ++ ownRecentIds ++ burstIds
+    }.filter(_ > 0L).toSet
+  }
 
   /** 当前无图无引用时，这句是否像在直接跟评/追问上一张图。 */
   def looksLikeImageFollowup(text: String): Boolean = {

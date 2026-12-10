@@ -42,8 +42,8 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.visionDetail shouldBe "low"
     cfg.replyGate.cooldownMs shouldBe 8000L
     cfg.replyGate.maxRepliesPerMin shouldBe 4
-    cfg.replyGate.topicShiftQuietMessages shouldBe 3
-    cfg.replyGate.topicShiftQuietMs shouldBe 45_000L
+    cfg.replyGate.topicShiftQuietMessages shouldBe 2
+    cfg.replyGate.topicShiftQuietMs shouldBe 15_000L
     cfg.replyFrequency shouldBe 100
     cfg.autoDream shouldBe true
     cfg.dreamDayBoundaryHour shouldBe 2

@@ -412,7 +412,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       run(engine.observeIncoming(makeGroupMsg(2L, "茶轴还是红轴", 1002L, 9803L, null), "茶轴还是红轴"))
       run(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("机械键盘")
 
-      // 2. 无偏好命中 + 低热度未参与 → 软门槛提示优先不回
+      // 2. 无偏好命中 → 保持中性，不再错误劝退
       val neutralHint = run(
         engine.buildJudgeHint(
           chat,
@@ -422,7 +422,8 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
         ),
       )
       neutralHint should include("刚起了个话头")
-      neutralHint should include("优先不回")
+      neutralHint should not include "不在你偏好的范围里"
+      neutralHint should not include "优先不回"
 
       // 3. 命中无感喜好 → 劝退硬插
       val boredHint = run(
@@ -434,7 +435,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
         ),
       )
       boredHint should include("香菜")
-      boredHint should include("优先不回")
+      boredHint should include("不要硬插")
 
       // 4. 命中喜欢喜好 → 不带劝退文案
       val loveHint = run(
@@ -448,7 +449,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       loveHint should include("红茶")
       loveHint should not include "不在你偏好的范围里"
 
-      // 5. 同卡 update 不重新 arm 静默
+      // 5. 同卡 update 及紧邻并发新卡均不重新 arm 静默
       run(silence.breakSilence(chat.serialize))
       val cards = run(tPool.listLatest(chat, 5))
       val cardId = cards.head.id
@@ -457,6 +458,15 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       )
       run(engine.observeIncoming(makeGroupMsg(6L, "我还是选红轴", 1001L, 9803L, null), "我还是选红轴"))
       run(engine.observeIncoming(makeGroupMsg(7L, "确实顺手", 1002L, 9803L, null), "确实顺手"))
+      run(silence.current(chat.serialize)) shouldBe None
+
+      // 1 条杂句新建卡不静默
+      reflectResponse.set(
+        """[{"op":"create","title":"单条杂句","summary":"随口一句","participants":["甲"],"message_count":1}]""",
+      )
+      clock.addAndGet(5 * 60_000L)
+      run(engine.observeIncoming(makeGroupMsg(8L, "我去拿个快递", 1001L, 9803L, null), "我去拿个快递"))
+      run(engine.observeIncoming(makeGroupMsg(9L, "顺便买瓶水", 1002L, 9803L, null), "顺便买瓶水"))
       run(silence.current(chat.serialize)) shouldBe None
     } finally ds.close()
   }
