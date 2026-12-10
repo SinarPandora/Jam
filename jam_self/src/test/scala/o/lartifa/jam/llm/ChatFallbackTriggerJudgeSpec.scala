@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
@@ -8,7 +10,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 
 import java.util.concurrent.CopyOnWriteArrayList
 import scala.jdk.CollectionConverters.*
@@ -20,42 +22,9 @@ import scala.jdk.CollectionConverters.*
  */
 class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 8000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
+
 
   private def baseConfig: LLMChatConfig =
     LLMChatConfig(
@@ -193,10 +162,10 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
       recordBotReplyWithId = Some((_, text, msgId) => ZIO.succeed { recordedIds.add((text, msgId)); true }),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(5004L, "[CQ:at,qq=9] 锅都给你背", 11L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 1 && recordedIds.size() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(5004L, "[CQ:at,qq=9] 锅都给你背", 11L, groupId, out))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1 && recordedIds.size() >= 1, timeoutMs = 8000L)
       } yield ()
     }
 

@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
@@ -31,10 +33,7 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
     ): Unit = ()
   }
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def privateMsg(
     text: String,
@@ -67,7 +66,7 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE message_records (
             id BIGSERIAL PRIMARY KEY,
@@ -88,18 +87,18 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       })
 
       val pool = new MessagePool(xa)
-      run(pool.recordMessage(privateMsg("你好"))).`shouldBe`(true)
-      run(pool.recordMessage(privateMsg("复读"))).`shouldBe`(true)
-      run(pool.recordMessage(privateMsg("复读"))).`shouldBe`(true)
+      TestSupport.runZio(pool.recordMessage(privateMsg("你好"))).`shouldBe`(true)
+      TestSupport.runZio(pool.recordMessage(privateMsg("复读"))).`shouldBe`(true)
+      TestSupport.runZio(pool.recordMessage(privateMsg("复读"))).`shouldBe`(true)
 
-      val lastTwo = run(pool.lasts(privateMsg("x"), 2, 1))
+      val lastTwo = TestSupport.runZio(pool.lasts(privateMsg("x"), 2, 1))
       lastTwo.size.`shouldBe`(2)
       lastTwo.map(_.message).`shouldBe`(Seq("复读", "复读"))
       lastTwo.foreach(_.senderName.`shouldBe`("冒烟用户"))
-      run(pool.isRepeat(privateMsg("x"))).`shouldBe`(true)
+      TestSupport.runZio(pool.isRepeat(privateMsg("x"))).`shouldBe`(true)
 
-      run(pool.recordBotSaid(privateMsg("x"), "断两个月了那还能补上吗", 1679429553L)).`shouldBe`(true)
-      val found = run(pool.findByMessageId(1679429553L))
+      TestSupport.runZio(pool.recordBotSaid(privateMsg("x"), "断两个月了那还能补上吗", 1679429553L)).`shouldBe`(true)
+      val found = TestSupport.runZio(pool.findByMessageId(1679429553L))
       found.map(_.message).`shouldBe`(Some("断两个月了那还能补上吗"))
       found.map(_.messageId).`shouldBe`(Some(1679429553L))
     } finally {

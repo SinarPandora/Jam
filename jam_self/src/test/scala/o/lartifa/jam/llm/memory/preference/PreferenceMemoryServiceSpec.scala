@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.preference
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardSettings}
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
@@ -15,10 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def baseCfg(embeddingModel: String = "bge-m3"): LLMChatConfig =
     LLMChatConfig(
@@ -175,7 +174,7 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
       reflectReply = """{"items":[{"topic":"咖啡","valence_delta":10,"engagement_delta":8,"reason":"闻着香"}]}""",
       llmCalls = calls,
     ) { (svc, _) =>
-      run(svc.observeBatch(List(IncomingLine(1L, 1001L, "群友", "今天喝咖啡", 1000L, isBot = false))))
+      TestSupport.runZio(svc.observeBatch(List(IncomingLine(1L, 1001L, "群友", "今天喝咖啡", 1000L, isBot = false))))
       calls.get() shouldBe 0
     }
   }
@@ -196,8 +195,8 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
         "抹茶拿铁" -> matchaVec,
       ),
     ) { (svc, pool) =>
-      run(svc.syncInnateFromPersona("讨厌的食物：披萨")) shouldBe 1
-      run(
+      TestSupport.runZio(svc.syncInnateFromPersona("讨厌的食物：披萨")) shouldBe 1
+      TestSupport.runZio(
         svc.observeBatch(
           List(
             IncomingLine(1L, 1001L, "群友", "聊聊吃的", 1000L, isBot = false),
@@ -206,8 +205,8 @@ class PreferenceMemoryServiceSpec extends AnyFlatSpec with Matchers {
         ),
       )
       // 近义「意式比萨」被向量护栏挡住，不落库
-      run(pool.findByTopicKey("意式比萨")) shouldBe None
-      run(pool.findByTopicKey("抹茶拿铁")) shouldBe defined
+      TestSupport.runZio(pool.findByTopicKey("意式比萨")) shouldBe None
+      TestSupport.runZio(pool.findByTopicKey("抹茶拿铁")) shouldBe defined
 
       // 字面未提「抹茶拿铁」，靠 A 区现成话题向量做零 API 余弦点积命中
       val promptBits = svc.buildPromptBits("今天点一杯暖暖的", topicEmbedding = Some(Array(0.05f, 0.99f, 0.0f)))

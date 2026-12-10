@@ -3,6 +3,7 @@ package o.lartifa.jam.llm.memory.social
 import o.lartifa.jam.database.{SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.PersonMemoryMerge
 import o.lartifa.jam.llm.ReplyBubbles
+import o.lartifa.jam.llm.memory.FencedJson
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import org.json4s.jackson.JsonMethods.parse
 import org.json4s.{DefaultFormats, JArray, JBool, JInt, JLong, JObject, JString, JValue}
@@ -126,14 +127,14 @@ object SocialReflector {
     settings: SocialSettings,
     allowedQQIds: Set[Long] = Set.empty,
   ): Option[SocialDelta] = {
-    val cleaned = stripJson(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
+    val cleaned = FencedJson.stripFence(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
     if (cleaned.isEmpty) None
     else {
       val parsedOpt: Option[JValue] =
         try Some(parse(cleaned))
         catch {
           case _: Throwable =>
-            extractObject(cleaned).flatMap { obj =>
+            FencedJson.extractObject(cleaned).flatMap { obj =>
               try Some(parse(obj))
               catch { case _: Throwable => None }
             }
@@ -332,21 +333,4 @@ object SocialReflector {
       case _ => None
     }
 
-  private def stripJson(raw: String): String = {
-    val t = Option(raw).map(_.trim).getOrElse("")
-    if (t.startsWith("```")) {
-      t.linesIterator
-        .dropWhile(l => l.trim.startsWith("```"))
-        .takeWhile(l => !l.trim.startsWith("```"))
-        .mkString("\n")
-        .trim
-    } else t
-  }
-
-  private def extractObject(raw: String): Option[String] = {
-    val start = raw.indexOf('{')
-    val end = raw.lastIndexOf('}')
-    if (start >= 0 && end > start) Some(raw.substring(start, end + 1))
-    else None
-  }
 }

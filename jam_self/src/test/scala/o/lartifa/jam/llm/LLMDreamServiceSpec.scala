@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
@@ -77,10 +79,7 @@ class LLMDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
 
-  private def run[A](task: Task[A]): A =
-    zio.Unsafe.unsafe { implicit u =>
-      zio.Runtime.default.unsafe.run(task).getOrThrow()
-    }
+
 
   "LLMDreamService" should "call narrative when topic picker returns candidates" in {
     val completeCalls = new AtomicInteger(0)
@@ -118,7 +117,7 @@ class LLMDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       cfg = cfgFn,
     )
     // notifyMaster may NPE without bot context; wrap push by catching — we still assert complete was called
-    try run(dream.runNightly())
+    try TestSupport.runZio(dream.runNightly())
     catch { case _: Throwable => () }
     completeCalls.get() should be >= 1
   }
@@ -156,7 +155,7 @@ class LLMDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterA
       topicPicker = picker,
       cfg = cfgFn,
     )
-    run(dream.runNightly())
+    TestSupport.runZio(dream.runNightly())
     completeCalls.get() shouldBe 0
   }
 }

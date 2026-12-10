@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.common.util.TimeUtil
@@ -9,7 +11,7 @@ import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
-import zio.{Task, Unsafe}
+import zio.{Task}
 
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -39,10 +41,7 @@ class DBVarPoolSpec extends AnyFlatSpec with Matchers {
     ): Unit = ()
   }
 
-  private def await[A](task: Task[A]): A =
-  Unsafe.unsafe { implicit u =>
-    zio.Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-  }
+
 
   private def privateMsg(senderId: Long = 10001L): PrivateMessage =
     PrivateMessage(
@@ -104,24 +103,24 @@ class DBVarPoolSpec extends AnyFlatSpec with Matchers {
       val pool = new DBVarPool(xa)
       implicit val context: CommandExecuteContext = ctx(pool)
 
-      await(pool.get("foo")).`shouldBe`(None)
-      await(pool.updateOrElseSet("foo", "1")).`shouldBe`("1")
-      await(pool.get("foo")).`shouldBe`(Some("1"))
-      await(pool.update("foo", "2")).`shouldBe`("2")
-      await(pool.getOrElseUpdate("foo", "9")).`shouldBe`("2")
-      await(pool.getOrElseUpdate("bar", "9")).`shouldBe`("9")
-      await(pool.updateOrElseUse("missing", "x")).`shouldBe`("x")
-      await(pool.get("missing")).`shouldBe`(None)
+      TestSupport.runZio(pool.get("foo")).`shouldBe`(None)
+      TestSupport.runZio(pool.updateOrElseSet("foo", "1")).`shouldBe`("1")
+      TestSupport.runZio(pool.get("foo")).`shouldBe`(Some("1"))
+      TestSupport.runZio(pool.update("foo", "2")).`shouldBe`("2")
+      TestSupport.runZio(pool.getOrElseUpdate("foo", "9")).`shouldBe`("2")
+      TestSupport.runZio(pool.getOrElseUpdate("bar", "9")).`shouldBe`("9")
+      TestSupport.runZio(pool.updateOrElseUse("missing", "x")).`shouldBe`("x")
+      TestSupport.runZio(pool.get("missing")).`shouldBe`(None)
 
-      val listed = await(pool.listAll())
+      val listed = TestSupport.runZio(pool.listAll())
       listed.map(_.name).toSet.`shouldBe`(Set("foo", "bar"))
       listed.foreach(_.`type`.`shouldBe`("TEXT"))
 
-      await(pool.delete("foo")).`shouldBe`(true)
-      await(pool.get("foo")).`shouldBe`(None)
+      TestSupport.runZio(pool.delete("foo")).`shouldBe`(true)
+      TestSupport.runZio(pool.get("foo")).`shouldBe`(None)
 
-      await(pool.cleanAllInChat(privateMsg())).`shouldBe`(true)
-      await(pool.listAllInChart(privateMsg())).`shouldBe`(Seq.empty)
+      TestSupport.runZio(pool.cleanAllInChat(privateMsg())).`shouldBe`(true)
+      TestSupport.runZio(pool.listAllInChart(privateMsg())).`shouldBe`(Seq.empty)
     } finally {
       ds.close()
     }

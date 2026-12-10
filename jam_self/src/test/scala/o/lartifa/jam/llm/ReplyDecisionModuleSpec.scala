@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -10,7 +12,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
@@ -23,10 +25,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
 
   private val MemoryHintMarker = "【模块·记忆软信号】"
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def noopOutbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
@@ -205,7 +204,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
     usesDefaultReplyJudge: Boolean = false,
     usesDefaultReplyLinesJudge: Boolean = false,
     topicShiftSilence: o.lartifa.jam.llm.gate.TopicShiftSilence =
-      run(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
+      TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
     effectiveFrequency: Int => Int = identity,
     nextPercent: () => Int = () => 0,
     nowMs: () => Long = () => System.currentTimeMillis(),
@@ -246,7 +245,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       },
     )
 
-    val decision = run(
+    val decision = TestSupport.runZio(
       module.decideImmediate(
         event,
         chat,
@@ -276,7 +275,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       (_, _, _, _, _) => ZIO.succeed(Verdict.Skip),
     )
 
-    val decision = run(
+    val decision = TestSupport.runZio(
       module.decideImmediate(
         event,
         ChatInfo(event),
@@ -307,7 +306,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       },
     )
 
-    val decision = run(
+    val decision = TestSupport.runZio(
       module.decideNormal(event, ChatInfo(event), cfg, "今天天气不错", Set(3L), skipGate = false),
     )
 
@@ -332,7 +331,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       },
     )
 
-    val decision = run(
+    val decision = TestSupport.runZio(
       module.decideNormal(event, ChatInfo(event), cfg, "路人一句", Set(4L), skipGate = false),
     )
 
@@ -359,7 +358,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       candidates = List(line),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideInterjection(event, ChatInfo(event), cfg, pending = Vector.empty, skipGate = false),
     )
 
@@ -382,7 +381,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       candidates = List(candidate("L1", "被门禁拦住")),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideInterjection(event, ChatInfo(event), cfg, Vector.empty, skipGate = false),
     )
 
@@ -407,7 +406,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       candidates = List(line),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideInterjection(event, ChatInfo(event), cfg, Vector.empty, skipGate = false),
     )
 
@@ -437,7 +436,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       history = Seq(record(1, "人类句", sender = 3L)),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideLull(
         event,
         ChatInfo(event),
@@ -471,7 +470,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       },
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideLull(
         event,
         ChatInfo(event),
@@ -502,7 +501,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       (_, _, _, _, _) => ZIO.succeed(Verdict.Short),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideLull(
         event,
         ChatInfo(event),
@@ -528,7 +527,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       (_, _, _, _, _) => ZIO.succeed(Verdict.Short),
     )
 
-    val outcome = run(
+    val outcome = TestSupport.runZio(
       module.decideLull(
         event,
         ChatInfo(event),
@@ -549,7 +548,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
 
   "topicShiftSilence & replyFrequency" should "block normal/interjection without judging, release by time or count, and never block Direct" in {
     val memory = new RecordingMemory
-    val silence = run(o.lartifa.jam.llm.gate.TopicShiftSilence.make)
+    val silence = TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make)
     val clock = new AtomicLong(1_000L)
     val judgeCalls = new AtomicInteger(0)
     val cfg = baseConfig.copy(
@@ -582,11 +581,11 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       nowMs = () => clock.get(),
     )
 
-    run(silence.arm(chat.serialize, "刚换的新话题", 1_000L))
-    run(silence.noteHumanMessage(chat.serialize))
+    TestSupport.runZio(silence.arm(chat.serialize, "刚换的新话题", 1_000L))
+    TestSupport.runZio(silence.noteHumanMessage(chat.serialize))
 
     // 换题静默期间：decideInterjection Skip 且保留窗口（markHandledUpToMsgId = None）
-    val duringSilence = run(
+    val duringSilence = TestSupport.runZio(
       module.decideInterjection(event, chat, cfg, Vector.empty, skipGate = false),
     )
     duringSilence.decision shouldBe a[ReplyDecision.Skip]
@@ -596,18 +595,18 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
 
     // 时间先到（31s > 30s）：解除换题静默，随后命中 replyFrequency (60 >= 40) 跳过并推进水位
     clock.set(31_000L)
-    val freqSkipped = run(
+    val freqSkipped = TestSupport.runZio(
       module.decideInterjection(event, chat, cfg, Vector.empty, skipGate = false),
     )
     freqSkipped.decision shouldBe a[ReplyDecision.Skip]
     freqSkipped.markHandledUpToMsgId shouldBe Some(20L)
     judgeCalls.get() shouldBe 0
-    run(silence.current(chat.serialize)) shouldBe None
+    TestSupport.runZio(silence.current(chat.serialize)) shouldBe None
 
     // Direct 立刻回：无视换题静默与 replyFrequency=0，且立刻破静默
     val zeroFreqCfg = cfg.copy(replyFrequency = 0)
-    run(silence.arm(chat.serialize, "再次换题", 40_000L))
-    val immediateRes = run(
+    TestSupport.runZio(silence.arm(chat.serialize, "再次换题", 40_000L))
+    val immediateRes = TestSupport.runZio(
       module.decideImmediate(
         groupMsg(21L, "[CQ:at,qq=9] 看这儿", groupId = 9699L),
         chat,
@@ -618,10 +617,10 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       ),
     )
     immediateRes shouldBe a[ReplyDecision.Single]
-    run(silence.current(chat.serialize)) shouldBe None
+    TestSupport.runZio(silence.current(chat.serialize)) shouldBe None
 
     // NameOnly 裁判 Skip 时不破静默
-    run(silence.arm(chat.serialize, "第三次换题", 50_000L))
+    TestSupport.runZio(silence.arm(chat.serialize, "第三次换题", 50_000L))
     val nameOnlyModule = makeModule(
       zeroFreqCfg,
       memory,
@@ -629,7 +628,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       (_, _, _, _, _) => ZIO.succeed(Verdict.Skip),
       topicShiftSilence = silence,
     )
-    val nameOnlySkip = run(
+    val nameOnlySkip = TestSupport.runZio(
       nameOnlyModule.decideImmediate(
         groupMsg(22L, "艾尔菲斯怎么看", groupId = 9699L),
         chat,
@@ -640,6 +639,6 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       ),
     )
     nameOnlySkip shouldBe a[ReplyDecision.Skip]
-    run(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("第三次换题")
+    TestSupport.runZio(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("第三次换题")
   }
 }

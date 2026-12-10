@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -11,10 +13,7 @@ import zio.blocks.sql.*
 
 class SemanticEmojiPoolSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "SemanticEmojiPool" should "pick CQ image for matched keyword" in {
     Class.forName("org.h2.Driver")
@@ -27,7 +26,7 @@ class SemanticEmojiPoolSpec extends AnyFlatSpec with Matchers {
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE emoji_semantics (
             id BIGSERIAL PRIMARY KEY,
@@ -38,12 +37,12 @@ class SemanticEmojiPoolSpec extends AnyFlatSpec with Matchers {
         """.update
       })
       val pool = new SemanticEmojiPool(xa)
-      run(pool.add("开心", "https://example.com/happy.gif"))
-      val picked = run(pool.pickForText("今天很开心呀"))
+      TestSupport.runZio(pool.add("开心", "https://example.com/happy.gif"))
+      val picked = TestSupport.runZio(pool.pickForText("今天很开心呀"))
       picked.isDefined shouldBe true
       picked.get should include("[CQ:image")
       picked.get should include("happy.gif")
-      run(pool.pickForText("没词")) shouldBe None
+      TestSupport.runZio(pool.pickForText("没词")) shouldBe None
     } finally ds.close()
   }
 }

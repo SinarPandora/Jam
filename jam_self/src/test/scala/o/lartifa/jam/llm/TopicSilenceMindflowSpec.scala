@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.MessageRecord
@@ -18,7 +20,7 @@ import o.lartifa.jam.pool.{BotPreferencePool, ChatTopicCardPool, JamContext, Soc
 import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 import zio.blocks.sql.zio.TransactorZIO
 import zio.blocks.sql.*
 
@@ -36,42 +38,9 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
     }
   }
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2500L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender, nickname = Some(s"群友$sender")),
-      outbound = out,
-    )
+
 
   private def recordingOutbound(sent: CopyOnWriteArrayList[String]): OutboundGateway =
     new OutboundGateway {
@@ -167,7 +136,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
   "ChatFallbackService 换题静默" should "旁听前两条静默、第 3 条放行，且 @ 立刻破静默" in {
     val sent = new CopyOnWriteArrayList[String]()
     val out = recordingOutbound(sent)
-    val silence = run(TopicShiftSilence.make)
+    val silence = TestSupport.runZio(TopicShiftSilence.make)
     val cfg = baseConfig
     val chat = ChatInfo("group", 9801L)
     val observed = new AtomicInteger(0)
@@ -199,32 +168,32 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
     )
 
     // 模拟拆出新话题卡后进入静默
-    run(silence.arm(chat.serialize, "新话题", System.currentTimeMillis()))
+    TestSupport.runZio(silence.arm(chat.serialize, "新话题", System.currentTimeMillis()))
 
     // 第 1、2 条普通群消息：静默跳过
-    run(
-      service.maybeReply(makeGroupMsg(1L, "聊新话题一", 10L, 9801L, out)) *>
-        service.maybeReply(makeGroupMsg(2L, "聊新话题二", 11L, 9801L, out)) *>
+    TestSupport.runZio(
+      service.maybeReply(TestSupport.makeGroupMsg(1L, "聊新话题一", 10L, 9801L, out, nickname = Some(s"群友${10L}"))) *>
+        service.maybeReply(TestSupport.makeGroupMsg(2L, "聊新话题二", 11L, 9801L, out, nickname = Some(s"群友${11L}"))) *>
         ZIO.sleep(Duration.fromMillis(60)),
     )
     sent.asScala.toList shouldBe Nil
 
     // 第 3 条普通群消息：达到 3 条先到阈值，解除静默并开口
-    run {
-      service.maybeReply(makeGroupMsg(3L, "聊新话题三", 12L, 9801L, out)) *>
-        awaitUntil(sent.size() >= 1)
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(3L, "聊新话题三", 12L, 9801L, out, nickname = Some(s"群友${12L}"))) *>
+        TestSupport.awaitUntil(sent.size() >= 1)
     }
     sent.asScala.toList shouldBe List("接一句")
 
     // 再 arm 一次，验证 @ 立刻破静默且不被拦
     sent.clear()
-    run(silence.arm(chat.serialize, "又一个新话题", System.currentTimeMillis()))
-    run {
-      service.maybeReply(makeGroupMsg(4L, "[CQ:at,qq=9] 果酱在吗", 10L, 9801L, out)) *>
-        awaitUntil(sent.size() >= 1)
+    TestSupport.runZio(silence.arm(chat.serialize, "又一个新话题", System.currentTimeMillis()))
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(4L, "[CQ:at,qq=9] 果酱在吗", 10L, 9801L, out, nickname = Some(s"群友${10L}"))) *>
+        TestSupport.awaitUntil(sent.size() >= 1)
     }
     sent.asScala.toList shouldBe List("接一句")
-    run(silence.current(chat.serialize)) shouldBe None
+    TestSupport.runZio(silence.current(chat.serialize)) shouldBe None
     observed.get() should be >= 4
   }
 
@@ -259,15 +228,15 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       lookupSenderName = (_, _) => ZIO.succeed(None),
       recordBotReply = (_, _) => ZIO.succeed(true),
       recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
-      topicShiftSilence = run(TopicShiftSilence.make),
+      topicShiftSilence = TestSupport.runZio(TopicShiftSilence.make),
       effectiveFrequency = identity,
       nextPercent = () => roll.get(),
     )
 
     // 抽签 80 >= 30：普通闲聊跳过，但旁听仍跑
-    run {
-      service.maybeReply(makeGroupMsg(10L, "今天吃啥", 10L, 9802L, out)) *>
-        awaitUntil(observed.get() >= 1) *>
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(10L, "今天吃啥", 10L, 9802L, out, nickname = Some(s"群友${10L}"))) *>
+        TestSupport.awaitUntil(observed.get() >= 1) *>
         ZIO.sleep(Duration.fromMillis(40))
     }
     sent.asScala.toList shouldBe Nil
@@ -275,17 +244,17 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
     observed.get() shouldBe 1
 
     // @ 触发：即使频率只有 30（甚至 0）也直接放行
-    run {
-      service.maybeReply(makeGroupMsg(11L, "[CQ:at,qq=9] 吃啥", 10L, 9802L, out)) *>
-        awaitUntil(sent.size() >= 1)
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(11L, "[CQ:at,qq=9] 吃啥", 10L, 9802L, out, nickname = Some(s"群友${10L}"))) *>
+        TestSupport.awaitUntil(sent.size() >= 1)
     }
     sent.asScala.toList shouldBe List("开口了")
 
     // 抽签 10 < 30：普通闲聊放行
     roll.set(10)
-    run {
-      service.maybeReply(makeGroupMsg(12L, "我也想吃", 11L, 9802L, out)) *>
-        awaitUntil(sent.size() >= 2)
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(12L, "我也想吃", 11L, 9802L, out, nickname = Some(s"群友${11L}"))) *>
+        TestSupport.awaitUntil(sent.size() >= 2)
     }
     sent.asScala.toList shouldBe List("开口了", "开口了")
   }
@@ -346,7 +315,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
         override def getProfile(qqId: Long): Task[Option[o.lartifa.jam.database.SocialProfileRecord]] =
           ZIO.succeed(None)
       }
-      val silence = run(TopicShiftSilence.make)
+      val silence = TestSupport.runZio(TopicShiftSilence.make)
       val now = LocalDateTime.of(2026, 12, 9, 18, 0)
       val clock = new AtomicLong(now.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli)
       val appCfg = baseConfig.copy(
@@ -381,13 +350,13 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
-      run(prefSvc.addMaster("无感", "香菜", "平时不怎么吃"))
-      run(prefSvc.addMaster("喜欢", "红茶", "爱喝"))
+      TestSupport.runZio(prefSvc.addMaster("无感", "香菜", "平时不怎么吃"))
+      TestSupport.runZio(prefSvc.addMaster("喜欢", "红茶", "爱喝"))
 
       val engine = new TopicCardMemoryEngine(
         pool = tPool,
         chatClient = stubChat,
-        buffer = run(TopicCardBuffer.make(new ChatDebouncer())),
+        buffer = TestSupport.runZio(TopicCardBuffer.make(new ChatDebouncer())),
         social = new SocialMemoryService(
           pool = socialPool,
           topicPool = tPool,
@@ -408,15 +377,15 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       val chat = ChatInfo("group", 9803L)
 
       // 1. 人类发言冲刷 CreateCard → 自动 arm 换题静默
-      run(engine.observeIncoming(makeGroupMsg(1L, "聊机械键盘吗", 1001L, 9803L, null), "聊机械键盘吗"))
-      run(engine.observeIncoming(makeGroupMsg(2L, "茶轴还是红轴", 1002L, 9803L, null), "茶轴还是红轴"))
-      run(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("机械键盘")
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(1L, "聊机械键盘吗", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")), "聊机械键盘吗"))
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(2L, "茶轴还是红轴", 1002L, 9803L, null, nickname = Some(s"群友${1002L}")), "茶轴还是红轴"))
+      TestSupport.runZio(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("机械键盘")
 
       // 2. 无偏好命中 → 保持中性，不再错误劝退
-      val neutralHint = run(
+      val neutralHint = TestSupport.runZio(
         engine.buildJudgeHint(
           chat,
-          makeGroupMsg(3L, "红轴声音怎样", 1001L, 9803L, null),
+          TestSupport.makeGroupMsg(3L, "红轴声音怎样", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")),
           recentLines = Nil,
           currentText = "红轴声音怎样",
         ),
@@ -426,10 +395,10 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       neutralHint should not include "优先不回"
 
       // 3. 命中无感喜好 → 劝退硬插
-      val boredHint = run(
+      val boredHint = TestSupport.runZio(
         engine.buildJudgeHint(
           chat,
-          makeGroupMsg(4L, "香菜味键盘帽", 1001L, 9803L, null),
+          TestSupport.makeGroupMsg(4L, "香菜味键盘帽", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")),
           recentLines = Nil,
           currentText = "香菜味键盘帽",
         ),
@@ -438,10 +407,10 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       boredHint should include("不要硬插")
 
       // 4. 命中喜欢喜好 → 不带劝退文案
-      val loveHint = run(
+      val loveHint = TestSupport.runZio(
         engine.buildJudgeHint(
           chat,
-          makeGroupMsg(5L, "红茶配键盘", 1001L, 9803L, null),
+          TestSupport.makeGroupMsg(5L, "红茶配键盘", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")),
           recentLines = Nil,
           currentText = "红茶配键盘",
         ),
@@ -450,24 +419,24 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       loveHint should not include "不在你偏好的范围里"
 
       // 5. 同卡 update 及紧邻并发新卡均不重新 arm 静默
-      run(silence.breakSilence(chat.serialize))
-      val cards = run(tPool.listLatest(chat, 5))
+      TestSupport.runZio(silence.breakSilence(chat.serialize))
+      val cards = TestSupport.runZio(tPool.listLatest(chat, 5))
       val cardId = cards.head.id
       reflectResponse.set(
         s"""[{"op":"update","id":$cardId,"title":"机械键盘","summary":"继续聊红轴","participants":["甲","乙"],"message_count":2}]""",
       )
-      run(engine.observeIncoming(makeGroupMsg(6L, "我还是选红轴", 1001L, 9803L, null), "我还是选红轴"))
-      run(engine.observeIncoming(makeGroupMsg(7L, "确实顺手", 1002L, 9803L, null), "确实顺手"))
-      run(silence.current(chat.serialize)) shouldBe None
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(6L, "我还是选红轴", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")), "我还是选红轴"))
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(7L, "确实顺手", 1002L, 9803L, null, nickname = Some(s"群友${1002L}")), "确实顺手"))
+      TestSupport.runZio(silence.current(chat.serialize)) shouldBe None
 
       // 1 条杂句新建卡不静默
       reflectResponse.set(
         """[{"op":"create","title":"单条杂句","summary":"随口一句","participants":["甲"],"message_count":1}]""",
       )
       clock.addAndGet(5 * 60_000L)
-      run(engine.observeIncoming(makeGroupMsg(8L, "我去拿个快递", 1001L, 9803L, null), "我去拿个快递"))
-      run(engine.observeIncoming(makeGroupMsg(9L, "顺便买瓶水", 1002L, 9803L, null), "顺便买瓶水"))
-      run(silence.current(chat.serialize)) shouldBe None
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(8L, "我去拿个快递", 1001L, 9803L, null, nickname = Some(s"群友${1001L}")), "我去拿个快递"))
+      TestSupport.runZio(engine.observeIncoming(TestSupport.makeGroupMsg(9L, "顺便买瓶水", 1002L, 9803L, null, nickname = Some(s"群友${1002L}")), "顺便买瓶水"))
+      TestSupport.runZio(silence.current(chat.serialize)) shouldBe None
     } finally ds.close()
   }
 
@@ -476,7 +445,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndA
       LLMReplyFrequency.clearOverride()
       LLMReplyFrequency.effective(35) shouldBe 35
       val notified = new AtomicInteger(0)
-      run(new ChangeRespFrequency(100, _ => notified.incrementAndGet()).run())
+      TestSupport.runZio(new ChangeRespFrequency(100, _ => notified.incrementAndGet()).run())
       LLMReplyFrequency.effective(35) shouldBe 100
       LLMReplyFrequency.clearOverride()
       LLMReplyFrequency.effective(35) shouldBe 35

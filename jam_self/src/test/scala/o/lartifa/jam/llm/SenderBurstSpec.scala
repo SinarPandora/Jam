@@ -1,10 +1,12 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, ZIO}
 
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
@@ -34,17 +36,14 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
       outbound = outbound,
     )
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "SenderBurst" should "reset the wait and fire once with both lines" in {
     val burst = new SenderBurst(new ChatDebouncer())
     val fired = new AtomicInteger(0)
     val seen = new AtomicReference("")
     val key = SenderBurst.key("group_1", 7L)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(key, 60L, SenderBurst.Piece("上一句", 1L), msg(7L, "上一句", 1L, 1L)) { (pieces, _) =>
           ZIO.succeed {
@@ -68,7 +67,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
   it should "keep another sender's batch when cancelOthersInChat is not called" in {
     val burst = new SenderBurst(new ChatDebouncer())
     val fired = new AtomicInteger(0)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(SenderBurst.key("group_1", 7L), 40L, SenderBurst.Piece("甲", 1L), msg(7L, "甲", 1L, 1L)) {
           (_, _) => ZIO.succeed(fired.incrementAndGet()).unit
@@ -86,7 +85,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     val burst = new SenderBurst(new ChatDebouncer())
     val fired = new AtomicInteger(0)
     val key = SenderBurst.key("group_1", 7L)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(key, 60L, SenderBurst.Piece("甲", 1L), msg(7L, "甲", 1L, 1L)) { (_, _) =>
           ZIO.succeed(fired.incrementAndGet()).unit
@@ -104,7 +103,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     val seen = new AtomicReference("")
     val key = SenderBurst.key("group_88", 7L)
     val t0 = 1_000_000L
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(key, 40L, 180L, 600L, SenderBurst.Piece("第一句", 1L), msg(7L, "第一句", 1L), nowMs = t0) {
           (pieces, _, _) =>
@@ -126,14 +125,14 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     }
     // 70ms < 180ms，说明第 2 句确实把窗口拉长了
     fired.get() shouldBe 0
-    run(ZIO.sleep(Duration.fromMillis(180)))
+    TestSupport.runZio(ZIO.sleep(Duration.fromMillis(180)))
     fired.get() shouldBe 1
     seen.get() shouldBe "第一句\n第二句"
 
     // 验证 maxWaitMs 封顶：elapsed >= maxWaitMs 时下一句立即 0ms 触发，不死等
     val capFired = new AtomicInteger(0)
     val capKey = SenderBurst.key("group_88", 8L)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(capKey, 200L, 500L, 150L, SenderBurst.Piece("一", 3L), msg(8L, "一", 3L), nowMs = t0) {
           (_, _, _) => ZIO.succeed(capFired.incrementAndGet()).unit
@@ -153,7 +152,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     val hailFired = new AtomicInteger(0)
     val normalKey = SenderBurst.key("group_88", 1L)
     val hailKey = SenderBurst.key("group_88", 2L)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(normalKey, 80L, 80L, 400L, SenderBurst.Piece("普通闲聊", 1L), msg(1L, "普通闲聊", 1L), isImmediate = false) {
           (_, _, _) => ZIO.succeed(normalFired.incrementAndGet()).unit
@@ -175,7 +174,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     val wasImmediate = new AtomicBoolean(false)
     val merged = new AtomicReference("")
     val key = SenderBurst.key("group_88", 10L)
-    run {
+    TestSupport.runZio {
       for {
         _ <- burst.offer(key, 60L, 60L, 300L, SenderBurst.Piece("[CQ:at,qq=9]", 11L), msg(10L, "[CQ:at,qq=9]", 11L), isImmediate = true) {
           (pieces, _, imm) =>

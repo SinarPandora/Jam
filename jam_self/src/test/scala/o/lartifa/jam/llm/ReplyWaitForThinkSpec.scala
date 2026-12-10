@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
@@ -8,7 +10,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -16,36 +18,9 @@ import scala.jdk.CollectionConverters.*
 
 class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(id: Long, text: String, sender: Long, groupId: Long, out: OutboundGateway): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
+
 
   private def baseConfig(waitForThink: Boolean): LLMChatConfig =
     LLMChatConfig(
@@ -178,15 +153,15 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         },
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "问题一", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "问题一", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(30))
-        _ <- service.maybeReply(makeGroupMsg(2L, "普通跟帖", 11L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(2L, "普通跟帖", 11L, groupId, out))
         // 思考进行中，两条都还没发出，且第二条此时尚未触发裁判
         _ = sent.asScala.toList shouldBe Nil
         _ = judgeInputs.asScala.toList shouldBe List("问题一")
-        _ <- awaitUntil(sent.size() >= 2)
+        _ <- TestSupport.awaitUntil(sent.size() >= 2, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -222,13 +197,13 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         ZIO.succeed(if (turn.contains("深度问题")) Verdict.Deep else Verdict.Short),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "深度问题", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "深度问题", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(30))
-        _ <- service.maybeReply(makeGroupMsg(2L, "[CQ:at,qq=9] 在吗", 11L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(2L, "[CQ:at,qq=9] 在吗", 11L, groupId, out))
         _ = sent.asScala.toList shouldBe Nil
-        _ <- awaitUntil(sent.size() >= 2)
+        _ <- TestSupport.awaitUntil(sent.size() >= 2, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -263,12 +238,12 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         ZIO.succeed(if (turn.contains("会失败的问题")) Verdict.Deep else Verdict.Short),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "会失败的问题", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "会失败的问题", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(25))
-        _ <- service.maybeReply(makeGroupMsg(2L, "后面这句", 11L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(2L, "后面这句", 11L, groupId, out))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -309,14 +284,14 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         },
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "主问题", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "主问题", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(25))
-        _ <- service.maybeReply(makeGroupMsg(2L, "普通插话A", 11L, groupId, out))
-        _ <- service.maybeReply(makeGroupMsg(3L, "[CQ:at,qq=9] 优先问题", 12L, groupId, out))
-        _ <- service.maybeReply(makeGroupMsg(4L, "普通插话B", 13L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 2)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(2L, "普通插话A", 11L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(3L, "[CQ:at,qq=9] 优先问题", 12L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(4L, "普通插话B", 13L, groupId, out))
+        _ <- TestSupport.awaitUntil(sent.size() >= 2, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -357,13 +332,13 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         },
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "深度话题", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "深度话题", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(25))
-        _ <- service.maybeRewriteFromSxdl(makeGroupMsg(2L, "早安", 11L, groupId, out), List("早安呀"))
+        _ <- service.maybeRewriteFromSxdl(TestSupport.makeGroupMsg(2L, "早安", 11L, groupId, out), List("早安呀"))
         _ = sent.asScala.toList shouldBe Nil
-        _ <- awaitUntil(sent.size() >= 2)
+        _ <- TestSupport.awaitUntil(sent.size() >= 2, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -399,12 +374,12 @@ class ReplyWaitForThinkSpec extends AnyFlatSpec with Matchers {
         ZIO.succeed(if (turn.contains("慢思考")) Verdict.Deep else Verdict.Short),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(1L, "慢思考", 10L, groupId, out))
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(1L, "慢思考", 10L, groupId, out))
         _ <- ZIO.sleep(Duration.fromMillis(30))
-        _ <- service.maybeReply(makeGroupMsg(2L, "[CQ:at,qq=9] 快回", 11L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(2L, "[CQ:at,qq=9] 快回", 11L, groupId, out))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 2000L)
         _ <- ZIO.sleep(Duration.fromMillis(200))
       } yield ()
     }

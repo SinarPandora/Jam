@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.llm.memory.net_sense.{NetSenseDraft, NetSenseMeaning, NetSenseSources}
@@ -15,10 +17,7 @@ import zio.blocks.sql.*
 
 class NetSensePoolSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def withPool[A](body: NetSensePool => A): A = {
     Class.forName("org.h2.Driver")
@@ -62,7 +61,7 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
     pool =>
       val chat = ChatInfo(MessageType.GROUP, 42L)
       val now = LocalDateTime.of(2026, 12, 4, 22, 0)
-      run(
+      TestSupport.runZio(
         pool.upsert(
           chat,
           NetSenseDraft(
@@ -78,7 +77,7 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
           now,
         ),
       )
-      run(
+      TestSupport.runZio(
         pool.upsert(
           chat,
           NetSenseDraft(
@@ -91,24 +90,24 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
         ),
       )
 
-      val found = run(pool.findByTerm(chat, "极速暗器")).get
+      val found = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
       found.meaning should include("ji su an qi")
       found.usageHint should include("内部火影通道")
       found.relatedTerms should include("内部火影通道")
 
-      val byAlias = run(pool.matchHints(chat, Seq("刚才打出急诉暗器"), maxTerms = 4, now = now))
+      val byAlias = TestSupport.runZio(pool.matchHints(chat, Seq("刚才打出急诉暗器"), maxTerms = 4, now = now))
       byAlias.map(_.term) should contain("极速暗器")
 
       val prioritized =
-        run(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 1, now = now))
+        TestSupport.runZio(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 1, now = now))
       prioritized.map(_.term) shouldBe List("内部火影通道")
 
       val withRelated =
-        run(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 4, now = now))
+        TestSupport.runZio(pool.matchHints(chat, Seq("走内部火影通道"), maxTerms = 4, now = now))
       withRelated.map(_.term) shouldBe List("内部火影通道", "极速暗器")
 
-      run(pool.updateMeaning(chat, "极速暗器", "超级暗器", Some(5), now.plusMinutes(1))) shouldBe true
-      val updated = run(pool.findByTerm(chat, "极速暗器")).get
+      TestSupport.runZio(pool.updateMeaning(chat, "极速暗器", "超级暗器", Some(5), now.plusMinutes(1))) shouldBe true
+      val updated = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
       updated.meaning shouldBe "超级暗器"
       updated.confidence shouldBe 5
       updated.source shouldBe NetSenseSources.Manual
@@ -117,7 +116,7 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
   it should "keep higher confidence on low-confidence nightly upsert" in withPool { pool =>
     val chat = ChatInfo(MessageType.GROUP, 7L)
     val now = LocalDateTime.of(2026, 12, 4, 23, 0)
-    run(
+    TestSupport.runZio(
       pool.upsert(
         chat,
         NetSenseDraft(
@@ -130,7 +129,7 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.upsert(
         chat,
         NetSenseDraft(
@@ -143,7 +142,7 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
         now.plusHours(1),
       ),
     )
-    val row = run(pool.findByTerm(chat, "yyds")).get
+    val row = TestSupport.runZio(pool.findByTerm(chat, "yyds")).get
     row.meaning shouldBe "永远的神"
     row.usageHint shouldBe "夸人厉害时用"
     row.relatedTerms should include("神操作")
@@ -154,37 +153,37 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
   it should "reject placeholder meanings and honor suppress against nightly rewrite" in withPool { pool =>
     val chat = ChatInfo(MessageType.GROUP, 8L)
     val now = LocalDateTime.of(2026, 12, 4, 23, 30)
-    run(
+    TestSupport.runZio(
       pool.upsert(
         chat,
         NetSenseDraft("绝绝子", NetSenseMeaning.PendingPlaceholder, source = NetSenseSources.NightlyExtract),
         now,
       ),
     )
-    run(pool.findByTerm(chat, "绝绝子")) shouldBe None
+    TestSupport.runZio(pool.findByTerm(chat, "绝绝子")) shouldBe None
 
-    run(
+    TestSupport.runZio(
       pool.upsert(
         chat,
         NetSenseDraft("绝绝子", "特别好", source = NetSenseSources.TaughtByUser, confidence = 3),
         now,
       ),
     )
-    run(pool.deleteByTerm(chat, "绝绝子", suppressTtlDays = 30, now = now)) shouldBe true
-    run(pool.matchHints(chat, Seq("绝绝子来了"), maxTerms = 4, now = now.plusMinutes(1))) shouldBe empty
-    run(pool.listScopedOnly(chat, now = now.plusMinutes(1))) shouldBe empty
+    TestSupport.runZio(pool.deleteByTerm(chat, "绝绝子", suppressTtlDays = 30, now = now)) shouldBe true
+    TestSupport.runZio(pool.matchHints(chat, Seq("绝绝子来了"), maxTerms = 4, now = now.plusMinutes(1))) shouldBe empty
+    TestSupport.runZio(pool.listScopedOnly(chat, now = now.plusMinutes(1))) shouldBe empty
 
-    run(
+    TestSupport.runZio(
       pool.upsert(
         chat,
         NetSenseDraft("绝绝子", "夜间又猜回来", source = NetSenseSources.NightlyExtract, confidence = 2),
         now.plusDays(1),
       ),
     )
-    run(pool.matchHints(chat, Seq("绝绝子"), maxTerms = 4, now = now.plusDays(1))) shouldBe empty
+    TestSupport.runZio(pool.matchHints(chat, Seq("绝绝子"), maxTerms = 4, now = now.plusDays(1))) shouldBe empty
 
-    run(pool.updateMeaning(chat, "绝绝子", "主人重写", Some(5), now.plusDays(2))) shouldBe true
-    run(pool.matchHints(chat, Seq("绝绝子"), maxTerms = 4, now = now.plusDays(2))).map(_.meaning) should
+    TestSupport.runZio(pool.updateMeaning(chat, "绝绝子", "主人重写", Some(5), now.plusDays(2))) shouldBe true
+    TestSupport.runZio(pool.matchHints(chat, Seq("绝绝子"), maxTerms = 4, now = now.plusDays(2))).map(_.meaning) should
       contain("主人重写")
   }
 
@@ -193,31 +192,31 @@ class NetSensePoolSpec extends AnyFlatSpec with Matchers {
     val now = LocalDateTime.of(2026, 12, 5, 2, 0)
 
     // 1. 已被删除且 30 天抑制期刚过 -> 彻底物理删除，防止过期复活
-    run(pool.upsert(chat, NetSenseDraft("过期梗", "曾经删掉的梗", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
-    run(pool.deleteByTerm(chat, "过期梗", suppressTtlDays = 30, now = now.minusDays(35))) shouldBe true
+    TestSupport.runZio(pool.upsert(chat, NetSenseDraft("过期梗", "曾经删掉的梗", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
+    TestSupport.runZio(pool.deleteByTerm(chat, "过期梗", suppressTtlDays = 30, now = now.minusDays(35))) shouldBe true
 
     // 2. 低可信度夜间词，40 天未命中 -> 清理
-    run(pool.upsert(chat, NetSenseDraft("冷门词", "夜间乱猜的旧词", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
+    TestSupport.runZio(pool.upsert(chat, NetSenseDraft("冷门词", "夜间乱猜的旧词", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
 
     // 3. 低可信度夜间词，40 天前写入但 5 天前被命中续命 -> 保留
-    run(pool.upsert(chat, NetSenseDraft("常用词", "经常用到的黑话", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
-    val hitRow = run(pool.findByTerm(chat, "常用词")).get
-    run(pool.bumpHit(hitRow.id, now.minusDays(5)))
+    TestSupport.runZio(pool.upsert(chat, NetSenseDraft("常用词", "经常用到的黑话", source = NetSenseSources.NightlyExtract, confidence = 2), now.minusDays(40)))
+    val hitRow = TestSupport.runZio(pool.findByTerm(chat, "常用词")).get
+    TestSupport.runZio(pool.bumpHit(hitRow.id, now.minusDays(5)))
 
     // 4. 主人手工录入词条，哪怕 100 天未命中 -> 永不清
-    run(pool.upsert(chat, NetSenseDraft("手动词", "主人钦定黑话", source = NetSenseSources.Manual, confidence = 4), now.minusDays(100)))
+    TestSupport.runZio(pool.upsert(chat, NetSenseDraft("手动词", "主人钦定黑话", source = NetSenseSources.Manual, confidence = 4), now.minusDays(100)))
 
     // 5. 群友教的词（conf=3）如果 70 天 0 命中 -> 也清理
-    run(pool.upsert(chat, NetSenseDraft("零命中教梗", "教过但没人用", source = NetSenseSources.TaughtByUser, confidence = 3), now.minusDays(70)))
+    TestSupport.runZio(pool.upsert(chat, NetSenseDraft("零命中教梗", "教过但没人用", source = NetSenseSources.TaughtByUser, confidence = 3), now.minusDays(70)))
 
-    val (expired, stale) = run(pool.pruneStaleAndExpired(staleIdleDays = 30, staleMaxConfidence = 2, now = now))
+    val (expired, stale) = TestSupport.runZio(pool.pruneStaleAndExpired(staleIdleDays = 30, staleMaxConfidence = 2, now = now))
     expired shouldBe 1
     stale shouldBe 2
 
-    run(pool.findByTerm(chat, "过期梗")) shouldBe None
-    run(pool.findByTerm(chat, "冷门词")) shouldBe None
-    run(pool.findByTerm(chat, "零命中教梗")) shouldBe None
-    run(pool.findByTerm(chat, "常用词")).map(_.hitCount) shouldBe Some(1)
-    run(pool.findByTerm(chat, "手动词")) shouldBe defined
+    TestSupport.runZio(pool.findByTerm(chat, "过期梗")) shouldBe None
+    TestSupport.runZio(pool.findByTerm(chat, "冷门词")) shouldBe None
+    TestSupport.runZio(pool.findByTerm(chat, "零命中教梗")) shouldBe None
+    TestSupport.runZio(pool.findByTerm(chat, "常用词")).map(_.hitCount) shouldBe Some(1)
+    TestSupport.runZio(pool.findByTerm(chat, "手动词")) shouldBe defined
   }
 }

@@ -1,17 +1,16 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 
 import java.util.concurrent.atomic.AtomicReference
 
 class TopicStallTrackerSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "TopicStallTracker" should "downshift after advice is rejected and recover once bot steps back" in {
     val t = new TopicStallTracker(nowMs = () => 1_000L)
@@ -77,7 +76,7 @@ class TopicStallTrackerSpec extends AnyFlatSpec with Matchers {
       personaFactsInlineMaxChars = 1200,
       embeddingModel = "text-embedding-3-small",
     )
-    val inlined = run(service.loadPersonaFacts("你喜欢吃什么", shortCfg, recentPlain = Seq("前一句")))
+    val inlined = TestSupport.runZio(service.loadPersonaFacts("你喜欢吃什么", shortCfg, recentPlain = Seq("前一句")))
     inlined shouldBe "- 喜欢吃甜食\n- 怕黑"
     embeddedInput.get() shouldBe ""
 
@@ -86,7 +85,7 @@ class TopicStallTrackerSpec extends AnyFlatSpec with Matchers {
       personaFactsInlineMaxChars = 20,
       personaFactsTopK = 2,
     )
-    val recalled = run(
+    val recalled = TestSupport.runZio(
       service.loadPersonaFacts(
         "那你怕黑吗",
         longCfg,

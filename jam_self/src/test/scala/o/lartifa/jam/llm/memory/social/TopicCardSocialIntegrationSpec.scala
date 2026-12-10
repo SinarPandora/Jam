@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
@@ -48,19 +50,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     }
   }
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2500L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
+
 
   private def baseCfg(socialEnabled: Boolean): LLMChatConfig =
     LLMChatConfig(
@@ -292,12 +283,12 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     withSocialEngine { (engine, socialPool, chat) =>
       engine.handlesSocialMemory shouldBe true
       val now = LocalDateTime.of(2026, 12, 3, 15, 0)
-      run(socialPool.touchSpeaker(1001L, "喵君", now))
-      run(socialPool.addMasterFact(1001L, "喜欢猫", "preference"))
-      run(socialPool.setMasterStance(1001L, "说话随便"))
+      TestSupport.runZio(socialPool.touchSpeaker(1001L, "喵君", now))
+      TestSupport.runZio(socialPool.addMasterFact(1001L, "喜欢猫", "preference"))
+      TestSupport.runZio(socialPool.setMasterStance(1001L, "说话随便"))
 
       val event = groupMsg(1L, "在吗", 1001L, chat.chatId)
-      val bits = run(engine.loadForPrompt(chat, event, recentLines = Nil, currentText = "在吗", history = Nil))
+      val bits = TestSupport.runZio(engine.loadForPrompt(chat, event, recentLines = Nil, currentText = "在吗", history = Nil))
       bits.socialMemory.get should include("喵君")
       bits.socialMemory.get should include("喜欢猫")
       bits.socialMemory.get should not include "1001"
@@ -387,8 +378,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     )
 
     val event = groupMsg(77L, "[CQ:at,qq=9] 在吗", 1001L, 66L, out)
-    run(service.maybeReply(event))
-    run(awaitUntil(!sent.isEmpty))
+    TestSupport.runZio(service.maybeReply(event))
+    TestSupport.runZio(TestSupport.awaitUntil(!sent.isEmpty))
 
     sent.isEmpty shouldBe false
     capturedPrompts.stream().anyMatch(_.contains("喵君")) shouldBe true
@@ -426,11 +417,11 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         IncomingLine(1L, 1001L, "喵君", "今天写了一天代码", 1000L, isBot = false),
         IncomingLine(2L, 9L, "你", "辛苦啦早点休息", 1001L, isBot = true),
       )
-      run(svc.observeBatch(batch))
+      TestSupport.runZio(svc.observeBatch(batch))
 
-      run(socialPool.getProfile(9L)) shouldBe None
-      run(socialPool.listRelationsFor(9L)) shouldBe empty
-      run(socialPool.getProfile(1001L)).map(_.preferredName) shouldBe Some("喵君")
+      TestSupport.runZio(socialPool.getProfile(9L)) shouldBe None
+      TestSupport.runZio(socialPool.listRelationsFor(9L)) shouldBe empty
+      TestSupport.runZio(socialPool.getProfile(1001L)).map(_.preferredName) shouldBe Some("喵君")
       seenUserPrompts.get(0) should include("你(机器人)：辛苦啦早点休息")
       seenUserPrompts.get(0) should not include "你(9)"
     }
@@ -479,7 +470,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       topicPicker = idlePicker,
       cfg = () => cfg,
     )
-    run(dream.runNightly())
+    TestSupport.runZio(dream.runNightly())
     socialMaintenanceCalls.get() shouldBe 1
     netSenseMaintenanceCalls.get() shouldBe 1
 
@@ -509,7 +500,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       topicPicker = idlePicker,
       cfg = () => cfgNoKey,
     )
-    run(dreamNoKey.runNightly())
+    TestSupport.runZio(dreamNoKey.runNightly())
     socialNoKey.get() shouldBe 0
     netSenseNoKey.get() shouldBe 1
   }
@@ -519,7 +510,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
       val now = LocalDateTime.of(2026, 12, 3, 15, 0)
       // 老群友 2002 之前发过言，库里已有外号「真葱」；本次批里 2002 沉默
-      run(socialPool.touchSpeaker(2002L, "真葱", now))
+      TestSupport.runZio(socialPool.touchSpeaker(2002L, "真葱", now))
       // 3003 从未发过言，但在群成员列表里唯一叫「青岚」
       val groupMembers = List(
         GroupMemberInfo(userId = 3003L, nickname = "青岚", card = "画师青岚"),
@@ -558,15 +549,15 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       val batch = List(
         IncomingLine(1L, 1001L, "喵君", "介绍下青岚，她超会画猫；对了真葱最近迷上摄影了", 1000L, isBot = false),
       )
-      run(svc.observeBatch(chat, batch))
+      TestSupport.runZio(svc.observeBatch(chat, batch))
 
       seenPrompt.get(0) should include("2002 真葱")
       seenPrompt.get(0) should include("3003 画师青岚")
       // 本人不在场的听闻锁在本群；用当前会话查看才能读到
-      run(socialPool.listActiveFactsFor(2002L, chat)).map(_.content) shouldBe List("最近迷上摄影")
-      run(socialPool.listActiveFactsFor(3003L, chat)).map(_.content) shouldBe List("超会画猫")
-      run(socialPool.listRelationsFor(3003L, chat)).map(_.relation) shouldBe List("朋友介绍的画友")
-      run(socialPool.listActiveFactsFor(2002L, ChatInfo("group", 999L))) shouldBe empty
+      TestSupport.runZio(socialPool.listActiveFactsFor(2002L, chat)).map(_.content) shouldBe List("最近迷上摄影")
+      TestSupport.runZio(socialPool.listActiveFactsFor(3003L, chat)).map(_.content) shouldBe List("超会画猫")
+      TestSupport.runZio(socialPool.listRelationsFor(3003L, chat)).map(_.relation) shouldBe List("朋友介绍的画友")
+      TestSupport.runZio(socialPool.listActiveFactsFor(2002L, ChatInfo("group", 999L))) shouldBe empty
     }
   }
 
@@ -574,7 +565,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     withSocialEngine { (_, socialPool, chat) =>
       val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
       val now = LocalDateTime.of(2026, 12, 3, 15, 0)
-      run(socialPool.touchSpeaker(1001L, "喵君", now))
+      TestSupport.runZio(socialPool.touchSpeaker(1001L, "喵君", now))
       val stubClient = new OpenAiChatClient(() => cfg) {
         override def complete(
           system: String,
@@ -606,27 +597,27 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         cfg = () => cfg,
         groupMembersLookup = _ => ZIO.succeed(Nil),
       )
-      run(
+      TestSupport.runZio(
         svc.observeBatch(
           chat,
           List(IncomingLine(1L, 1001L, "喵君", "介绍下我大学同学阿明，外号大猫，超会修电脑", 1000L)),
         ),
       )
-      run(socialPool.listPending(chat)).map(_.name) shouldBe List("阿明")
+      TestSupport.runZio(socialPool.listPending(chat)).map(_.name) shouldBe List("阿明")
 
       // 认领前：群友问起「大猫」，座位图已经能提示
       val askEvent = groupMsg(2L, "大猫平时干嘛的", 1001L, chat.chatId)
-      val seatBeforeClaim = run(svc.buildSeatMap(chat, askEvent, Nil, "大猫平时干嘛的")).body.get
+      val seatBeforeClaim = TestSupport.runZio(svc.buildSeatMap(chat, askEvent, Nil, "大猫平时干嘛的")).body.get
       seatBeforeClaim should include("刚听群友提过但还没认出本人")
       seatBeforeClaim should include("阿明（超会修电脑；与喵君：大学同学）")
 
       // 之后 4004 现身并自报家门「我是大猫」→ 自动认领进正式档案 + 关系边
       val newcomerEvent = groupMsg(3L, "大家好我是大猫", 4004L, chat.chatId)
-      run(svc.touchIncoming(newcomerEvent))
+      TestSupport.runZio(svc.touchIncoming(newcomerEvent))
 
-      run(socialPool.listPending(chat)) shouldBe empty
-      run(socialPool.listActiveFactsFor(4004L, chat)).map(_.content) shouldBe List("超会修电脑")
-      run(socialPool.listRelationsFor(4004L, chat)).map(_.relation) shouldBe List("大学同学")
+      TestSupport.runZio(socialPool.listPending(chat)) shouldBe empty
+      TestSupport.runZio(socialPool.listActiveFactsFor(4004L, chat)).map(_.content) shouldBe List("超会修电脑")
+      TestSupport.runZio(socialPool.listRelationsFor(4004L, chat)).map(_.relation) shouldBe List("大学同学")
     }
   }
 
@@ -663,19 +654,19 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         chatClient = stubClient,
         cfg = () => cfg,
       )
-      run(
+      TestSupport.runZio(
         svc.observeFastTurn(
           chat,
           IncomingLine(1L, 5005L, "五号", "以后叫我阿五吧，今天真累", 1000L),
         ),
       )
-      run(socialPool.listActiveFactsFor(5005L, chat)).map(_.content) should contain allOf (
+      TestSupport.runZio(socialPool.listActiveFactsFor(5005L, chat)).map(_.content) should contain allOf (
         "以后叫我阿五",
         "今天看起来很累",
       )
       // 异群与私聊只能看到 global 的称呼，看不到 chat 级的主观印象
-      run(socialPool.listActiveFactsFor(5005L, ChatInfo("group", 999L))).map(_.content) shouldBe List("以后叫我阿五")
-      run(socialPool.listActiveFactsFor(5005L, ChatInfo("private", 5005L))).map(_.content) shouldBe List("以后叫我阿五")
+      TestSupport.runZio(socialPool.listActiveFactsFor(5005L, ChatInfo("group", 999L))).map(_.content) shouldBe List("以后叫我阿五")
+      TestSupport.runZio(socialPool.listActiveFactsFor(5005L, ChatInfo("private", 5005L))).map(_.content) shouldBe List("以后叫我阿五")
     }
   }
 
@@ -755,14 +746,14 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     )
 
     // 1. @ 触发走立即路径：绝不调用 buildJudgeHint
-    run(service.maybeReply(groupMsg(81L, "[CQ:at,qq=9] 喝红茶吗", 1001L, 67L, out)))
-    run(awaitUntil(sent.size() >= 1))
+    TestSupport.runZio(service.maybeReply(groupMsg(81L, "[CQ:at,qq=9] 喝红茶吗", 1001L, 67L, out)))
+    TestSupport.runZio(TestSupport.awaitUntil(sent.size() >= 1))
     hintCalls.get() shouldBe 0
     seenHints.get(0) should not include "红茶"
 
     // 2. 普通群聊走裁判路径：应注入 buildJudgeHint
-    run(service.maybeReply(groupMsg(82L, "今天泡了壶红茶", 1002L, 68L, out)))
-    run(awaitUntil(sent.size() >= 2))
+    TestSupport.runZio(service.maybeReply(groupMsg(82L, "今天泡了壶红茶", 1002L, 68L, out)))
+    TestSupport.runZio(TestSupport.awaitUntil(sent.size() >= 2))
     hintCalls.get() shouldBe 1
     seenHints.get(1) should include("你平时很喜欢「红茶」")
   }
@@ -770,7 +761,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
   "TopicCardMemoryEngine.buildJudgeHint" should "combine A topic heat, B speaker tone, and C preference stance" in {
     withSocialEngine { (_, socialPool, chat) =>
       val now = LocalDateTime.of(2026, 12, 3, 15, 0)
-      run(socialPool.touchSpeaker(1001L, "喵君", now))
+      TestSupport.runZio(socialPool.touchSpeaker(1001L, "喵君", now))
       val hCfg = new HikariConfig()
       hCfg.setJdbcUrl(
         s"jdbc:h2:mem:jam-pref-hint-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
@@ -833,7 +824,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
           chatClient = stubChat,
           cfg = () => appCfg,
         )
-        run(prefSvc.syncInnateFromPersona("喜欢的食物：红茶"))
+        TestSupport.runZio(prefSvc.syncInnateFromPersona("喜欢的食物：红茶"))
         val tPool = new ChatTopicCardPool(pxa) {
           override def listRecentForMerge(
             chat: ChatInfo,
@@ -856,7 +847,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         val engine = new TopicCardMemoryEngine(
           pool = tPool,
           chatClient = stubChat,
-          buffer = run(o.lartifa.jam.llm.memory.topic_card.TopicCardBuffer.make(new ChatDebouncer())),
+          buffer = TestSupport.runZio(o.lartifa.jam.llm.memory.topic_card.TopicCardBuffer.make(new ChatDebouncer())),
           social = new SocialMemoryService(
             pool = socialPool,
             topicPool = tPool,
@@ -874,9 +865,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         )
         // 通过公开接口推入 1 条人类消息 + 1 条 Bot 回复（batchSize=2 自动触发 flush），建立 A 区内存快照
         val m1 = groupMsg(1L, "今天下午来泡一壶红茶聊聊", 1001L, chat.chatId)
-        run(engine.observeIncoming(m1, m1.message))
-        run(engine.observeAfterReply(m1, m1.message, "好呀我也想喝红茶"))
-        val hint = run(
+        TestSupport.runZio(engine.observeIncoming(m1, m1.message))
+        TestSupport.runZio(engine.observeAfterReply(m1, m1.message, "好呀我也想喝红茶"))
+        val hint = TestSupport.runZio(
           engine.buildJudgeHint(
             chat,
             groupMsg(3L, "红茶配点心真不错", 1001L, chat.chatId),
@@ -895,8 +886,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
     "hard-lock bot preferredName, block peer name as bot alias, and surface master self relation with evidence=1" in {
       withSocialEngine { (_, socialPool, chat) =>
         val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
-        run(socialPool.touchSpeaker(1001L, "喵君"))
-        run(socialPool.touchSpeaker(2002L, "花匠"))
+        TestSupport.runZio(socialPool.touchSpeaker(1001L, "喵君"))
+        TestSupport.runZio(socialPool.touchSpeaker(2002L, "花匠"))
         val stubClient = new OpenAiChatClient(() => cfg) {
           override def complete(
             system: String,
@@ -933,15 +924,15 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
           IncomingLine(1L, 1001L, "喵君", "花匠是艾尔菲斯的老师，她还会做甜点", 1000L, isBot = false),
           IncomingLine(2L, 2002L, "花匠", "哈哈没错大家也叫她小艾", 1001L, isBot = false),
         )
-        run(svc.observeBatch(chat, batch))
+        TestSupport.runZio(svc.observeBatch(chat, batch))
 
-        val bot = run(socialPool.getProfile(9L)).get
+        val bot = TestSupport.runZio(socialPool.getProfile(9L)).get
         bot.preferredName shouldBe "艾尔菲斯"
         bot.aliases shouldBe "小艾"
 
         // 主人发言批次写入的自我关系应升为 master + global，即便 evidence_count=1 也能在跨群小饭桌看到
         val otherChat = ChatInfo("group", chat.chatId + 99)
-        val seatOpt = run(
+        val seatOpt = TestSupport.runZio(
           svc.buildSeatMap(
             otherChat,
             groupMsg(3L, "花匠今天来了吗", 2002L, otherChat.chatId),
@@ -994,8 +985,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
             recordBotReply = (_, _) => ZIO.succeed(true),
             recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
           )
-          run(svc.maybeReply(groupMsg(901L, "懒得弄了", 1001L, chat.chatId)))
-          run(awaitUntil(!capturedSilence.isEmpty))
+          TestSupport.runZio(svc.maybeReply(groupMsg(901L, "懒得弄了", 1001L, chat.chatId)))
+          TestSupport.runZio(TestSupport.awaitUntil(!capturedSilence.isEmpty))
           val silence = capturedSilence.get(0)
           val occurrences = "陷入僵局".r.findAllIn(silence).length
           occurrences shouldBe 1
@@ -1011,9 +1002,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       val groupB = ChatInfo("group", 8888L)
       val cfg = baseCfg(socialEnabled = true).copy(reflectApiKey = "sk-reflect")
       val now = LocalDateTime.of(2026, 12, 3, 22, 30)
-      run(socialPool.touchSpeaker(3985L, "马雅茹", now))
-      run(socialPool.addMasterFact(3985L, "主人手动记下：怕冷", SocialKinds.Preference))
-      run(
+      TestSupport.runZio(socialPool.touchSpeaker(3985L, "马雅茹", now))
+      TestSupport.runZio(socialPool.addMasterFact(3985L, "主人手动记下：怕冷", SocialKinds.Preference))
+      TestSupport.runZio(
         socialPool.applyDelta(
           SocialDelta(
             profiles = List(
@@ -1077,7 +1068,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
         cfg = () => cfg,
       )
 
-      run(svc.runNightlyMaintenance())
+      TestSupport.runZio(svc.runNightlyMaintenance())
 
       // 1) global 阶段看不到任何 groupA / groupB 的 impression
       val captured = seenPrompts.toArray.toList.map(_.asInstanceOf[(String, String)])
@@ -1090,18 +1081,18 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       groupACall._2 should not include "groupB"
 
       // 3) 私聊 / groupB 看不到 groupA 的小圈子 impression，只能看到精简后的 global + master + 各自群
-      val dmFacts = run(socialPool.listActiveFactsFor(3985L, ChatInfo("private", 3985L))).map(_.content)
+      val dmFacts = TestSupport.runZio(socialPool.listActiveFactsFor(3985L, ChatInfo("private", 3985L))).map(_.content)
       dmFacts should contain("主人手动记下：怕冷")
       dmFacts should contain("居家办公、冬天怕冷，进被炉容易犯困；养了13岁小猫mushroom")
       dmFacts should not contain "爱玩中二设定，常自称快乐触手或法王手下"
       dmFacts should not contain "groupB内吐槽某人很严格"
 
-      val groupAFacts = run(socialPool.listActiveFactsFor(3985L, groupA)).map(_.content)
+      val groupAFacts = TestSupport.runZio(socialPool.listActiveFactsFor(3985L, groupA)).map(_.content)
       groupAFacts should contain("爱玩中二设定，常自称快乐触手或法王手下")
       groupAFacts should not contain "网名mayaru群里顺口叫玛雅蠕"
       groupAFacts should not contain "groupB内吐槽某人很严格"
 
-      val groupBFacts = run(socialPool.listActiveFactsFor(3985L, groupB)).map(_.content)
+      val groupBFacts = TestSupport.runZio(socialPool.listActiveFactsFor(3985L, groupB)).map(_.content)
       groupBFacts should contain allOf ("groupB内吐槽某人很严格", "groupB内开玩笑自称隐士")
       groupBFacts should not contain "爱玩中二设定，常自称快乐触手或法王手下"
     }
@@ -1112,10 +1103,10 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       val cfg = baseCfg(socialEnabled = true)
       val now = LocalDateTime.of(2026, 12, 3, 15, 0)
       val memberCalls = new AtomicInteger(0)
-      run(socialPool.touchSpeaker(1001L, "喵君", now))
-      run(socialPool.touchSpeaker(2002L, "花匠", now))
-      run(socialPool.touchSpeaker(3003L, "真葱", now))
-      run(
+      TestSupport.runZio(socialPool.touchSpeaker(1001L, "喵君", now))
+      TestSupport.runZio(socialPool.touchSpeaker(2002L, "花匠", now))
+      TestSupport.runZio(socialPool.touchSpeaker(3003L, "真葱", now))
+      TestSupport.runZio(
         socialPool.applyDelta(
           SocialDelta(
             profiles = List(
@@ -1200,7 +1191,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       )
 
       val openEvent = groupMsg(10L, "群里你最喜欢谁", 1001L, chat.chatId)
-      val openSeat = run(svc.buildSeatMap(chat, openEvent, Nil, "群里你最喜欢谁")).body.get
+      val openSeat = TestSupport.runZio(svc.buildSeatMap(chat, openEvent, Nil, "群里你最喜欢谁")).body.get
       openSeat should include("本群认识人候选")
       openSeat should include("喵君")
       openSeat should include("花匠")
@@ -1211,20 +1202,20 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
       // 空池：别群说话，本群无 chat 域证据
       val otherChat = ChatInfo("group", 999L)
       val emptyEvent = groupMsg(11L, "群里谁最烦", 1001L, otherChat.chatId)
-      val emptySeat = run(svc.buildSeatMap(otherChat, emptyEvent, Nil, "群里谁最烦")).body.get
+      val emptySeat = TestSupport.runZio(svc.buildSeatMap(otherChat, emptyEvent, Nil, "群里谁最烦")).body.get
       emptySeat should include("本群还没记下几个")
       memberCalls.get() shouldBe 0
 
       // 已具名：句中解析到第三人，不注入开放全池
       val namedEvent = groupMsg(12L, "群里谁最烦真葱", 1001L, chat.chatId)
-      val namedSeat = run(svc.buildSeatMap(chat, namedEvent, Nil, "群里谁最烦真葱")).body.get
+      val namedSeat = TestSupport.runZio(svc.buildSeatMap(chat, namedEvent, Nil, "群里谁最烦真葱")).body.get
       namedSeat should not include "本群认识人候选"
       namedSeat should not include "本群还没记下几个"
       memberCalls.get() shouldBe 0
 
       // ListKnown 仍可拉成员表，且与 OpenPick 不抢答
       val listEvent = groupMsg(13L, "群里都有谁", 1001L, chat.chatId)
-      val listSeat = run(svc.buildSeatMap(chat, listEvent, Nil, "群里都有谁")).body.get
+      val listSeat = TestSupport.runZio(svc.buildSeatMap(chat, listEvent, Nil, "群里都有谁")).body.get
       listSeat should include("你在本群认识")
       memberCalls.get() should be > 0
     }

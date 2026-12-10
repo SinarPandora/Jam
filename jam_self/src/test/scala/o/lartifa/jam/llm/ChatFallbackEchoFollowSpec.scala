@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip}
@@ -9,7 +11,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 
 import java.time.LocalDateTime
 import java.util.concurrent.CopyOnWriteArrayList
@@ -18,42 +20,9 @@ import scala.jdk.CollectionConverters.*
 
 class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 8000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
+
 
   private def record(
     id: Long,
@@ -235,10 +204,10 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(20L, text, 2L, 9401L, recordingOutbound(sent)))
-        _ <- awaitUntil(sent.size() >= 1 && gate.spokeCount.get() >= 1, timeoutMs = 12000L)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(20L, text, 2L, 9401L, recordingOutbound(sent)))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1 && gate.spokeCount.get() >= 1, timeoutMs = 12000L)
       } yield ()
     }
 
@@ -271,8 +240,8 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
-      service.maybeReply(makeGroupMsg(22L, text, 2L, 9402L, recordingOutbound(sent))) *>
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(22L, text, 2L, 9402L, recordingOutbound(sent))) *>
         ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -307,8 +276,8 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
-      service.maybeReply(makeGroupMsg(32L, text, 2L, 9403L, recordingOutbound(sent))) *>
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(32L, text, 2L, 9403L, recordingOutbound(sent))) *>
         ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -343,8 +312,8 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
-      service.maybeReply(makeGroupMsg(42L, text, 2L, 9404L, recordingOutbound(sent))) *>
+    TestSupport.runZio {
+      service.maybeReply(TestSupport.makeGroupMsg(42L, text, 2L, 9404L, recordingOutbound(sent))) *>
         ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -378,9 +347,9 @@ class ChatFallbackEchoFollowSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
+    TestSupport.runZio {
       service.maybeReply(
-        makeGroupMsg(52L, "今天天气不错", 2L, 9405L, recordingOutbound(sent)),
+        TestSupport.makeGroupMsg(52L, "今天天气不错", 2L, 9405L, recordingOutbound(sent)),
       ) *> ZIO.sleep(Duration.fromMillis(80))
     }
 

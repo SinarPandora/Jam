@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.database.SocialProfileFactRecord
+import o.lartifa.jam.llm.memory.FencedJson
 import o.lartifa.jam.llm.{PersonMemoryMerge, ReplyBubbles}
 import org.json4s.jackson.JsonMethods.parse
 import org.json4s.{DefaultFormats, JArray, JString, JValue}
@@ -283,8 +284,8 @@ object SocialFactConsolidator {
   }
 
   private[social] def parseFactArray(raw: String): Option[List[(String, String)]] = {
-    val cleaned = stripJson(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
-    extractObject(cleaned).flatMap { jsonStr =>
+    val cleaned = FencedJson.stripFence(ReplyBubbles.stripThinking(Option(raw).getOrElse("")))
+    FencedJson.extractObject(cleaned).flatMap { jsonStr =>
       try {
         parse(jsonStr) \ "facts" match {
           case JArray(arr) =>
@@ -308,21 +309,4 @@ object SocialFactConsolidator {
       case _          => None
     }
 
-  private def stripJson(raw: String): String = {
-    val t = Option(raw).map(_.trim).getOrElse("")
-    if (t.startsWith("```")) {
-      t.linesIterator
-        .dropWhile(l => l.trim.startsWith("```"))
-        .takeWhile(l => !l.trim.startsWith("```"))
-        .mkString("\n")
-        .trim
-    } else t
-  }
-
-  private def extractObject(raw: String): Option[String] = {
-    val start = raw.indexOf('{')
-    val end = raw.lastIndexOf('}')
-    if (start >= 0 && end > start) Some(raw.substring(start, end + 1))
-    else None
-  }
 }

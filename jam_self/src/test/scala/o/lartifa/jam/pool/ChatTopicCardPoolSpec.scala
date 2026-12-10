@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.model.ChatInfo
 import org.scalatest.flatspec.AnyFlatSpec
@@ -13,10 +15,7 @@ import zio.blocks.sql.*
 
 class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def withPool[A](body: ChatTopicCardPool => A): A = {
     Class.forName("org.h2.Driver")
@@ -29,7 +28,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE chat_topic_cards (
             id BIGSERIAL PRIMARY KEY,
@@ -55,7 +54,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
     val chat = ChatInfo("group", 42L)
     val other = ChatInfo("group", 99L)
     val noon = LocalDateTime.of(2026, 12, 2, 12, 0)
-    val id1 = run(
+    val id1 = TestSupport.runZio(
       pool.insertCard(
         chat = chat,
         title = "绝区零",
@@ -71,7 +70,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
     )
     id1 should be > 0L
 
-    val idOther = run(
+    val idOther = TestSupport.runZio(
       pool.insertCard(
         chat = other,
         title = "别群话题",
@@ -87,7 +86,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
     )
     idOther should be > 0L
 
-    run(
+    TestSupport.runZio(
       pool.updateCard(
         chat = chat,
         id = id1,
@@ -101,7 +100,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
       ),
     ) shouldBe true
 
-    val ranged = run(
+    val ranged = TestSupport.runZio(
       pool.listByTimeRange(
         chat,
         start = LocalDateTime.of(2026, 12, 2, 11, 0),
@@ -112,14 +111,14 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
     ranged.map(_.title) shouldBe Seq("绝区零新图")
     ranged.head.summary shouldBe "更新后的摘要"
 
-    val latest = run(pool.listLatest(chat, 5))
+    val latest = TestSupport.runZio(pool.listLatest(chat, 5))
     latest.map(_.id) shouldBe Seq(id1)
 
-    run(pool.deleteById(other, id1)) shouldBe false
-    run(pool.deleteById(chat, id1)) shouldBe true
-    run(pool.listLatest(chat, 5)) shouldBe empty
+    TestSupport.runZio(pool.deleteById(other, id1)) shouldBe false
+    TestSupport.runZio(pool.deleteById(chat, id1)) shouldBe true
+    TestSupport.runZio(pool.listLatest(chat, 5)) shouldBe empty
 
-    run(
+    TestSupport.runZio(
       pool.insertCard(
         chat = chat,
         title = "拔电源",
@@ -133,15 +132,15 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
         lastActiveAt = noon,
       ),
     )
-    run(pool.clearChat(chat)) should be > 0
-    run(pool.listLatest(chat, 5)) shouldBe empty
-    run(pool.listLatest(other, 5)).map(_.title) shouldBe Seq("别群话题")
+    TestSupport.runZio(pool.clearChat(chat)) should be > 0
+    TestSupport.runZio(pool.listLatest(chat, 5)) shouldBe empty
+    TestSupport.runZio(pool.listLatest(other, 5)).map(_.title) shouldBe Seq("别群话题")
   }
 
   it should "list recent cards for merge by last_active_at" in withPool { pool =>
     val chat = ChatInfo("group", 7L)
     val now = LocalDateTime.of(2026, 12, 2, 16, 0)
-    run(
+    TestSupport.runZio(
       pool.insertCard(
         chat = chat,
         title = "旧卡",
@@ -155,7 +154,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
         lastActiveAt = now.minusHours(5),
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.insertCard(
         chat = chat,
         title = "新卡",
@@ -169,7 +168,7 @@ class ChatTopicCardPoolSpec extends AnyFlatSpec with Matchers {
         lastActiveAt = now.minusMinutes(5),
       ),
     )
-    val recent = run(pool.listRecentForMerge(chat, now.minusHours(2), 6))
+    val recent = TestSupport.runZio(pool.listRecentForMerge(chat, now.minusHours(2), 6))
     recent.map(_.title) shouldBe Seq("新卡")
   }
 }

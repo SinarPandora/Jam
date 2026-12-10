@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip}
@@ -9,7 +11,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 
 import java.time.LocalDateTime
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
@@ -18,36 +20,9 @@ import scala.jdk.CollectionConverters.*
 
 class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(id: Long, text: String, sender: Long, groupId: Long, out: OutboundGateway): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
+
 
   private def record(
     id: Long,
@@ -232,10 +207,10 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       client,
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(10L, "有人吗", 3L, 9301L, recordingOutbound(sent)))
-        _ <- awaitUntil(gate.markCount.get() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(10L, "有人吗", 3L, 9301L, recordingOutbound(sent)))
+        _ <- TestSupport.awaitUntil(gate.markCount.get() >= 1, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -276,10 +251,10 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       client,
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(11L, "冷场测试", 3L, 9302L, recordingOutbound(sent)))
-        _ <- awaitUntil(gate.markCount.get() >= 1 && lullJudgeCalls.get() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(11L, "冷场测试", 3L, 9302L, recordingOutbound(sent)))
+        _ <- TestSupport.awaitUntil(gate.markCount.get() >= 1 && lullJudgeCalls.get() >= 1, timeoutMs = 2000L)
       } yield ()
     }
 
@@ -320,10 +295,10 @@ class ChatFallbackLullSpec extends AnyFlatSpec with Matchers {
       client,
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(12L, "门禁跳过冷场", 3L, 9303L, recordingOutbound(sent)))
-        _ <- awaitUntil(gate.markCount.get() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(12L, "门禁跳过冷场", 3L, 9303L, recordingOutbound(sent)))
+        _ <- TestSupport.awaitUntil(gate.markCount.get() >= 1, timeoutMs = 2000L)
       } yield ()
     }
 

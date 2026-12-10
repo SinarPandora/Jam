@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -232,17 +234,13 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
         zio.ZIO.succeed("ok")
       }
     }
-    val out = zio.Unsafe.unsafe { implicit u =>
-      zio.Runtime.default.unsafe
-        .run(
-          sub.completeAttributed(
-            "sys",
-            "usr",
-            images = List(OpenAiChatClient.LabeledImage("data:image/png;base64,aaa", "【附图#1｜发送人：对】")),
-          ),
-        )
-        .getOrThrowFiberFailure()
-    }
+    val out = TestSupport.runZio(
+      sub.completeAttributed(
+        "sys",
+        "usr",
+        images = List(OpenAiChatClient.LabeledImage("data:image/png;base64,aaa", "【附图#1｜发送人：对】")),
+      ),
+    )
     out shouldBe "ok"
     capturedImages shouldBe List("data:image/png;base64,aaa")
   }

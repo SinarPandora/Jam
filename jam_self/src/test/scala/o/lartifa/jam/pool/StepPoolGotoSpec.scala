@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
@@ -8,7 +10,7 @@ import org.junit.runner.RunWith
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import org.scalatestplus.junit.JUnitRunner
-import zio.{FiberFailure, Runtime, Unsafe}
+import zio.{FiberFailure}
 
 import java.sql.Timestamp
 
@@ -57,9 +59,7 @@ class StepPoolGotoSpec extends AnyFlatSpec with Matchers {
         new Timestamp(0L),
       )
     val failure = intercept[FiberFailure] {
-      Unsafe.unsafe { implicit u =>
-        Runtime.default.unsafe.run(pool.goto(999L)).getOrThrowFiberFailure()
-      }
+      TestSupport.runZio(pool.goto(999L))
     }
     failure.getCause shouldBe a[ExecutionException]
   }
