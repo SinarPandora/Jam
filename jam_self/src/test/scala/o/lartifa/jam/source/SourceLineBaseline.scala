@@ -10,7 +10,6 @@ package o.lartifa.jam.source
 object SourceLineBaseline {
 
   val lines: Map[String, Int] = Map(
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/command/LLMMasterCommands.scala" -> 541,
     "jam_self/src/main/scala/o/lartifa/jam/engine/ssdl/parser/CommandParser.scala" -> 682,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ChatCurrentImages.scala" -> 547,
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 726,
