@@ -3,6 +3,7 @@ package jam.plugins.cool.apis.commands
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.exception.ExecutionException
+import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
@@ -40,7 +41,7 @@ object AntiMotivationalQuotes extends AntiMotivationalQuotes {
    */
   override def execute()(implicit context: CommandExecuteContext): Task[String] =
     ZIO.attemptBlocking {
-      val resp = jParse(requests.get("https://www.iowen.cn/jitang/api/").text())
+      val resp = jParse(TimedHttp.get("https://www.iowen.cn/jitang/api/").text())
       if ((resp \ "status").extract[Int] != 1) throw ExecutionException("毒鸡汤 API 暂时不可用")
       val amq = (resp \ "data" \ "content" \ "content").extract[String]
       reply(amq)

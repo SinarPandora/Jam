@@ -85,6 +85,7 @@ object QMessageListener {
       if (!isRecordSuccess) {
         MasterUtil.notifyMaster(s"%s，记忆系统出现问题，无法记录消息历史，消息内容为：${eventMessage.message}")
         MasterUtil.notifyMaster(s"这将导致消息无法被正确回复，Bot即将关闭...")
+        // 记不住历史就不能正确回复。这里已经打过日志并通知主人，停进程是故意的，不要改成只记一条日志继续跑。
         sys.exit(1)
       }
       true

@@ -336,6 +336,7 @@ object JamLoader {
         if (outFile.exists) outFile.delete()
         outFile.createFile().writeText(result)
         logger.log(s"${AnsiColor.GREEN}${steps.size}条SSDL脚本已全部编译完毕并导出！")
+        // --compile 成功就停在这里。若返回 Bootloader，后面还会把机器人拉起来。
         sys.exit(0)
       }
 

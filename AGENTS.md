@@ -27,3 +27,4 @@
 - 生产 launchd 重启：❌ `bootout` 后再 `bootstrap` 可能报 `Input/output error` 且服务消失 → ✅ 日常只用 `launchctl kickstart -k gui/$(id -u)/com.sinar.arfiesbot`；若服务已卸掉，先 `launchctl enable` 再 `bootstrap`
 - LLM 单测传 `OpenAiChatClient`：❌ 直接传未覆写 `complete` 的 `new OpenAiChatClient(() => cfg)` 且配了 `http://localhost` + 假 `apiKey` → 触发反思时真实发 HTTP，`requests-scala` 会卡死在 `PipedInputStream.awaitSpace` 并拖死 forked test worker → ✅ 单测里一律覆写 `complete` 返回固定结果或快速失败
 - 云端默认只有 OpenJDK 21：❌ `sbt` 编 jam_self 报 `release version 25 not supported` → ✅ 先装 Temurin 25，`JAVA_HOME` 指过去再跑
+- sbtn 一次跑多个任务：❌ `sbtn "jam_self/Test/compile" "cool_apis/compile"` 报 `Expected whitespace` → ✅ 写成一条 `sbtn "jam_self/Test/compile; cool_apis/compile"`
