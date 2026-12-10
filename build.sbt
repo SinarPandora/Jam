@@ -8,7 +8,7 @@ ThisBuild / javacOptions ++= Seq("--release", "25")
 // 3.0-migration：保留 2.13 写法可编译，并把差异报成警告（json4s Manifest、package object）
 ThisBuild / scalacOptions ++= Seq("-source:3.0-migration")
 ThisBuild / resolvers += "jitpack" at "https://jitpack.io"
-// Packaging does not need javadoc/scaladoc artifacts (lombok -processorpath breaks javadoc)
+// 打包不带 javadoc / scaladoc
 ThisBuild / Compile / packageDoc / publishArtifact := false
 Global / excludeLintKeys += packageDoc / publishArtifact
 
@@ -16,7 +16,8 @@ val slickVersion = "3.5.2"
 val groovyVersion = "3.0.25"
 val scalatestVersion = "3.2.19"
 val flywayVersion = "11.7.2"
-val zioVersion = "2.1.21"
+// 跟 zio-http 3.12 实际带进来的是同一版。写成 2.1.21 时编译用的是 2.1.27，未使用依赖检查会对不上这个 jar
+val zioVersion = "2.1.27"
 val zioHttpVersion = "3.12.0"
 val zioBlocksVersion = "0.0.56"
 val zioLoggingVersion = "2.5.5"
@@ -31,6 +32,8 @@ lazy val commonTestSettings: Seq[Setting[?]] = Seq(
     "com.github.sbt" % "junit-interface" % "0.13.3" % Test,
   ),
   testOptions += Tests.Argument(TestFrameworks.JUnit, "-q", "-v"),
+  // sbt 2 里 test 是 InputTask，挂在 executeTests 上，sbtn test 会先跑未使用依赖检查
+  Test / executeTests := (Test / executeTests).dependsOn(unusedCompileDependenciesTest).value,
 )
 
 lazy val jam_utils = (project in file("jam_utils"))
@@ -38,9 +41,7 @@ lazy val jam_utils = (project in file("jam_utils"))
   .settings(
     name := "jam_utils",
     libraryDependencies ++= Seq(
-      "org.scala-lang.modules" %% "scala-parallel-collections" % "1.2.0",
       "com.github.pathikrit" %% "better-files" % "3.9.2",
-      "org.eclipse.jgit" % "org.eclipse.jgit" % "5.13.0.202109080827-r",
     ),
   )
 
@@ -55,9 +56,10 @@ lazy val one_bot_runtime = (project in file("one_bot_runtime"))
       "dev.zio" %% "zio" % zioVersion,
       "dev.zio" %% "zio-http" % zioHttpVersion,
       "dev.zio" %% "zio-blocks-next-schema" % zioBlocksVersion,
-      "dev.zio" %% "zio-logging" % zioLoggingVersion,
+      // SLF4J 后端在 zio-logging-slf4j2 里；zio-logging 由它传递带入
       "dev.zio" %% "zio-logging-slf4j2" % zioLoggingVersion,
-      "ch.qos.logback" % "logback-classic" % "1.5.18",
+      // 运行时日志实现，源码不引用
+      "ch.qos.logback" % "logback-classic" % "1.5.18" % Runtime,
       "dev.zio" %% "zio-test" % zioVersion % Test,
       "dev.zio" %% "zio-test-sbt" % zioVersion % Test,
     ),
@@ -84,26 +86,35 @@ lazy val jam_self = (project in file("jam_self"))
       "org.reflections" % "reflections" % "0.10.2",
       "net.redhogs.cronparser" % "cron-parser-core" % "3.5",
       "com.typesafe.slick" %% "slick" % slickVersion,
-      "com.typesafe.slick" %% "slick-codegen" % slickVersion,
       "com.typesafe.slick" %% "slick-hikaricp" % slickVersion,
+      "org.scala-lang.modules" %% "scala-parallel-collections" % "1.2.0",
+      "org.eclipse.jgit" % "org.eclipse.jgit" % "5.13.0.202109080827-r",
       "dev.zio" %% "zio-blocks-next-sql" % zioBlocksVersion,
       "dev.zio" %% "zio-blocks-next-sql-zio" % zioBlocksVersion,
-      "com.h2database" % "h2" % "2.1.212",
-      "org.postgresql" % "postgresql" % "42.3.7",
       "org.flywaydb" % "flyway-core" % flywayVersion,
-      "org.flywaydb" % "flyway-database-postgresql" % flywayVersion,
-      "org.jsoup" % "jsoup" % "1.15.3",
-      "com.jayway.jsonpath" % "json-path" % "2.7.0",
+      // 聚合 POM，类在传递的 groovy 模块里。Lambda 脚本和 ScriptRunner 都靠它把整套模块带进来
       "org.codehaus.groovy" % "groovy-all" % groovyVersion,
-      "org.apache.httpcomponents.client5" % "httpclient5" % "5.1.3",
       "com.lihaoyi" %% "requests" % "0.9.0",
       "org.json4s" %% "json4s-jackson" % "4.0.7",
-      "com.sksamuel.scrimage" % "scrimage-core" % "4.0.30",
+      // filters 只在 runtime 依赖 core，编译期必须自己声明，版本跟 filters 对齐
+      "com.sksamuel.scrimage" % "scrimage-core" % "4.0.31",
       "com.sksamuel.scrimage" % "scrimage-filters" % "4.0.31",
       "com.github.kokorin.jaffree" % "jaffree" % "0.11.0",
       "com.github.houbb" % "pinyin" % "0.4.0",
       "com.github.hydevelop" % "HyLogger" % "4.0.254",
+      // 只给 test 源里的 code_generator.CodeGen 用
+      "com.typesafe.slick" %% "slick-codegen" % slickVersion % Test,
+      // 编译期没有 import。驱动按 bot.conf 里的类名加载；Flyway 的 PostgreSQL 方言靠 ServiceLoader；
+      // jsoup / json-path / httpclient5 被 conf/lambda 脚本 import。Test 会继承 Runtime，打包也会带上。
+      "com.h2database" % "h2" % "2.1.212" % Runtime,
+      "org.postgresql" % "postgresql" % "42.3.7" % Runtime,
+      "org.flywaydb" % "flyway-database-postgresql" % flywayVersion % Runtime,
+      "org.jsoup" % "jsoup" % "1.15.3" % Runtime,
+      "com.jayway.jsonpath" % "json-path" % "2.7.0" % Runtime,
+      "org.apache.httpcomponents.client5" % "httpclient5" % "5.1.3" % Runtime,
     ),
+    // 聚合 POM 自己没有类，检查会误报。不能删，见上面的依赖说明。
+    unusedCompileDependenciesFilter -= moduleFilter("org.codehaus.groovy", "groovy-all"),
     Universal / javaOptions ++= Seq(
       "-J-Xmx1024m",
       "-J-Xms512m",
