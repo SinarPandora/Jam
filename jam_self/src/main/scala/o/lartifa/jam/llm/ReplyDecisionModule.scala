@@ -26,21 +26,21 @@ import zio.{Task, ZIO}
  * 外层到点后只调 decide*，再按结果发送。
  */
 final class ReplyDecisionModule(
-  replyGate: () => ReplyGate,
-  replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict],
-  echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict],
-  replyLinesJudge: (
+  protected val replyGate: () => ReplyGate,
+  protected val replyJudge: (ChatMessage, Boolean, String, String, Set[Long]) => Task[Verdict],
+  protected val echoFollowJudge: (ChatMessage, GroupEchoFollow.Hit, Set[Long]) => Task[GroupEchoFollow.Verdict],
+  protected val replyLinesJudge: (
     ChatMessage,
     List[TopicLineGrouper.CandidateLine],
     String,
     Set[Long],
     Seq[MessageRecord],
   ) => Task[Map[String, LineAction]],
-  memoryEngine: () => MemoryEngine,
-  recentHistory: (ChatMessage, Int) => Task[Seq[MessageRecord]],
-  thinkEnabled: () => Boolean,
-  client: OpenAiChatClient,
-  cfg: () => LLMChatConfig,
+  protected val memoryEngine: () => MemoryEngine,
+  protected val recentHistory: (ChatMessage, Int) => Task[Seq[MessageRecord]],
+  protected val thinkEnabled: () => Boolean,
+  protected val client: OpenAiChatClient,
+  protected val cfg: () => LLMChatConfig,
   buildCandidateLines: (
     ChatMessage,
     Seq[MessageRecord],
@@ -48,14 +48,14 @@ final class ReplyDecisionModule(
     LLMChatConfig,
   ) => Task[List[TopicLineGrouper.CandidateLine]],
   asideHint: (ChatMessage, ChatInfo, LLMChatConfig) => Task[String],
-  usesDefaultReplyJudge: Boolean,
-  usesDefaultReplyLinesJudge: Boolean,
-  topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
-  nameShutMute: NameShutMute = NameShutMute.shared,
-  effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
-  nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
+  protected val usesDefaultReplyJudge: Boolean,
+  protected val usesDefaultReplyLinesJudge: Boolean,
+  protected val topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
+  protected val nameShutMute: NameShutMute = NameShutMute.shared,
+  protected val effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
+  protected val nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
   nowMs: () => Long = () => System.currentTimeMillis(),
-) {
+) extends ReplyDecisionSupport {
 
   /**
    * 立刻回：Direct∧闭嘴词 → 短回应并 arm；静音中仅 Direct 破窗后照常裁判；
@@ -434,142 +434,4 @@ final class ReplyDecisionModule(
         }
     }
 
-  private def checkNameShutMute(
-    chat: ChatInfo,
-    c: LLMChatConfig,
-    now: Long,
-  ): Task[GateDecision] =
-    nameShutMute.check(chat.serialize, c.replyGate, now)
-
-  private def checkTopicSilence(
-    event: ChatMessage,
-    chat: ChatInfo,
-    c: LLMChatConfig,
-    now: Long,
-  ): Task[GateDecision] =
-    if (!event.isInstanceOf[GroupMessage]) ZIO.succeed(Engage)
-    else topicShiftSilence.check(chat.serialize, c.replyGate, now)
-
-  private def checkFrequency(c: LLMChatConfig): Option[ReplyDecision.Skip] = {
-    val freq = LLMReplyFrequency.clamp(effectiveFrequency(c.replyFrequency))
-    if (freq >= 100) None
-    else if (freq <= 0) Some(ReplyDecision.Skip("LLM 回复频率跳过（0%）"))
-    else if (nextPercent() >= freq) Some(ReplyDecision.Skip(s"LLM 回复频率跳过（${freq}%）"))
-    else None
-  }
-
-  /**
-   * @return None 表示不是跟读支路，继续闲聊判决；Some 表示本轮已由跟读吃掉（含静默）。
-   */
-  private def decideEchoOrContinue(
-    event: ChatMessage,
-    chat: ChatInfo,
-    c: LLMChatConfig,
-    excludeIds: Set[Long],
-    skipGate: Boolean,
-  ): Task[Option[ReplyDecision]] = {
-    if (!c.echoFollowEnabled || !event.isInstanceOf[GroupMessage]) ZIO.succeed(None)
-    else {
-      val raw = Option(event.message).getOrElse("")
-      recentHistory(event, math.max(8, c.echoFollowMinHumans + 4)).flatMap { hist =>
-        GroupEchoFollow.classify(event, hist, raw, c) match {
-          case None =>
-            ZIO.succeed(None)
-          case Some(Left(())) =>
-            ZIO.succeed(Some(ReplyDecision.Skip("群复读硬过滤未过，静默")))
-          case Some(Right(hit)) =>
-            (if (skipGate) ZIO.succeed(Engage)
-             else replyGate().decide(event, chat, System.currentTimeMillis())).flatMap {
-              case GateSkip(reason) =>
-                ZIO.succeed(Some(ReplyDecision.Skip(s"群复读门禁跳过：$reason")))
-              case Engage =>
-                echoFollowJudge(event, hit, excludeIds).map {
-                  case GroupEchoFollow.Verdict.Skip =>
-                    Some(ReplyDecision.Skip("群复读判定：不跟"))
-                  case GroupEchoFollow.Verdict.Follow =>
-                    Some(ReplyDecision.EchoFollow(hit.text))
-                }
-            }
-        }
-      }
-    }
-  }
-
-  private def buildSilenceWithMemory(
-    event: ChatMessage,
-    chat: ChatInfo,
-    turnText: String,
-    extraHint: String,
-  ): Task[String] =
-    composeSilence(event, chat, turnText, extraHint, attachMemoryHint = true, "静默提示读取记忆失败")
-
-  private def judgeCandidateLines(
-    event: ChatMessage,
-    candidates: List[TopicLineGrouper.CandidateLine],
-    silenceHint: String,
-    excludeIds: Set[Long],
-    history: Seq[MessageRecord],
-    latestTurnText: String,
-  ): Task[Map[String, LineAction]] =
-    if (usesDefaultReplyLinesJudge && !usesDefaultReplyJudge) {
-      replyJudge(event, false, silenceHint, latestTurnText, excludeIds).map {
-        case Verdict.Skip  => Map(candidates.last.id -> LineAction.Skip)
-        case Verdict.Short => Map(candidates.last.id -> LineAction.Deep(think = false))
-        case Verdict.Deep  => Map(candidates.last.id -> LineAction.Deep(think = true))
-      }
-    } else if (usesDefaultReplyLinesJudge) {
-      ReplyJudge.decideLines(
-        event = event,
-        candidates = candidates,
-        silenceHint = silenceHint,
-        excludeMessageIds = excludeIds,
-        historyOverride = Some(history),
-        client = client,
-        cfg = cfg,
-      )
-    } else {
-      replyLinesJudge(event, candidates, silenceHint, excludeIds, history)
-    }
-
-  private def judged(
-    event: ChatMessage,
-    chat: ChatInfo,
-    lull: Boolean,
-    turnText: String,
-    excludeIds: Set[Long],
-    extraHint: String,
-    attachMemoryHint: Boolean,
-  ): Task[Verdict] =
-    composeSilence(event, chat, turnText, extraHint, attachMemoryHint, "回复判决读取记忆提示失败")
-      .flatMap(silence => replyJudge(event, lull, silence, turnText, excludeIds))
-
-  private def composeSilence(
-    event: ChatMessage,
-    chat: ChatInfo,
-    turnText: String,
-    extraHint: String,
-    attachMemoryHint: Boolean,
-    memoryFailScene: String,
-  ): Task[String] =
-    replyGate().humanSilence(chat).flatMap { case (n, ever) =>
-      val base =
-        Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
-      val hint =
-        if (!attachMemoryHint) ZIO.succeed("")
-        else
-          memoryEngine()
-            .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-            .orLogDefault(memoryFailScene, "")
-      hint.map(m => Seq(base, m).map(_.trim).filter(_.nonEmpty).mkString("\n"))
-    }
-
-  private def useDeepThink(
-    verdict: Verdict,
-    chatKey: String,
-    immediate: Boolean,
-    c: LLMChatConfig,
-  ): Boolean =
-    if (verdict != Verdict.Deep || !thinkEnabled()) false
-    else if (!immediate && ReplyThinkStats.inCooldown(chatKey, c.thinkCooldownMs)) false
-    else true
 }
