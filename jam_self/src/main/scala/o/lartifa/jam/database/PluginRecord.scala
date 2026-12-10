@@ -1,9 +1,7 @@
 package o.lartifa.jam.database
 
-import o.lartifa.jam.database.schema.Tables
 import zio.blocks.schema.Schema
 
-import java.sql.Timestamp
 import java.time.LocalDateTime
 
 /**
@@ -18,20 +16,13 @@ final case class PluginRecord(
   installDate: LocalDateTime,
   isEnabled: Boolean = false,
   version: BigDecimal = BigDecimal("0.1"),
-)
+) {
+  /** Groovy/Lambda：兼容原 PluginsRow.`package` / getPackage。 */
+  def `package`: String = packageName
+
+  def getPackage: String = packageName
+}
 
 object PluginRecord {
   implicit val schema: Schema[PluginRecord] = Schema.derived
-
-  def toPluginsRow(row: PluginRecord): Tables.PluginsRow =
-    Tables.PluginsRow(
-      id = row.id,
-      name = row.name,
-      keywords = row.keywords,
-      author = row.author,
-      `package` = row.packageName,
-      installDate = Timestamp.valueOf(row.installDate),
-      isEnabled = row.isEnabled,
-      version = row.version,
-    )
 }

@@ -92,7 +92,7 @@ object MasterCommands {
       JamPluginLoader.listPlugin().map { rows =>
         val plugins = rows.map(it =>
           s"${it.id}：[${if (it.isEnabled) "启用" else "禁用"}]${it.name}，" +
-            s"包名：${it.`package`}，作者：${it.author}")
+            s"包名：${it.packageName}，作者：${it.author}")
         if (plugins.isEmpty) "当前没有安装任何插件"
         else "当前已安装的插件列表如下：\n" + plugins.mkString("\n")
       }

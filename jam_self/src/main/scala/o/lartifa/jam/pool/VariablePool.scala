@@ -1,6 +1,6 @@
 package o.lartifa.jam.pool
 import o.lartifa.jam.onebot.domain.ChatMessage
-import o.lartifa.jam.database.schema.Tables
+import o.lartifa.jam.database.VariableRecord
 import o.lartifa.jam.model.CommandExecuteContext
 import zio.Task
 
@@ -88,7 +88,7 @@ trait VariablePool {
    *
    * @return 全部变量
    */
-  def listAll(): Task[Seq[Tables.VariablesRow]]
+  def listAll(): Task[Seq[VariableRecord]]
 
   /**
    * 列出当前会话中的变量
@@ -96,5 +96,5 @@ trait VariablePool {
    * @param eventMessage 消息事件
    * @return 全部变量
    */
-  def listAllInChart(eventMessage: ChatMessage): Task[Seq[Tables.VariablesRow]]
+  def listAllInChart(eventMessage: ChatMessage): Task[Seq[VariableRecord]]
 }

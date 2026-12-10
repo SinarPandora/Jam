@@ -1,6 +1,5 @@
 package o.lartifa.jam.plugins.picbot
 
-import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.database.{BlocksSql, WebPictureRecord}
 import o.lartifa.jam.model.CommandExecuteContext
 import zio.Task
@@ -20,7 +19,7 @@ object PictureUtil {
    * @param context 指令执行上下文
    * @return 图片列表
    */
-  def getPictureById(id: Int, amount: Int = 1)(implicit context: CommandExecuteContext): Task[List[Tables.WebPicturesRow]] =
+  def getPictureById(id: Int, amount: Int = 1)(implicit context: CommandExecuteContext): Task[List[WebPictureRecord]] =
     for {
       enableR18 <- CONFIG_ALLOWED_R18.queryOrElseUpdate("false").map(_.toBoolean)
       isOnly <- CONFIG_MODE.queryOrElseUpdate(RANGE.str).map(_ == ONLY.str)
@@ -49,7 +48,7 @@ object PictureUtil {
               LIMIT $limitLit OFFSET $offsetLit
             """.query[WebPictureRecord]
           }
-        }.map(_.map(WebPictureRecord.toWebPicturesRow).toList)
+        }.map(_.toList)
       }
     } yield list
 }

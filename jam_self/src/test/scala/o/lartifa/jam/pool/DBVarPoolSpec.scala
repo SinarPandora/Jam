@@ -114,7 +114,7 @@ class DBVarPoolSpec extends AnyFlatSpec with Matchers {
 
       val listed = TestSupport.runZio(pool.listAll())
       listed.map(_.name).toSet.`shouldBe`(Set("foo", "bar"))
-      listed.foreach(_.`type`.`shouldBe`("TEXT"))
+      listed.foreach(_.valueType.`shouldBe`("TEXT"))
 
       TestSupport.runZio(pool.delete("foo")).`shouldBe`(true)
       TestSupport.runZio(pool.get("foo")).`shouldBe`(None)

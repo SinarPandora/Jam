@@ -2,7 +2,6 @@ package o.lartifa.jam.pool
 
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.TimeUtil
-import o.lartifa.jam.database.schema.Tables
 import o.lartifa.jam.database.{BlocksSql, VariableRecord}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.ChatMessage
@@ -176,10 +175,10 @@ class DBVarPool(
    *
    * @return 全部变量
    */
-  override def listAll(): Task[Seq[Tables.VariablesRow]] =
+  override def listAll(): Task[Seq[VariableRecord]] =
     transactor.connect {
       sql"""SELECT * FROM variables""".query[VariableRecord]
-    }.map(_.map(VariableRecord.toVariablesRow).toSeq)
+    }.map(_.toSeq)
 
   /**
    * 列出当前会话中的变量
@@ -187,14 +186,14 @@ class DBVarPool(
    * @param eventMessage 消息事件
    * @return 全部变量
    */
-  override def listAllInChart(eventMessage: ChatMessage): Task[Seq[Tables.VariablesRow]] = {
+  override def listAllInChart(eventMessage: ChatMessage): Task[Seq[VariableRecord]] = {
     val ChatInfo(chatType, chatId) = ChatInfo(eventMessage)
     transactor.connect {
       sql"""
         SELECT * FROM variables
         WHERE chat_type = $chatType AND chat_id = $chatId
       """.query[VariableRecord]
-    }.map(_.map(VariableRecord.toVariablesRow).toSeq)
+    }.map(_.toSeq)
   }
 
   private def nowLocal: LocalDateTime =
