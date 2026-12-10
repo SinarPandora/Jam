@@ -1,6 +1,5 @@
 package o.lartifa.jam.plugins.lambda
 
-import o.lartifa.jam.common.util.FutureBridge
 import o.lartifa.jam.model.commands.{Command, RenderStrTemplate}
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.plugins.lambda.runner.ScriptRunner
@@ -22,15 +21,13 @@ case class RunLambda(scriptPath: String, vars: Seq[RenderStrTemplate]) extends C
 
   override def execute()(implicit context: CommandExecuteContext): Task[Object] =
     ZIO.foreach(vars)(_.execute()).flatMap { args =>
-      FutureBridge(
-        ScriptRunner.eval(
-          scriptPath,
-          context,
-          Map(
-            "$args" -> args.asJava,
-            "$scope" -> scopedVars(context.chatInfo),
-            "$rootScope" -> RunLambda.rootScopedVars,
-          ),
+      ScriptRunner.eval(
+        scriptPath,
+        context,
+        Map(
+          "$args" -> args.asJava,
+          "$scope" -> scopedVars(context.chatInfo),
+          "$rootScope" -> RunLambda.rootScopedVars,
         ),
       )
     }
