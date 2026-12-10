@@ -5,6 +5,7 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -124,7 +125,7 @@ object GroupEchoFollow {
     val drop = excludeMessageIds + event.messageId
     JamContext.messagePool
       .lasts(event, 8, 1)
-      .catchAll(_ => ZIO.succeed(Seq.empty))
+      .orLogDefault("群复读读取近期消息失败", Seq.empty)
       .flatMap { history =>
         val usable =
           ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
@@ -146,7 +147,7 @@ object GroupEchoFollow {
         client
           .complete(system, user, maxTokensOverride = Some(8), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))
-          .catchAll(_ => ZIO.succeed(Verdict.Skip))
+          .orLogDefault("群复读判决调用失败", Verdict.Skip)
       }
   }
 

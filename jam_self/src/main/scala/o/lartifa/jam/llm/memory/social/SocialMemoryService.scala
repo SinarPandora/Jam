@@ -9,6 +9,7 @@ import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -49,7 +50,7 @@ class SocialMemoryService(
         case _ =>
           groupMembersLookup(groupId)
             .tap(list => ZIO.succeed(if (list.nonEmpty) memberCache.put(groupId, (current, list))))
-            .catchAll(_ => ZIO.succeed(Nil))
+            .orLogDefault("群成员列表读取失败", Nil)
       }
     }
 
@@ -152,7 +153,7 @@ class SocialMemoryService(
         val masterPresent = speakerQQIds.exists(masters.contains)
         val name = Option(botName()).map(_.trim).filter(_.nonEmpty).getOrElse("")
         for {
-          aliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN).catchAll(_ => ZIO.succeed(Nil))
+          aliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN).orLogDefault("别名匹配档案读取失败", Nil)
           atQQIds = SocialParticipantResolver.extractAtQQIds(texts, exclude = botIds)
           aliasQQIds = SocialParticipantResolver
             .matchAliases(texts, aliasProfiles, botId = fixedBotId, speakerId = 0L)
@@ -216,7 +217,7 @@ class SocialMemoryService(
             (knownIds ++ matchedMembers.map(_.userId) ++ Option(fixedBotId).filter(_ > 0)).toSet
           speakerFactsByQQ <- pool
             .listActiveFacts(speakerQQIds, chat)
-            .catchAll(_ => ZIO.succeed(Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]]))
+            .orLogDefault("说话人有效事实读取失败", Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]])
           prompt = SocialReflector.buildBatchPrompt(
             usable,
             knownForPrompt,
@@ -343,7 +344,7 @@ class SocialMemoryService(
         // 点名句式时拉全量档案，避免单字外号人不在近期 topN 里漏座
         aliasProfiles <-
           if (mentionQueries.isEmpty) ZIO.succeed(recentAliasProfiles)
-          else pool.listAllProfiles().catchAll(_ => ZIO.succeed(recentAliasProfiles))
+          else pool.listAllProfiles().orLogDefault("点名全量档案读取失败", recentAliasProfiles)
         resolved = SocialParticipantResolver.resolve(
           event = event,
           currentText = currentText,
@@ -351,7 +352,7 @@ class SocialMemoryService(
           profiles = aliasProfiles,
           maxRelated = s.maxMentionedPeople,
         )
-        pendingAll <- pool.listPending(chat).catchAll(_ => ZIO.succeed(Nil))
+        pendingAll <- pool.listPending(chat).orLogDefault("待认领人物读取失败", Nil)
         mentionTexts = Option(currentText).toList ++ history.take(3).map(r => Option(r.message).getOrElse(""))
         pendingMentions = SocialParticipantResolver.matchPendingMentions(mentionTexts, pendingAll, limit = 2)
         introducerIds = pendingMentions.map(_.introducerQQ).filter(_ > 0)
@@ -379,7 +380,7 @@ class SocialMemoryService(
                     (seatIds.contains(r.userA) || seatIds.contains(r.userB)),
                 ),
               )
-              .catchAll(_ => ZIO.succeed(Nil))
+              .orLogDefault("读取与机器人的关系失败", Nil)
         members <-
           rosterIntent match {
             case Some(intent)
@@ -396,9 +397,9 @@ class SocialMemoryService(
                 .listQqIdsKnownInChat(chat)
                 .flatMap(ids => pool.getProfiles(ids))
                 .map(_.values.toList)
-                .catchAll(_ => ZIO.succeed(Nil))
+                .orLogDefault("花名册已知人物读取失败", Nil)
             case Some(_) if chat.chatType == "group" && chat.chatId > 0 =>
-              pool.listAllProfiles().catchAll(_ => ZIO.succeed(aliasProfiles))
+              pool.listAllProfiles().orLogDefault("花名册全量档案读取失败", aliasProfiles)
             case _ => ZIO.succeed(Nil)
           }
         rosterHint =
@@ -525,7 +526,7 @@ class SocialMemoryService(
             .take(n)
             .toList
         }
-        .catchAll(_ => ZIO.succeed(Nil))
+        .orLogDefault("按人物检索话题卡失败", Nil)
     }
   }
 
@@ -540,7 +541,7 @@ class SocialMemoryService(
         consolidated <- consolidateAllProfiles(now)
         trimmed <- pool.trimAllFactsOverBucketCap(s.maxFactsPerBucket)
         expired <- pool.expireOldSuppressions(now)
-        expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).catchAll(_ => ZIO.succeed(0))
+        expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).orLogDefault("过期待认领人物清理失败", 0)
         _ <- ZIO.succeed(
           logger.debug(
             s"社交夜间整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
@@ -630,7 +631,7 @@ class SocialMemoryService(
                       }
                 }
               }
-              .catchAll(_ => ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts)))
+              .orLogDefault("全局事实压缩失败", (0, globalPart.masterFacts ++ globalPart.autoFacts))
           }
 
         stepGlobal.flatMap { case (globalChanged, globalReadOnly) =>
@@ -682,7 +683,7 @@ class SocialMemoryService(
                           .as(acc + 1)
                     }
                   }
-                  .catchAll(_ => ZIO.succeed(acc))
+                  .orLogDefault("会话事实压缩失败", acc)
               }
             }
         }

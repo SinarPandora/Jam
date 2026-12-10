@@ -7,6 +7,7 @@ import o.lartifa.jam.llm.LLMDreamService
 import o.lartifa.jam.model.tasks.GoASleep.goASleep
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.pool.JamContext
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -34,7 +35,7 @@ class GoASleep(name: String) extends JamCronTask(name) {
         File(SystemConfig.tempDir).list.foreach { file =>
           if (file.isDirectory) file.clear() else file.delete()
         }
-      }.catchAll(_ => ZIO.logWarning("缓存文件夹清理失败，某些文件可能被占用，清理任务将在下次睡眠后进行")) *>
+      }.orLogDefault("缓存文件夹清理失败，某些文件可能被占用，清理任务将在下次睡眠后进行", ()) *>
       ZIO.logInfo("缓存文件夹清理完成...") *>
       ZIO.foreachParDiscard(JamPluginLoader.loadedComponents.afterSleepTasks) { task =>
         ZIO.attempt(task.apply())

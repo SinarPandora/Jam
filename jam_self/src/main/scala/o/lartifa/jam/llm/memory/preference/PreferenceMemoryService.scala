@@ -6,6 +6,7 @@ import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.pool.{BotPreferencePool, JamContext, SocialMemoryPool}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -42,7 +43,7 @@ class PreferenceMemoryService(
   def refreshCache(): Task[Unit] = {
     for {
       rows <- pool.listActive()
-      dbEmbeddings <- pool.listActiveEmbeddingLiterals().catchAll(_ => ZIO.succeed(Map.empty[String, String]))
+      dbEmbeddings <- pool.listActiveEmbeddingLiterals().orLogDefault("喜好向量缓存读取失败", Map.empty[String, String])
       _ <- ZIO.succeed {
         dbEmbeddings.foreach { case (k, raw) =>
           PgVectorLiteral.parseFloatsOpt(raw).foreach(vec => embeddingByTopicKey.put(k, vec))
@@ -116,7 +117,7 @@ class PreferenceMemoryService(
         for {
           existing <- pool.listActive()
           speakerIds = usable.filterNot(_.isBot).map(_.senderId).filter(_ > 0).distinct
-          profiles <- socialPool.getProfiles(speakerIds).catchAll(_ => ZIO.succeed(Map.empty))
+          profiles <- socialPool.getProfiles(speakerIds).orLogDefault("喜好慢车道读取人物档案失败", Map.empty)
           tones = profiles.values.toList.take(6).map { p =>
             val name =
               Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
@@ -185,7 +186,7 @@ class PreferenceMemoryService(
           if (arr.isEmpty) (None, None)
           else (Some(PgVectorLiteral.fromFloats(arr)), Some(arr))
         }
-        .catchAll(_ => ZIO.succeed((None, None)))
+        .orLogDefault("喜好主题向量计算失败", (None, None))
   }
 
   def matchForText(

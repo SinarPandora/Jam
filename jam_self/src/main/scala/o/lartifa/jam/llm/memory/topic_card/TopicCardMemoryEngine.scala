@@ -18,6 +18,7 @@ import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Duration, Semaphore, Task, UIO, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -116,7 +117,7 @@ final class TopicCardMemoryEngine(
       netSense.buildPromptBits(chat, recentLines, currentText)
 
     for {
-      _ <- drainAndFlush(chat, s.drainTimeoutMs).catchAll(_ => ZIO.unit)
+      _ <- drainAndFlush(chat, s.drainTimeoutMs).orLogDefault("开口前冲刷话题卡失败", ())
       packed <- topicEffect.zipPar(socialEffect.zipPar(prefEffect.zipPar(netSenseEffect)))
       (topicBits, (socialPack, (prefBody, netSenseBody))) = packed
     } yield topicBits.copy(
@@ -191,12 +192,15 @@ final class TopicCardMemoryEngine(
           .filter(_.nonEmpty)
           .mkString("\n")
       }
-      .catchAll { _ =>
-        val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
-          .map(_.trim)
-          .filter(_.nonEmpty)
-        ZIO.succeed(Seq(aLine, cLine, interestGateLine, stall).flatten.mkString("\n"))
-      }
+      .orLogDefault(
+        "判决提示读取说话人档案失败",
+        {
+          val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
+            .map(_.trim)
+            .filter(_.nonEmpty)
+          Seq(aLine, cLine, interestGateLine, stall).flatten.mkString("\n")
+        },
+      )
   }
 
   override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {

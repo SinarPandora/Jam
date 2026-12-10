@@ -7,6 +7,7 @@ import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip as GateSkip
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -196,7 +197,7 @@ final class ReplyDecisionModule(
                     val engine = memoryEngine()
                     val fetchLimit = math.min(200, engine.dialogueContextSize * 3 + 8)
                     for {
-                      history <- recentHistory(triggerEvent, fetchLimit).catchAll(_ => ZIO.succeed(Seq.empty))
+                      history <- recentHistory(triggerEvent, fetchLimit).orLogDefault("插话判决读取近期消息失败", Seq.empty)
                       candidates <- buildCandidateLines(triggerEvent, history, pending, c)
                       result <-
                         if (candidates.isEmpty) {
@@ -429,7 +430,7 @@ final class ReplyDecisionModule(
         Seq(ReplyJudge.silenceLine(n, ever), extraHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
       memoryEngine()
         .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-        .catchAll(_ => ZIO.succeed(""))
+        .orLogDefault("静默提示读取记忆失败", "")
         .map { memoryHint =>
           Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")
         }
@@ -480,7 +481,7 @@ final class ReplyDecisionModule(
         else
           memoryEngine()
             .buildJudgeHint(chat, event, recentLines = Nil, currentText = turnText)
-            .catchAll(_ => ZIO.succeed(""))
+            .orLogDefault("回复判决读取记忆提示失败", "")
       hintEffect.flatMap { memoryHint =>
         val silence =
           Seq(baseSilence, memoryHint).map(_.trim).filter(_.nonEmpty).mkString("\n")

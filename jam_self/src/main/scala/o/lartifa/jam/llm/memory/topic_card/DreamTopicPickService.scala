@@ -7,6 +7,7 @@ import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Curious, Love}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, MessagePool}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 import java.time.{LocalDateTime, ZonedDateTime}
@@ -137,7 +138,7 @@ class DreamTopicPickService(
           minMessageId = math.min(card.firstMsgId, card.lastMsgId),
           maxMessageId = math.max(card.firstMsgId, card.lastMsgId),
         )
-        .catchAll(_ => ZIO.succeed(0))
+        .orLogDefault("话题卡本日热度统计失败", 0)
   }
 }
 

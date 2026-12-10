@@ -8,6 +8,7 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.JamContext
 import org.json4s.jackson.JsonMethods.parse as parseJson
 import org.json4s.{JArray, JBool, JObject, JString, JValue}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -139,7 +140,7 @@ object ReplyJudge {
     val drop = excludeMessageIds + event.messageId
     JamContext.messagePool
       .lasts(event, 10, 1)
-      .catchAll(_ => ZIO.succeed(Seq.empty))
+      .orLogDefault("回复判决读取近期消息失败", Seq.empty)
       .flatMap { history =>
         val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
         val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(usable, event.selfId).take(8)
@@ -168,7 +169,7 @@ object ReplyJudge {
         client
           .complete(system, user, maxTokensOverride = Some(16), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))
-          .catchAll(_ => ZIO.succeed(Verdict.Skip))
+          .orLogDefault("回复判决调用失败", Verdict.Skip)
       }
   }
 
@@ -328,7 +329,7 @@ object ReplyJudge {
       val fetchHistory =
         historyOverride match {
           case Some(h) => ZIO.succeed(h)
-          case None    => JamContext.messagePool.lasts(event, 12, 1).catchAll(_ => ZIO.succeed(Seq.empty))
+          case None    => JamContext.messagePool.lasts(event, 12, 1).orLogDefault("多线判决读取近期消息失败", Seq.empty)
         }
       fetchHistory.flatMap { history =>
         val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
@@ -357,7 +358,7 @@ object ReplyJudge {
         client
           .complete(system, user, maxTokensOverride = Some(64), webSearch = false)
           .map(raw => parseLines(raw, candidates.map(_.id)))
-          .catchAll(_ => ZIO.succeed(Map.empty))
+          .orLogDefault("多线判决调用失败", Map.empty)
       }
     }
   }
