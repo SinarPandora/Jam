@@ -1,6 +1,5 @@
 package o.lartifa.jam.llm
 
-import o.lartifa.jam.pool.JamContext
 import org.json4s.JsonDSL.*
 import org.json4s.jackson.JsonMethods.{compact, parse, render}
 import org.json4s.{JArray, JInt, JLong, JObject, JString, JValue}
@@ -145,42 +144,50 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     deepThink: Boolean,
     callKind: String,
     hasImages: Boolean,
-  )(makePayload: (LLMChatConfig, Int) => JValue): Task[String] =
-    ZIO.attemptBlocking {
-      val c = cfg()
-      val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
-      if (ep.apiKey.isBlank) {
-        val keyHint =
-          if (reflect || deepThink) "llm_chat.reflect.api_key / chat.api_key"
-          else "llm_chat.chat.api_key"
-        throw new IllegalStateException(s"$keyHint 未配置")
+  )(makePayload: (LLMChatConfig, Int) => JValue): Task[String] = {
+    val kind =
+      resolveCallKind(callKind, reflect = reflect, deepThink = deepThink, webSearch = webSearch, hasImages = hasImages)
+    ZIO
+      .attemptBlocking {
+        val c = cfg()
+        val ep = endpointFor(c, reflect = reflect, deepThink = deepThink)
+        if (ep.apiKey.isBlank) {
+          val keyHint =
+            if (reflect || deepThink) "llm_chat.reflect.api_key / chat.api_key"
+            else "llm_chat.chat.api_key"
+          throw new IllegalStateException(s"$keyHint 未配置")
+        }
+        val tokens = maxTokensOverride.map(math.max(16, _)).getOrElse {
+          if (webSearch) math.max(ep.maxTokens, 240) else ep.maxTokens
+        }
+        val timeoutMs =
+          if (webSearch) math.max(ep.timeoutMs, 45000)
+          else ep.timeoutMs
+        val body = compact(render(makePayload(c, tokens)))
+        val resp = requests.post(
+          s"${ep.baseUrl}/chat/completions",
+          data = body,
+          headers = Map(
+            "Content-Type" -> "application/json",
+            "Authorization" -> s"Bearer ${ep.apiKey}",
+          ),
+          readTimeout = timeoutMs,
+          connectTimeout = math.min(timeoutMs, 10000),
+          check = false,
+        )
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw new IllegalStateException(s"LLM HTTP ${resp.statusCode}: ${resp.text().take(300)}")
+        }
+        resp.text()
       }
-      val tokens = maxTokensOverride.map(math.max(16, _)).getOrElse {
-        if (webSearch) math.max(ep.maxTokens, 240) else ep.maxTokens
+      .flatMap { raw =>
+        val usage = extractUsage(raw)
+        // Info：生产默认可见，便于核对 DeepSeek 前缀缓存命中
+        ZIO
+          .logInfo(s"LLM usage kind=$kind hit=${usage.cacheHit} miss=${usage.cacheMiss} out=${usage.completion}")
+          .as(extractContent(raw))
       }
-      val timeoutMs =
-        if (webSearch) math.max(ep.timeoutMs, 45000)
-        else ep.timeoutMs
-      val body = compact(render(makePayload(c, tokens)))
-      val resp = requests.post(
-        s"${ep.baseUrl}/chat/completions",
-        data = body,
-        headers = Map(
-          "Content-Type" -> "application/json",
-          "Authorization" -> s"Bearer ${ep.apiKey}",
-        ),
-        readTimeout = timeoutMs,
-        connectTimeout = math.min(timeoutMs, 10000),
-        check = false,
-      )
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw new IllegalStateException(s"LLM HTTP ${resp.statusCode}: ${resp.text().take(300)}")
-      }
-      val raw = resp.text()
-      val kind = resolveCallKind(callKind, reflect = reflect, deepThink = deepThink, webSearch = webSearch, hasImages = hasImages)
-      logUsage(kind, extractUsage(raw))
-      extractContent(raw)
-    }
+  }
 
   /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段 / 思考开关） */
   def buildPayload(
@@ -340,18 +347,6 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     }
   }
 
-  private def logUsage(kind: String, usage: OpenAiChatClient.Usage): Unit =
-    try
-      Option(JamContext.loggerFactory.get()).foreach { factory =>
-        factory
-          .getLogger(classOf[OpenAiChatClient])
-          .debug(
-            s"LLM usage kind=$kind hit=${usage.cacheHit} miss=${usage.cacheMiss} out=${usage.completion}",
-          )
-      }
-    catch {
-      case _: Throwable => ()
-    }
 }
 
 object OpenAiChatClient {
