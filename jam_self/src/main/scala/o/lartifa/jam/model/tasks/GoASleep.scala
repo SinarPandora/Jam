@@ -1,6 +1,7 @@
 package o.lartifa.jam.model.tasks
 
 import better.files.File
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.config.{JamConfig, SystemConfig}
 import o.lartifa.jam.common.util.{BotMode, MasterUtil}
 import o.lartifa.jam.llm.LLMDreamService

@@ -1,5 +1,6 @@
 package o.lartifa.jam.common.util
 
+import o.lartifa.jam.common.util.LoggedFallback.*
 import org.junit.runner.RunWith
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers

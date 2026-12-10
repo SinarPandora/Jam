@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.database.MessageRecord

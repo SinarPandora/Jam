@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.preference
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.BotPreferenceRecord
 import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine

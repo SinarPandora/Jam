@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
 import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardBuffer}
@@ -10,7 +11,6 @@ import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
-
 import java.time.{Instant, LocalDateTime, ZoneId}
 import java.util.concurrent.ConcurrentHashMap
 
