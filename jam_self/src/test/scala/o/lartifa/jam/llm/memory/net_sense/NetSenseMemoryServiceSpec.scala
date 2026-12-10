@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.net_sense
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord}
@@ -19,10 +21,7 @@ import zio.blocks.sql.*
 
 class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private val fixedNowMs = 1_733_328_000_000L
   private val fixedNow: LocalDateTime =
@@ -180,18 +179,18 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
   "NetSenseMemoryService" should "fast-lane teach and inject matched terms" in withService() {
     (pool, svc, _) =>
       val chat = ChatInfo(MessageType.GROUP, 99L)
-      run(
+      TestSupport.runZio(
         svc.observeFastTurn(
           chat,
           IncomingLine(1L, 2L, "甲", "绝绝子就是特别好", fixedNowMs),
         ),
       )
-      val row = run(pool.findByTerm(chat, "绝绝子")).get
+      val row = TestSupport.runZio(pool.findByTerm(chat, "绝绝子")).get
       row.meaning shouldBe "特别好"
       row.source shouldBe NetSenseSources.TaughtByUser
       row.confidence shouldBe 3
 
-      val bits = run(svc.buildPromptBits(chat, Seq("刚才聊梗"), "今天绝绝子"))
+      val bits = TestSupport.runZio(svc.buildPromptBits(chat, Seq("刚才聊梗"), "今天绝绝子"))
       bits.get should include("绝绝子：特别好")
   }
 
@@ -212,18 +211,18 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
       val chat = ChatInfo(MessageType.GROUP, 99L)
       val text =
         "@艾尔菲斯 极速暗器，这个梗是九姐姐用离谱的 mac 打计算器（jisuanqi），结果被奇怪的拆分成了 ji su an qi，这个梗经常跟内部火影通道连着用，在笔误的时候可以提到"
-      run(svc.observeFastTurn(chat, IncomingLine(12L, 42L, "喵君", text, fixedNowMs)))
+      TestSupport.runZio(svc.observeFastTurn(chat, IncomingLine(12L, 42L, "喵君", text, fixedNowMs)))
 
       callsRef.get() should have size 1
       callsRef.get().head should include("九姐姐打字又出事了")
       callsRef.get().head should not include "哈哈"
 
-      val saved = run(pool.findByTerm(chat, "极速暗器")).get
+      val saved = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
       saved.meaning should include("ji su an qi")
       saved.usageHint should include("内部火影通道")
       saved.source shouldBe NetSenseSources.TaughtByUser
 
-      val relatedHit = run(svc.buildPromptBits(chat, Nil, "刚才走内部火影通道了"))
+      val relatedHit = TestSupport.runZio(svc.buildPromptBits(chat, Nil, "刚才走内部火影通道了"))
       relatedHit.get should include("极速暗器")
       relatedHit.get should include("用法：笔误时用")
     }
@@ -238,14 +237,14 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
       reflectKey = "sk-reflect",
     ) { (pool, svc, _) =>
       val chat = ChatInfo(MessageType.GROUP, 99L)
-      run(
+      TestSupport.runZio(
         svc.observeFastTurn(
           chat,
           IncomingLine(20L, 42L, "喵君", "请问一下极速暗器这个梗是什么意思呀", fixedNowMs),
         ),
       )
       callsRef.get() should have size 1
-      run(pool.listScopedOnly(chat, now = fixedNow)) shouldBe empty
+      TestSupport.runZio(pool.listScopedOnly(chat, now = fixedNow)) shouldBe empty
     }
   }
 
@@ -279,10 +278,10 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
       reflectKey = "sk-reflect",
       chats = List(chat),
     ) { (pool, svc, _) =>
-      run(svc.runNightlyMaintenance())
+      TestSupport.runZio(svc.runNightlyMaintenance())
 
       callsRef.get().exists(_.contains("ji su an qi")) shouldBe true
-      val row = run(pool.findByTerm(chat, "极速暗器")).get
+      val row = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
       row.source shouldBe NetSenseSources.NightlyExtract
       row.confidence shouldBe 2
       row.meaning should include("ji su an qi")
@@ -292,13 +291,13 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
   it should "skip work when disabled" in withService() { (pool, svc, cfgRef) =>
     cfgRef.set(baseCfg(NetSenseSettings(enabled = false)))
     val chat = ChatInfo(MessageType.GROUP, 11L)
-    run(
+    TestSupport.runZio(
       svc.observeFastTurn(
         chat,
         IncomingLine(1L, 2L, "甲", "绝绝子就是特别好", 1L),
       ),
     )
-    run(pool.findByTerm(chat, "绝绝子")) shouldBe None
-    run(svc.buildPromptBits(chat, Nil, "绝绝子")) shouldBe None
+    TestSupport.runZio(pool.findByTerm(chat, "绝绝子")) shouldBe None
+    TestSupport.runZio(svc.buildPromptBits(chat, Nil, "绝绝子")) shouldBe None
   }
 }

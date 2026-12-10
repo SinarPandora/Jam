@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.model.ChatInfo
@@ -14,10 +16,7 @@ import zio.blocks.sql.*
 
 class BotSchedulePoolSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "BotSchedulePool" should "schedule due items and mark done" in {
     Class.forName("org.h2.Driver")
@@ -30,7 +29,7 @@ class BotSchedulePoolSpec extends AnyFlatSpec with Matchers {
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE bot_schedules (
             id BIGSERIAL PRIMARY KEY,
@@ -46,14 +45,14 @@ class BotSchedulePoolSpec extends AnyFlatSpec with Matchers {
       val pool = new BotSchedulePool(xa)
       val chat = ChatInfo(MessageType.PRIVATE, 42L)
       val past = LocalDateTime.now().minusMinutes(1)
-      val id = run(pool.schedule(chat, past, "该喝水了"))
+      val id = TestSupport.runZio(pool.schedule(chat, past, "该喝水了"))
       id should be > 0L
-      run(pool.listPending(chat)).map(_.id) should contain(id)
-      val due = run(pool.duePending())
+      TestSupport.runZio(pool.listPending(chat)).map(_.id) should contain(id)
+      val due = TestSupport.runZio(pool.duePending())
       due.map(_.id) should contain(id)
-      run(pool.markDone(id))
-      run(pool.duePending()).map(_.id) should not contain id
-      run(pool.listPending(chat)).map(_.id) should not contain id
+      TestSupport.runZio(pool.markDone(id))
+      TestSupport.runZio(pool.duePending()).map(_.id) should not contain id
+      TestSupport.runZio(pool.listPending(chat)).map(_.id) should not contain id
     } finally ds.close()
   }
 }

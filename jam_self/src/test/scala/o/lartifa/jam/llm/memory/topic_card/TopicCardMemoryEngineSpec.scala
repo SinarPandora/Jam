@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.ChatTopicCardHit
@@ -30,10 +32,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     }
   }
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def quietTopic(
     batchSize: Int = 4,
@@ -114,7 +113,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE chat_topic_cards (
             id BIGSERIAL PRIMARY KEY,
@@ -148,7 +147,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
           deepThink: Boolean = false,
         ): Task[String] = reflectTask
       }
-      val buffer = run(TopicCardBuffer.make(new ChatDebouncer()))
+      val buffer = TestSupport.runZio(TopicCardBuffer.make(new ChatDebouncer()))
       // 单测默认关掉社交；仍注入同一 cfg，避免走到未初始化的 LLMChatConfig.config
       val socialSvc = new SocialMemoryService(
         topicPool = pool,
@@ -208,20 +207,20 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     withEngine(ZIO.succeed(json), now, topic = quietTopic(batchSize = 3, batchIdleMs = 60_000L)) {
       (engine, pool, chat) =>
         // 水词不应计入批次（纯图自 JAM-196 起会计入，这里改用仍过滤的水词）
-        run(engine.observeIncoming(groupMsg(1, "哈哈", 1L, chat.chatId), "哈哈"))
-        run(engine.observeIncoming(groupMsg(2, "嗯", 1L, chat.chatId), "嗯"))
-        run(pool.listLatest(chat, 10)) shouldBe empty
+        TestSupport.runZio(engine.observeIncoming(groupMsg(1, "哈哈", 1L, chat.chatId), "哈哈"))
+        TestSupport.runZio(engine.observeIncoming(groupMsg(2, "嗯", 1L, chat.chatId), "嗯"))
+        TestSupport.runZio(pool.listLatest(chat, 10)) shouldBe empty
 
         // 连续 3 条有效发言，Bot 全程沉默，第 3 条满批自动触发 reflect 写库
-        run(engine.observeIncoming(groupMsg(3, "绝区零新活动来了", 1L, chat.chatId), "绝区零新活动来了"))
-        run(engine.observeIncoming(groupMsg(4, "我也想打新活动", 2L, chat.chatId), "我也想打新活动"))
-        run(pool.listLatest(chat, 10)) shouldBe empty
+        TestSupport.runZio(engine.observeIncoming(groupMsg(3, "绝区零新活动来了", 1L, chat.chatId), "绝区零新活动来了"))
+        TestSupport.runZio(engine.observeIncoming(groupMsg(4, "我也想打新活动", 2L, chat.chatId), "我也想打新活动"))
+        TestSupport.runZio(pool.listLatest(chat, 10)) shouldBe empty
 
-        run(engine.observeIncoming(groupMsg(5, "别拔电源啊开玩笑的", 3L, chat.chatId), "别拔电源啊开玩笑的"))
-        val cards = run(pool.listLatest(chat, 10))
+        TestSupport.runZio(engine.observeIncoming(groupMsg(5, "别拔电源啊开玩笑的", 3L, chat.chatId), "别拔电源啊开玩笑的"))
+        val cards = TestSupport.runZio(pool.listLatest(chat, 10))
         cards.map(_.title).toSet shouldBe Set("绝区零", "拔电源")
 
-        val bits = run(
+        val bits = TestSupport.runZio(
           engine.loadForPrompt(
             chat,
             groupMsg(99, "绝区零好玩吗", 1L, chat.chatId),
@@ -238,9 +237,9 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     val now = LocalDateTime.of(2026, 12, 2, 15, 0)
     withEngine(ZIO.succeed("[]"), now, topic = quietTopic(batchSize = 2, batchIdleMs = 60_000L)) {
       (engine, pool, chat) =>
-        run(engine.observeIncoming(groupMsg(1, "我路过一下", 1L, chat.chatId), "我路过一下"))
-        run(engine.observeIncoming(groupMsg(2, "我也路过一下", 2L, chat.chatId), "我也路过一下"))
-        run(pool.listLatest(chat, 10)) shouldBe empty
+        TestSupport.runZio(engine.observeIncoming(groupMsg(1, "我路过一下", 1L, chat.chatId), "我路过一下"))
+        TestSupport.runZio(engine.observeIncoming(groupMsg(2, "我也路过一下", 2L, chat.chatId), "我也路过一下"))
+        TestSupport.runZio(pool.listLatest(chat, 10)) shouldBe empty
     }
   }
 
@@ -305,7 +304,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       embedderOverride = Some(stubEmbedder),
       poolFactory = fakePoolFactory,
     ) { (engine, _, chat) =>
-      val bits = run(
+      val bits = TestSupport.runZio(
         engine.loadForPrompt(
           chat,
           groupMsg(10, "绝区零[CQ:image,file=x.png]好玩吗", 1L, chat.chatId),
@@ -324,7 +323,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     val now = LocalDateTime.of(2026, 12, 2, 15, 30)
     withEngine(ZIO.succeed("[]"), now) { (engine, pool, chat) =>
       val noon = LocalDateTime.of(2026, 12, 2, 12, 10)
-      run(
+      TestSupport.runZio(
         pool.insertCard(
           chat = chat,
           title = "中午闲聊",
@@ -338,7 +337,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
           lastActiveAt = noon,
         ),
       )
-      val bits: MemoryPromptBits = run(
+      val bits: MemoryPromptBits = TestSupport.runZio(
         engine.loadForPrompt(
           chat,
           groupMsg(100, "总结一下今天中午大家都说了什么", 1L, chat.chatId),
@@ -359,7 +358,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
     val now = LocalDateTime.of(2026, 12, 2, 15, 30)
     withEngine(ZIO.succeed("[]"), now) { (engine, _, chat) =>
       val msg = groupMsg(101, "总结一下今天中午大家都说了什么", 1L, chat.chatId)
-      val bits = run(engine.loadForPrompt(chat, msg, recentLines = Nil, currentText = msg.message))
+      val bits = TestSupport.runZio(engine.loadForPrompt(chat, msg, recentLines = Nil, currentText = msg.message))
       bits.isRecap shouldBe true
       bits.eventMemory should include("暂无话题记录")
 
@@ -388,12 +387,12 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       now,
       topic = quietTopic(batchSize = 8, batchIdleMs = 60_000L, drainTimeoutMs = 30L),
     ) { (engine, pool, chat) =>
-      run(engine.observeIncoming(groupMsg(200, "这是一条待冲刷的有效话题消息", 1L, chat.chatId), "这是一条待冲刷的有效话题消息"))
+      TestSupport.runZio(engine.observeIncoming(groupMsg(200, "这是一条待冲刷的有效话题消息", 1L, chat.chatId), "这是一条待冲刷的有效话题消息"))
       // 30ms 超时先返回，不阻塞回复
-      run(engine.drainAndFlush(chat, timeoutMs = 30L))
+      TestSupport.runZio(engine.drainAndFlush(chat, timeoutMs = 30L))
       // 后台 fiber 不应被中断，稍等后卡片仍应落库
-      run(ZIO.sleep(Duration.fromMillis(350)))
-      val cards = run(pool.listLatest(chat, 10))
+      TestSupport.runZio(ZIO.sleep(Duration.fromMillis(350)))
+      val cards = TestSupport.runZio(pool.listLatest(chat, 10))
       cards.map(_.title) should contain("慢速话题")
     }
   }
@@ -405,7 +404,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       now,
       topic = quietTopic().copy(nearIdleHours = 24, recallTopK = 3),
     ) { (engine, pool, chat) =>
-      run(
+      TestSupport.runZio(
         pool.insertCard(
           chat = chat,
           title = "三天前旧话",
@@ -419,7 +418,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
           lastActiveAt = now.minusHours(50),
         ),
       )
-      val bits = run(
+      val bits = TestSupport.runZio(
         engine.loadForPrompt(
           chat,
           groupMsg(10, "在吗", 1L, chat.chatId),
@@ -430,7 +429,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       bits.isRecap shouldBe false
       bits.eventMemory shouldBe ""
       // 库里的卡还在，只是不注入
-      run(pool.listLatest(chat, 10)).map(_.title) should contain("三天前旧话")
+      TestSupport.runZio(pool.listLatest(chat, 10)).map(_.title) should contain("三天前旧话")
     }
   }
 
@@ -442,7 +441,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
       topic = quietTopic().copy(nearIdleHours = 24),
     ) { (engine, pool, chat) =>
       val yesterdayNoon = LocalDateTime.of(2026, 12, 7, 12, 10)
-      run(
+      TestSupport.runZio(
         pool.insertCard(
           chat = chat,
           title = "昨天午饭",
@@ -456,7 +455,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAnd
           lastActiveAt = yesterdayNoon,
         ),
       )
-      val bits = run(
+      val bits = TestSupport.runZio(
         engine.loadForPrompt(
           chat,
           groupMsg(100, "昨天中午讨论了什么总结一下", 1L, chat.chatId),

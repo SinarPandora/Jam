@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -10,7 +12,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
 import java.util.concurrent.CopyOnWriteArrayList
@@ -19,19 +21,8 @@ import scala.jdk.CollectionConverters.*
 
 class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 8000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
+
 
   private def toLocal(ms: Long): LocalDateTime =
     LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), ZoneId.systemDefault())
@@ -56,29 +47,6 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       timestamp = toLocal(tsMs),
     )
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-    ts: Long = System.currentTimeMillis(),
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = ts / 1000L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
 
   private def baseConfig: LLMChatConfig =
     LLMChatConfig(
@@ -224,14 +192,14 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
     val m1 = rec(1L, "中午吃什么呀", 101L, 11L, "甲", now)
     val m2 = rec(2L, "周末去爬山吗", 102L, 22L, "乙", now + 20L)
 
-    run {
+    TestSupport.runZio {
       for {
         _ <- ZIO.succeed(history.add(m1))
-        _ <- svc.maybeReply(makeGroupMsg(101L, "中午吃什么呀", 11L, groupId, out, now))
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(101L, "中午吃什么呀", 11L, groupId, out, timeSeconds = (now) / 1000L))
         _ <- ZIO.sleep(Duration.fromMillis(20))
         _ <- ZIO.succeed(history.add(m2))
-        _ <- svc.maybeReply(makeGroupMsg(102L, "周末去爬山吗", 22L, groupId, out, now + 20L))
-        _ <- awaitUntil(sent.size() >= 2 && judgeCalls.get() >= 1, timeoutMs = 12000L)
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(102L, "周末去爬山吗", 22L, groupId, out, timeSeconds = (now + 20L) / 1000L))
+        _ <- TestSupport.awaitUntil(sent.size() >= 2 && judgeCalls.get() >= 1, timeoutMs = 12000L)
       } yield ()
     }
 
@@ -285,10 +253,10 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
     )
 
     val start = System.currentTimeMillis()
-    run {
+    TestSupport.runZio {
       for {
-        _ <- svc.maybeReply(makeGroupMsg(889L, "[CQ:reply,id=888] 真掉线了吗", 11L, groupId, out))
-        _ <- awaitUntil(sent.size() >= 1, timeoutMs = 1000L)
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(889L, "[CQ:reply,id=888] 真掉线了吗", 11L, groupId, out, timeSeconds = System.currentTimeMillis() / 1000L))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 1000L)
       } yield ()
     }
     val elapsed = System.currentTimeMillis() - start
@@ -342,9 +310,9 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
       replyLinesJudge = (_, lines, _, _, _) => ZIO.succeed(lines.map(_.id -> LineAction.Skip).toMap),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- svc.maybeReply(makeGroupMsg(301L, "为什么大家都这么困？", 11L, groupId, out))
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(301L, "为什么大家都这么困？", 11L, groupId, out, timeSeconds = System.currentTimeMillis() / 1000L))
         _ <- ZIO.sleep(Duration.fromMillis(120))
       } yield ()
     }
@@ -414,13 +382,13 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
     )
 
     val start = System.currentTimeMillis()
-    run {
+    TestSupport.runZio {
       for {
         _ <- ZIO.foreachDiscard(recs) { r =>
           ZIO.succeed(history.add(r)) *>
-            svc.maybeReply(makeGroupMsg(r.messageId, r.message, r.senderId, groupId, out, now + (r.id * 10L)))
+            svc.maybeReply(TestSupport.makeGroupMsg(r.messageId, r.message, r.senderId, groupId, out, timeSeconds = (now + (r.id * 10L)) / 1000L))
         }
-        _ <- awaitUntil(sent.size() >= 3 && spokeCount.get() >= 1, timeoutMs = 1500L)
+        _ <- TestSupport.awaitUntil(sent.size() >= 3 && spokeCount.get() >= 1, timeoutMs = 1500L)
       } yield ()
     }
     val elapsed = System.currentTimeMillis() - start

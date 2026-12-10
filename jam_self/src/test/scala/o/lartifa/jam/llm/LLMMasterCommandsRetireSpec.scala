@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.typesafe.config.ConfigFactory
 import o.lartifa.jam.cool.qq.command.LLMMasterCommands
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
@@ -7,15 +9,11 @@ import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Runtime, Task, Unsafe}
 
 /** 退役旧笔记 / 旧黑话命令后的主人入口回归。 */
 class LLMMasterCommandsRetireSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrow()
-    }
+
 
   private val outbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = 1L
@@ -55,7 +53,7 @@ class LLMMasterCommandsRetireSpec extends AnyFlatSpec with Matchers {
       val cmd = LLMMasterCommands.commands
         .find(_.names.map(_.toLowerCase).contains("记黑话"))
         .getOrElse(fail("missing 记黑话"))
-      run(cmd.task(groupMsg("!记黑话 词 义"), "记黑话", List("词", "义"))) shouldBe
+      TestSupport.runZio(cmd.task(groupMsg("!记黑话 词 义"), "记黑话", List("词", "义"))) shouldBe
         "网感词条未开启，现在记不了"
     } finally LLMChatConfig.clearConfigForTest()
   }

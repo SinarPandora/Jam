@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
@@ -11,7 +13,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
 import java.util.concurrent.CopyOnWriteArrayList
@@ -20,19 +22,8 @@ import scala.jdk.CollectionConverters.*
 
 class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 5000L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
+
 
   private def rec(
     id: Long,
@@ -54,29 +45,6 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
       timestamp = LocalDateTime.ofInstant(Instant.ofEpochMilli(tsMs), ZoneId.systemDefault()),
     )
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-    tsMs: Long,
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = MessageType.GROUP,
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = tsMs / 1000L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
 
   private val noopMemory: MemoryEngine = new MemoryEngine {
     override def dialogueContextSize: Int = 12
@@ -322,12 +290,12 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
       visionEnabled = () => true,
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- svc.maybeReply(makeGroupMsg(101L, imgMsg, 2104971390L, groupId, out, now))
-        _ <- svc.maybeReply(makeGroupMsg(102L, "看到一张我觉得应该发群里的怪图", 2104971390L, groupId, out, now + 500L))
-        _ <- svc.maybeReply(makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, now + 18000L))
-        _ <- awaitUntil(sent.size() >= 1, timeoutMs = 4000L)
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(101L, imgMsg, 2104971390L, groupId, out, timeSeconds = (now) / 1000L))
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(102L, "看到一张我觉得应该发群里的怪图", 2104971390L, groupId, out, timeSeconds = (now + 500L) / 1000L))
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, timeSeconds = (now + 18000L) / 1000L))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1, timeoutMs = 4000L)
       } yield ()
     }
 
@@ -395,10 +363,10 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
       visionEnabled = () => true,
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- svc.maybeReply(makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, now + 18000L))
-        _ <- awaitUntil(calls.get() >= 2, timeoutMs = 4000L)
+        _ <- svc.maybeReply(TestSupport.makeGroupMsg(103L, "我要鲨了你我在上班", 814664044L, groupId, out, timeSeconds = (now + 18000L) / 1000L))
+        _ <- TestSupport.awaitUntil(calls.get() >= 2, timeoutMs = 4000L)
         _ <- ZIO.sleep(Duration.fromMillis(100))
       } yield ()
     }

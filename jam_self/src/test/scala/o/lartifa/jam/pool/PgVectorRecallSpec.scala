@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.llm.PgVectorLiteral
@@ -22,10 +24,7 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
   private val pgUser = sys.env.getOrElse("JAM_TEST_PG_USER", System.getProperty("user.name", "postgres"))
   private val pgPass = sys.env.getOrElse("JAM_TEST_PG_PASSWORD", "")
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def withPgvector[A](body: TransactorZIO => A): Option[A] = {
     try {
@@ -53,8 +52,8 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
     val ds = new HikariDataSource(cfg)
     try {
       val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
-      run(xa.connect(sql"""CREATE EXTENSION IF NOT EXISTS vector""".update))
-      run(xa.connect {
+      TestSupport.runZio(xa.connect(sql"""CREATE EXTENSION IF NOT EXISTS vector""".update))
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE chat_expressions (
             id BIGSERIAL PRIMARY KEY,
@@ -67,7 +66,7 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
           )
         """.update
       })
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE emoji_semantics (
             id BIGSERIAL PRIMARY KEY,
@@ -78,7 +77,7 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
           )
         """.update
       })
-      run(xa.connect {
+      TestSupport.runZio(xa.connect {
         sql"""
           CREATE TABLE chat_topic_cards (
             id BIGSERIAL PRIMARY KEY,
@@ -116,15 +115,15 @@ class PgVectorRecallSpec extends AnyFlatSpec with Matchers {
       val far = PgVectorLiteral.fromFloats(Array(0f, 1f, 0f))
       val query = PgVectorLiteral.fromFloats(Array(0.99f, 0.01f, 0f))
       val now = java.time.LocalDateTime.now()
-      run(expr.addExpression(chat, "高兴", "耶", 1, Some(near)))
-      run(expr.addExpression(chat, "难过", "呜", 1, Some(far)))
-      run(emoji.add("开心", "https://example.com/happy.gif", 1, Some(near)))
-      run(emoji.add("哭", "https://example.com/sad.gif", 1, Some(far)))
-      run(topics.insertCard(chat, "绝区零", "大家在聊新图", "甲", 3, 1L, 3L, Some(near), now, now))
-      run(topics.insertCard(chat, "做饭", "番茄炒蛋", "乙", 2, 4L, 5L, Some(far), now, now))
-      val habits = run(expr.sampleExpressionHabitsByVector(chat, query, 1, 0.5))
-      val picked = run(emoji.pickByVector(query, 0.5))
-      val topicHits = run(topics.recallByVector(chat, query, 5, 0.5))
+      TestSupport.runZio(expr.addExpression(chat, "高兴", "耶", 1, Some(near)))
+      TestSupport.runZio(expr.addExpression(chat, "难过", "呜", 1, Some(far)))
+      TestSupport.runZio(emoji.add("开心", "https://example.com/happy.gif", 1, Some(near)))
+      TestSupport.runZio(emoji.add("哭", "https://example.com/sad.gif", 1, Some(far)))
+      TestSupport.runZio(topics.insertCard(chat, "绝区零", "大家在聊新图", "甲", 3, 1L, 3L, Some(near), now, now))
+      TestSupport.runZio(topics.insertCard(chat, "做饭", "番茄炒蛋", "乙", 2, 4L, 5L, Some(far), now, now))
+      val habits = TestSupport.runZio(expr.sampleExpressionHabitsByVector(chat, query, 1, 0.5))
+      val picked = TestSupport.runZio(emoji.pickByVector(query, 0.5))
+      val topicHits = TestSupport.runZio(topics.recallByVector(chat, query, 5, 0.5))
       (habits, picked, topicHits)
     }
     assume(result.isDefined, "本机无 PostgreSQL/pgvector，跳过")

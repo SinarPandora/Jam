@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.database.{BotPreferenceRecord, ChatTopicCardRecord}
 import o.lartifa.jam.llm.LLMChatConfig
@@ -12,7 +14,7 @@ import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, MessagePool}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Runtime, Task, Unsafe, ZIO}
+import zio.{Task, ZIO}
 
 import java.time.{LocalDateTime, ZoneId, ZonedDateTime}
 
@@ -52,14 +54,11 @@ class DreamTopicPickServiceSpec extends AnyFlatSpec with Matchers {
       topicCard = TopicCardSettings(preference = PreferenceSettings(enabled = prefOn)),
     )
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrow()
-    }
+
 
   "DreamTopicPickService" should "ignore private chats and return empty without hitting groups" in {
     val svc = new DreamTopicPickService(cfg = () => stubCfg())
-    val lines = run(
+    val lines = TestSupport.runZio(
       svc.pickDreamLines(Seq(ChatInfo(MessageType.PRIVATE, 42L))),
     )
     lines shouldBe Nil
@@ -67,7 +66,7 @@ class DreamTopicPickServiceSpec extends AnyFlatSpec with Matchers {
 
   it should "return empty when preference is disabled" in {
     val svc = new DreamTopicPickService(cfg = () => stubCfg(prefOn = false))
-    val lines = run(
+    val lines = TestSupport.runZio(
       svc.pickDreamLines(Seq(ChatInfo(MessageType.GROUP, 1L))),
     )
     lines shouldBe Nil
@@ -146,7 +145,7 @@ class DreamTopicPickServiceSpec extends AnyFlatSpec with Matchers {
       preference = preference,
       cfg = () => stubCfg(),
     )
-    val picked = run(svc.pickDreamTopics(Seq(chat), Some(sleep)))
+    val picked = TestSupport.runZio(svc.pickDreamTopics(Seq(chat), Some(sleep)))
     picked.map(_.cardId) shouldBe List(2L, 1L)
     picked.map(_.dayHeat) shouldBe List(10, 1)
   }

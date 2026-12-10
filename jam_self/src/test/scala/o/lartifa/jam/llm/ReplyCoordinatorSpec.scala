@@ -1,11 +1,13 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.typesafe.config.ConfigFactory
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, ZIO}
 
 import java.nio.file.{Files, Paths}
 import java.util.concurrent.CopyOnWriteArrayList
@@ -13,10 +15,7 @@ import scala.jdk.CollectionConverters.*
 
 class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "LLMChatConfig.normalizeReplyInterruptMode" should "default unknown values to immediate_only" in {
     LLMChatConfig.normalizeReplyInterruptMode("") shouldBe LLMChatConfig.ReplyInterruptImmediateOnly
@@ -43,7 +42,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val sent = new CopyOnWriteArrayList[String]()
     val chat = "group_100"
 
-    run {
+    TestSupport.runZio {
       for {
         token <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ = token shouldBe defined
@@ -62,7 +61,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     }
 
     sent.asScala.toList shouldBe List("reply-1")
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   it should "refuse a second normal reply while the first is generating or typing" in {
@@ -71,7 +70,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val sent = new CopyOnWriteArrayList[String]()
     val chat = "group_101"
 
-    val (secondDuringGen, secondDuringTyping, afterDone) = run {
+    val (secondDuringGen, secondDuringTyping, afterDone) = TestSupport.runZio {
       for {
         t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ = t1 shouldBe defined
@@ -96,7 +95,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     secondDuringTyping shouldBe None
     afterDone shouldBe defined
     sent.asScala.toList shouldBe List("reply-1")
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   it should "release busy slot when generation ends without scheduling send" in {
@@ -104,7 +103,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val coord = new ReplyCoordinator(debouncer)
     val chat = "group_102"
 
-    run {
+    TestSupport.runZio {
       for {
         t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.runWithRelease(chat, t1)(_ => ZIO.fail(new RuntimeException("boom"))).ignore
@@ -116,7 +115,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
       } yield ()
     }
 
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   it should "let immediate (@/DM/name) interrupt a pending normal reply" in {
@@ -125,7 +124,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val sent = new CopyOnWriteArrayList[String]()
     val chat = "group_103"
 
-    run {
+    TestSupport.runZio {
       for {
         t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
         _ <- coord.runWithRelease(chat, t1) { handoff =>
@@ -145,7 +144,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     }
 
     sent.asScala.toList shouldBe List("immediate")
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   "ReplyCoordinator (newer_approved)" should "supersede an unsent reply only when a newer reply is approved" in {
@@ -154,7 +153,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val sent = new CopyOnWriteArrayList[String]()
     val chat = "group_104"
 
-    run {
+    TestSupport.runZio {
       for {
         t1 <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptNewerApproved)
         _ <- coord.runWithRelease(chat, t1) { handoff =>
@@ -179,7 +178,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     }
 
     sent.asScala.toList shouldBe List("second")
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   "ReplyCoordinator (lull)" should "abort lull and free busy slot when any human message arrives" in {
@@ -188,7 +187,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     val sent = new CopyOnWriteArrayList[String]()
     val chat = "group_105"
 
-    val (lateLull, normalAfterHuman) = run {
+    val (lateLull, normalAfterHuman) = TestSupport.runZio {
       for {
         snap1 <- coord.snapshotForLull(chat)
         _ <- coord.noteHuman(chat)
@@ -218,7 +217,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     lateLull shouldBe None
     normalAfterHuman shouldBe defined
     sent.asScala.toList shouldBe List("normal")
-    run(coord.isBusy(chat)) shouldBe false
+    TestSupport.runZio(coord.isBusy(chat)) shouldBe false
   }
 
   "ReplyCoordinator (wait_for_think)" should "protect active deepThink from immediate and newer_approved preemption and notify onAfterThink once" in {
@@ -248,7 +247,7 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
       outbound = noopOut,
     )
 
-    val (immBlocked, newerBlocked, deferredBefore, deferredAfter) = run {
+    val (immBlocked, newerBlocked, deferredBefore, deferredAfter) = TestSupport.runZio {
       for {
         deepTok <- coord.tryBeginNormal(
           chat,

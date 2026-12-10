@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.common.util.TimeUtil
 import o.lartifa.jam.model.{CommandExecuteContext, VarKey}
@@ -7,7 +9,6 @@ import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.Unsafe
 
 class TempVarPoolSpec extends AnyFlatSpec with Matchers {
 
@@ -23,10 +24,7 @@ class TempVarPoolSpec extends AnyFlatSpec with Matchers {
     ): Unit = ()
   }
 
-  private def await[A](task: zio.Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      zio.Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   "TempVarPool" should "support command-scoped vars and mocked VarKey" in {
     val msg = PrivateMessage(
@@ -46,11 +44,11 @@ class TempVarPoolSpec extends AnyFlatSpec with Matchers {
     implicit val ctx: CommandExecuteContext = null
     val pool = new TempVarPool(msg, TimeUtil.currentTimeStamp)
 
-    await(pool.updateOrElseSet("cap", "v1")).`shouldBe`("v1")
-    await(pool.get("cap")).`shouldBe`(Some("v1"))
+    TestSupport.runZio(pool.updateOrElseSet("cap", "v1")).`shouldBe`("v1")
+    TestSupport.runZio(pool.get("cap")).`shouldBe`(Some("v1"))
 
     val mocked = VarKey("m", VarKey.Mocked)
-    await(mocked.updateOrElseSet("x")).`shouldBe`("x")
-    await(mocked.query).`shouldBe`(Some("x"))
+    TestSupport.runZio(mocked.updateOrElseSet("x")).`shouldBe`("x")
+    TestSupport.runZio(mocked.query).`shouldBe`(Some("x"))
   }
 }

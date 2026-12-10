@@ -1,5 +1,7 @@
 package o.lartifa.jam.pool
 
+import o.lartifa.jam.testing.TestSupport
+
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.llm.memory.social.{
   SocialAliasCodec,
@@ -23,10 +25,7 @@ import java.util.UUID
 
 class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
+
 
   private def withPool[A](body: SocialMemoryPool => A): A = {
     Class.forName("org.h2.Driver")
@@ -111,15 +110,15 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
 
   "SocialMemoryPool" should "touch speaker and merge observed names into aliases" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 10, 0)
-    run(pool.touchSpeaker(101L, "真葱", now))
-    val first = run(pool.getProfile(101L)).get
+    TestSupport.runZio(pool.touchSpeaker(101L, "真葱", now))
+    val first = TestSupport.runZio(pool.getProfile(101L)).get
     first.preferredName shouldBe "真葱"
     first.aliases should include("真葱")
     first.interactionCount shouldBe 1
     first.familiarity shouldBe 10
 
-    run(pool.touchSpeaker(101L, "葱葱", now.plusMinutes(1)))
-    val second = run(pool.getProfile(101L)).get
+    TestSupport.runZio(pool.touchSpeaker(101L, "葱葱", now.plusMinutes(1)))
+    val second = TestSupport.runZio(pool.getProfile(101L)).get
     second.preferredName shouldBe "真葱"
     second.aliases should include("葱葱")
     second.interactionCount shouldBe 2
@@ -129,7 +128,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     val now = LocalDateTime.of(2026, 12, 3, 11, 0)
     val settings = SocialSettings()
     val chat = ChatInfo("group", 55L)
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           relations = List(
@@ -146,16 +145,16 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    val once = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
+    val once = TestSupport.runZio(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
     once shouldBe empty
 
-    val raw = run(pool.listRelationsFor(101L, chat))
+    val raw = TestSupport.runZio(pool.listRelationsFor(101L, chat))
     raw should have size 1
     raw.head.userA shouldBe 101L
     raw.head.userB shouldBe 202L
     raw.head.evidenceCount shouldBe 1
 
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           relations = List(
@@ -172,7 +171,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(2),
       ),
     )
-    val twice = run(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
+    val twice = TestSupport.runZio(pool.listRelationsAmong(Seq(101L, 202L), minEvidence = 2, chat))
     twice.map(_.relation) shouldBe List("常一起聊游戏")
     twice.head.evidenceCount shouldBe 2
   }
@@ -180,7 +179,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
   it should "honor suppress window against auto fact rewrite" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 12, 0)
     val settings = SocialSettings(suppressTtlDays = 30)
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -194,15 +193,15 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(pool.listActiveFactsFor(303L)).map(_.content) shouldBe List("喜欢香菜")
+    TestSupport.runZio(pool.listActiveFactsFor(303L)).map(_.content) shouldBe List("喜欢香菜")
 
-    run(pool.suppressByKeyword(303L, "香菜", settings.suppressTtlDays, now))
-    run(pool.listActiveFactsFor(303L)) shouldBe empty
+    TestSupport.runZio(pool.suppressByKeyword(303L, "香菜", settings.suppressTtlDays, now))
+    TestSupport.runZio(pool.listActiveFactsFor(303L)) shouldBe empty
 
-    val suppressions = run(pool.listActiveSuppressionTerms(Seq(303L), now.plusDays(1)))
+    val suppressions = TestSupport.runZio(pool.listActiveSuppressionTerms(Seq(303L), now.plusDays(1)))
     suppressions(303L).exists(_.contains("香菜")) shouldBe true
 
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -216,13 +215,13 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusDays(1),
       ),
     )
-    run(pool.listActiveFactsFor(303L)) shouldBe empty
+    TestSupport.runZio(pool.listActiveFactsFor(303L)) shouldBe empty
   }
 
   it should "lock master stance against auto overwrite" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 13, 0)
-    run(pool.setMasterStance(404L, "主人定的口吻"))
-    run(
+    TestSupport.runZio(pool.setMasterStance(404L, "主人定的口吻"))
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -233,7 +232,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    val p = run(pool.getProfile(404L)).get
+    val p = TestSupport.runZio(pool.getProfile(404L)).get
     p.stance shouldBe "主人定的口吻"
     p.stanceSource shouldBe SocialKinds.SourceMaster
     p.familiarity shouldBe 13
@@ -243,8 +242,8 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
 
   it should "not double-count interactionCount when applyDelta runs after touchSpeaker" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 14, 0)
-    run(pool.touchSpeaker(505L, "花匠", now))
-    run(
+    TestSupport.runZio(pool.touchSpeaker(505L, "花匠", now))
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(SocialProfileDelta(qqId = 505L, familiarityDelta = 2)),
@@ -253,15 +252,15 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusSeconds(5),
       ),
     )
-    run(pool.addMasterFact(505L, "喜欢喝茶"))
-    run(pool.getProfile(505L)).get.interactionCount shouldBe 1
+    TestSupport.runZio(pool.addMasterFact(505L, "喜欢喝茶"))
+    TestSupport.runZio(pool.getProfile(505L)).get.interactionCount shouldBe 1
   }
 
   it should "not block unrelated short facts when a long suppression note exists" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 15, 0)
     val settings = SocialSettings(suppressTtlDays = 30)
-    run(pool.suppressByKeyword(606L, "别提他去年的猫粮创业失败", settings.suppressTtlDays, now))
-    run(
+    TestSupport.runZio(pool.suppressByKeyword(606L, "别提他去年的猫粮创业失败", settings.suppressTtlDays, now))
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -275,14 +274,14 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(5),
       ),
     )
-    run(pool.listActiveFactsFor(606L)).map(_.content) shouldBe List("喜欢猫")
+    TestSupport.runZio(pool.listActiveFactsFor(606L)).map(_.content) shouldBe List("喜欢猫")
   }
 
   it should "upsert, claim, and expire pending profiles per chat" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 16, 0)
     val chat = ChatInfo("group", 88L)
     val otherChat = ChatInfo("group", 99L)
-    run(
+    TestSupport.runZio(
       pool.upsertPending(
         chat,
         SocialPendingDelta(
@@ -296,7 +295,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       ),
     )
     // 同群同名再次补充应合并而非重复建行
-    run(
+    TestSupport.runZio(
       pool.upsertPending(
         chat,
         SocialPendingDelta(
@@ -306,24 +305,24 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(2),
       ),
     )
-    val list = run(pool.listPending(chat))
+    val list = TestSupport.runZio(pool.listPending(chat))
     list should have size 1
     list.head.facts should include("很会画画")
     list.head.facts should include("爱喝美式")
-    run(pool.listPending(otherChat)) shouldBe empty
+    TestSupport.runZio(pool.listPending(otherChat)) shouldBe empty
 
     // 707 顶着「大猫」现身，精准认领并迁移到正式档案 + 关系边
-    val claimed = run(pool.claimPendingForSpeaker(chat, 707L, List("大猫"), SocialSettings(), now.plusMinutes(5)))
+    val claimed = TestSupport.runZio(pool.claimPendingForSpeaker(chat, 707L, List("大猫"), SocialSettings(), now.plusMinutes(5)))
     claimed shouldBe 1
-    run(pool.listPending(chat)) shouldBe empty
-    run(pool.getProfile(707L)).map(_.preferredName) shouldBe Some("阿明")
-    run(pool.listActiveFactsFor(707L, chat)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
-    run(pool.listRelationsFor(707L, chat)).map(_.relation) shouldBe List("画友")
+    TestSupport.runZio(pool.listPending(chat)) shouldBe empty
+    TestSupport.runZio(pool.getProfile(707L)).map(_.preferredName) shouldBe Some("阿明")
+    TestSupport.runZio(pool.listActiveFactsFor(707L, chat)).map(_.content) should contain allOf ("很会画画", "爱喝美式")
+    TestSupport.runZio(pool.listRelationsFor(707L, chat)).map(_.relation) shouldBe List("画友")
 
     // 过期清理
-    run(pool.upsertPending(chat, SocialPendingDelta(name = "旧路人", facts = List("路过")), now.minusDays(40)))
-    run(pool.expireOldPending(30, now)) shouldBe 1
-    run(pool.listPending(chat)) shouldBe empty
+    TestSupport.runZio(pool.upsertPending(chat, SocialPendingDelta(name = "旧路人", facts = List("路过")), now.minusDays(40)))
+    TestSupport.runZio(pool.expireOldPending(30, now)) shouldBe 1
+    TestSupport.runZio(pool.listPending(chat)) shouldBe empty
   }
 
   it should "hide chat-scoped facts and relations from other chats and private" in withPool { pool =>
@@ -332,7 +331,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     val groupB = ChatInfo("group", 22L)
     val dm = ChatInfo("private", 909L)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -369,23 +368,23 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(pool.listActiveFactsFor(909L, groupA)).map(_.content) should contain allOf ("小圈子里被吐槽", "叫我九零九")
-    run(pool.listActiveFactsFor(909L, groupB)).map(_.content) shouldBe List("叫我九零九")
-    run(pool.listActiveFactsFor(909L, dm)).map(_.content) shouldBe List("叫我九零九")
-    run(pool.listRelationsAmong(List(101L, 909L), 1, groupA)).map(_.relation) shouldBe List("同班")
-    run(pool.listRelationsAmong(List(101L, 909L), 1, groupB)) shouldBe empty
-    run(pool.listRelationsAmong(List(101L, 909L), 1, dm)) shouldBe empty
+    TestSupport.runZio(pool.listActiveFactsFor(909L, groupA)).map(_.content) should contain allOf ("小圈子里被吐槽", "叫我九零九")
+    TestSupport.runZio(pool.listActiveFactsFor(909L, groupB)).map(_.content) shouldBe List("叫我九零九")
+    TestSupport.runZio(pool.listActiveFactsFor(909L, dm)).map(_.content) shouldBe List("叫我九零九")
+    TestSupport.runZio(pool.listRelationsAmong(List(101L, 909L), 1, groupA)).map(_.relation) shouldBe List("同班")
+    TestSupport.runZio(pool.listRelationsAmong(List(101L, 909L), 1, groupB)) shouldBe empty
+    TestSupport.runZio(pool.listRelationsAmong(List(101L, 909L), 1, dm)) shouldBe empty
 
     // 开放挑人：只认本群 chat 域证据；全局-only / 别群不算
-    run(pool.listQqIdsKnownInChat(groupA)).sorted shouldBe List(101L, 909L).sorted
-    run(pool.listQqIdsKnownInChat(groupB)) shouldBe empty
-    run(pool.listQqIdsKnownInChat(dm)) shouldBe empty
+    TestSupport.runZio(pool.listQqIdsKnownInChat(groupA)).sorted shouldBe List(101L, 909L).sorted
+    TestSupport.runZio(pool.listQqIdsKnownInChat(groupB)) shouldBe empty
+    TestSupport.runZio(pool.listQqIdsKnownInChat(dm)) shouldBe empty
   }
 
   it should "upgrade relation to global after two chats observe it" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 19, 0)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           relations = List(
@@ -396,7 +395,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           relations = List(
@@ -407,18 +406,18 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(1),
       ),
     )
-    val rel = run(pool.listRelationsAmong(List(201L, 202L), 1, ChatInfo("private", 201L))).head
+    val rel = TestSupport.runZio(pool.listRelationsAmong(List(201L, 202L), 1, ChatInfo("private", 201L))).head
     rel.scope shouldBe SocialKinds.ScopeGlobal
     rel.relation shouldBe "室友"
 
     // 私聊对象是 999L 时，即使 201-202 是 global 关系也不应被带入 999L 的私聊
-    run(pool.listRelationsAmong(List(201L, 202L, 999L), 1, ChatInfo("private", 999L))) shouldBe empty
+    TestSupport.runZio(pool.listRelationsAmong(List(201L, 202L, 999L), 1, ChatInfo("private", 999L))) shouldBe empty
   }
 
   it should "remove aliases, suppress write-back precisely, protect master-locked preferredName, and hard-lock bot preferred name" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 19, 0)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -433,20 +432,20 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
-    val after = run(pool.getProfile(814L)).get
+    TestSupport.runZio(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
+    val after = TestSupport.runZio(pool.getProfile(814L)).get
     after.preferredName shouldBe ""
     after.aliases shouldBe "兔子"
-    run(pool.isAliasSuppressed(814L, "神父今天填坑了吗", now)) shouldBe true
+    TestSupport.runZio(pool.isAliasSuppressed(814L, "神父今天填坑了吗", now)) shouldBe true
     // 长抑制词不应误伤无关短名片
-    run(pool.isAliasSuppressed(814L, "今天", now)) shouldBe false
-    run(pool.touchSpeaker(814L, "神父今天填坑了吗", now.plusMinutes(1)))
-    run(pool.getProfile(814L)).get.aliases shouldBe "兔子"
+    TestSupport.runZio(pool.isAliasSuppressed(814L, "今天", now)) shouldBe false
+    TestSupport.runZio(pool.touchSpeaker(814L, "神父今天填坑了吗", now.plusMinutes(1)))
+    TestSupport.runZio(pool.getProfile(814L)).get.aliases shouldBe "兔子"
 
     // 主人锁定首选称呼后，自动反思和自动删外号都不得覆写或清空，且内部锁标不暴露给 prompt 事实列表
-    run(pool.setPreferredName(814L, "习"))
-    run(pool.listActiveFactsFor(814L)).exists(_.content.contains("首选称呼锁定")) shouldBe false
-    run(
+    TestSupport.runZio(pool.setPreferredName(814L, "习"))
+    TestSupport.runZio(pool.listActiveFactsFor(814L)).exists(_.content.contains("首选称呼锁定")) shouldBe false
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -461,10 +460,10 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(2),
       ),
     )
-    run(pool.getProfile(814L)).get.preferredName shouldBe "习"
+    TestSupport.runZio(pool.getProfile(814L)).get.preferredName shouldBe "习"
 
     // Bot 硬锁本名；即使后续传入空 botName 也不清空已有本名
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -482,18 +481,18 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         botName = "艾尔菲斯",
       ),
     )
-    val bot = run(pool.getProfile(9L)).get
+    val bot = TestSupport.runZio(pool.getProfile(9L)).get
     bot.preferredName shouldBe "艾尔菲斯"
     bot.aliases shouldBe "小艾"
 
-    run(pool.touchSpeaker(9L, "别的名字", now.plusMinutes(3), botSelfId = 9L, botName = ""))
-    run(pool.getProfile(9L)).get.preferredName shouldBe "艾尔菲斯"
+    TestSupport.runZio(pool.touchSpeaker(9L, "别的名字", now.plusMinutes(3), botSelfId = 9L, botName = ""))
+    TestSupport.runZio(pool.getProfile(9L)).get.preferredName shouldBe "艾尔菲斯"
   }
 
   it should "drop suppressed aliases when applyDelta merges addAliases" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 8, 12, 0)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -508,9 +507,9 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(pool.setPreferredName(814L, "习子"))
-    run(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
-    run(
+    TestSupport.runZio(pool.setPreferredName(814L, "习子"))
+    TestSupport.runZio(pool.removeAliasesAndSuppress(814L, List("神父", "神父今天填坑了吗"), 30, now, fromMaster = true))
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -525,7 +524,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(1),
       ),
     )
-    val after = run(pool.getProfile(814L)).get
+    val after = TestSupport.runZio(pool.getProfile(814L)).get
     after.preferredName shouldBe "习子"
     val aliases = SocialAliasCodec.decode(after.aliases)
     aliases should contain("小兔")
@@ -536,7 +535,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
   it should "move nickname-only facts into aliases and suppress related impressions when removing alias" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 3, 20, 0)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -560,23 +559,23 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    val before = run(pool.getProfile(527L)).get
+    val before = TestSupport.runZio(pool.getProfile(527L)).get
     SocialAliasCodec.decode(before.aliases) should contain allOf ("局哥", "色魔")
-    val factsBefore = run(pool.listActiveFactsFor(527L)).map(_.content)
+    val factsBefore = TestSupport.runZio(pool.listActiveFactsFor(527L)).map(_.content)
     factsBefore.exists(_.contains("色魔")) shouldBe false
     factsBefore.exists(_.contains("三国杀")) shouldBe true
     factsBefore.exists(_.contains("语境")) shouldBe true
 
-    run(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(1), fromMaster = true))
-    SocialAliasCodec.decode(run(pool.getProfile(527L)).get.aliases) should contain("局哥")
-    SocialAliasCodec.decode(run(pool.getProfile(527L)).get.aliases) should not contain "色魔"
+    TestSupport.runZio(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(1), fromMaster = true))
+    SocialAliasCodec.decode(TestSupport.runZio(pool.getProfile(527L)).get.aliases) should contain("局哥")
+    SocialAliasCodec.decode(TestSupport.runZio(pool.getProfile(527L)).get.aliases) should not contain "色魔"
     // 若库里仍有残留「被叫色魔」印象，删外号后也应一并收起
-    run(
+    TestSupport.runZio(
       pool.addMasterFact(527L, "被群友叫色魔的玩梗外号", SocialKinds.Impression),
     )
-    run(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(2), fromMaster = true))
-    run(pool.listActiveFactsFor(527L)).exists(_.content.contains("色魔")) shouldBe false
-    run(pool.listActiveFactsFor(527L)).exists(_.content.contains("三国杀")) shouldBe true
+    TestSupport.runZio(pool.removeAliasesAndSuppress(527L, List("色魔"), 30, now.plusMinutes(2), fromMaster = true))
+    TestSupport.runZio(pool.listActiveFactsFor(527L)).exists(_.content.contains("色魔")) shouldBe false
+    TestSupport.runZio(pool.listActiveFactsFor(527L)).exists(_.content.contains("三国杀")) shouldBe true
   }
 
   it should "collapse chat preference covered by global, keep chat impressions isolated, and never pollute suppression blocklist" in withPool { pool =>
@@ -584,9 +583,9 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     val groupA = ChatInfo("group", 111L)
     val groupB = ChatInfo("group", 222L)
     val settings = SocialSettings()
-    run(pool.setPreferredName(3985L, "马雅茹"))
+    TestSupport.runZio(pool.setPreferredName(3985L, "马雅茹"))
     // 先写入本群 preference，后写入包含它的 global preference
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -604,7 +603,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -621,21 +620,21 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       ),
     )
 
-    val dropped = run(pool.collapseNearDuplicateAutoFacts(3985L))
+    val dropped = TestSupport.runZio(pool.collapseNearDuplicateAutoFacts(3985L))
     dropped shouldBe 1
 
     // global 留着；groupA 冗余 preference 被收起；groupA/groupB 各自 impression 仍在；主锁仍在
-    run(pool.listActiveFactsFor(3985L, groupB)).map(_.content) should contain theSameElementsAs List(
+    TestSupport.runZio(pool.listActiveFactsFor(3985L, groupB)).map(_.content) should contain theSameElementsAs List(
       "喜欢窝在被炉里，但一陷进去五分钟就犯困",
       "群B评价：专业靠谱",
     )
-    run(pool.listActiveFactsFor(3985L, groupA)).map(_.content) should contain theSameElementsAs List(
+    TestSupport.runZio(pool.listActiveFactsFor(3985L, groupA)).map(_.content) should contain theSameElementsAs List(
       "喜欢窝在被炉里，但一陷进去五分钟就犯困",
       "喜欢自称邪恶的快乐触手",
     )
-    run(pool.hasMasterLockedName(3985L)) shouldBe true
+    TestSupport.runZio(pool.hasMasterLockedName(3985L)) shouldBe true
     // 淘汰的短句不得写入 suppressed 黑名单，后续仍可写入含该词的新事实
-    run(pool.listActiveSuppressionTerms(List(3985L), now.plusMinutes(2))).getOrElse(3985L, Nil) shouldBe empty
+    TestSupport.runZio(pool.listActiveSuppressionTerms(List(3985L), now.plusMinutes(2))).getOrElse(3985L, Nil) shouldBe empty
   }
 
   it should "not downgrade an existing global fact when later observed in chat, nor cross-overwrite different chats" in withPool { pool =>
@@ -643,7 +642,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
     val groupA = ChatInfo("group", 101L)
     val groupB = ChatInfo("group", 202L)
     val settings = SocialSettings()
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -660,7 +659,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now,
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -677,10 +676,10 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(1),
       ),
     )
-    run(pool.listActiveFactsFor(4001L, groupA)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
-    run(pool.listActiveFactsFor(4001L, groupB)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
+    TestSupport.runZio(pool.listActiveFactsFor(4001L, groupA)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
+    TestSupport.runZio(pool.listActiveFactsFor(4001L, groupB)).map(_.content) should contain allOf ("平常说中文", "发言有梗")
     // 各自群仍保留自己的 impression（无来源会话）
-    run(pool.listActiveFactsFor(4001L, ChatInfo("private", 4001L))).map(_.content) shouldBe List("平常说中文")
+    TestSupport.runZio(pool.listActiveFactsFor(4001L, ChatInfo("private", 4001L))).map(_.content) shouldBe List("平常说中文")
   }
 
   "SocialMemoryPool forgetting lifecycle" should "retire stale auto facts and relations by tiered idle days while protecting master and suppressed rows" in withPool { pool =>
@@ -693,7 +692,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       strongRelationIdleDays = 90,
     )
     // 过期与未过期的各类 auto 事实
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -716,18 +715,18 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       ),
     )
     // 把 5001<->5003 叠到 evidence=3 且设为 40 天前
-    run(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(41)))
-    run(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(40)))
+    TestSupport.runZio(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(41)))
+    TestSupport.runZio(pool.applyDelta(SocialDelta(relations = List(SocialRelationDelta(5001L, 5003L, "40天前强关系", scope = SocialKinds.ScopeGlobal))), settings, now.minusDays(40)))
     // 重新写入 8天前旧评价 与 25天前旧喜好 到对应时间
-    run(pool.retireAutoFactsByKeywords(5001L, List("8天前", "25天前")))
-    run(
+    TestSupport.runZio(pool.retireAutoFactsByKeywords(5001L, List("8天前", "25天前")))
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Impression, "8天前旧评价"))))),
         settings,
         now.minusDays(8),
       ),
     )
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Preference, "25天前旧喜好"))))),
         settings,
@@ -735,31 +734,31 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       ),
     )
     // 新确认的 3 天前评价、10 天前喜好、master 条目均应留下
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(profiles = List(SocialProfileDelta(5001L, facts = List(SocialFactDraft(5001L, SocialKinds.Impression, "3天前新评价"))))),
         settings,
         now.minusDays(3),
       ),
     )
-    run(pool.addMasterFact(5001L, "主人录入永不过期", SocialKinds.Impression))
+    TestSupport.runZio(pool.addMasterFact(5001L, "主人录入永不过期", SocialKinds.Impression))
 
-    val retiredFacts = run(pool.retireStaleAutoFacts(settings, now))
+    val retiredFacts = TestSupport.runZio(pool.retireStaleAutoFacts(settings, now))
     retiredFacts shouldBe 3
-    run(pool.listActiveFactsFor(5001L)).map(_.content) shouldBe List("主人录入永不过期", "3天前新评价")
+    TestSupport.runZio(pool.listActiveFactsFor(5001L)).map(_.content) shouldBe List("主人录入永不过期", "3天前新评价")
 
-    val retiredRels = run(pool.retireStaleRelations(settings, now))
+    val retiredRels = TestSupport.runZio(pool.retireStaleRelations(settings, now))
     retiredRels shouldBe 1
-    run(pool.listRelationsAmong(List(5001L, 5002L, 5003L), minEvidence = 1)).map(_.relation) shouldBe List("40天前强关系")
+    TestSupport.runZio(pool.listRelationsAmong(List(5001L, 5002L, 5003L), minEvidence = 1)).map(_.relation) shouldBe List("40天前强关系")
   }
 
   it should "trim auto facts over bucket cap, retire contradicted auto facts, and cap aliases" in withPool { pool =>
     val now = LocalDateTime.of(2026, 12, 5, 2, 0)
     val group = ChatInfo("group", 77L)
     val settings = SocialSettings(maxFactsPerBucket = 2, maxAliasesPerPerson = 3)
-    run(pool.addMasterFact(6001L, "主人手写永不裁"))
+    TestSupport.runZio(pool.addMasterFact(6001L, "主人手写永不裁"))
     (1 to 4).foreach { i =>
-      run(
+      TestSupport.runZio(
         pool.applyDelta(
           SocialDelta(
             profiles = List(
@@ -785,15 +784,15 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
       )
     }
 
-    val prof = run(pool.getProfile(6001L)).get
+    val prof = TestSupport.runZio(pool.getProfile(6001L)).get
     SocialAliasCodec.decode(prof.aliases) shouldBe List("正主", "外号3", "外号4")
 
-    val trimmed = run(pool.trimFactsOverBucketCap(6001L, maxPerBucket = 2))
+    val trimmed = TestSupport.runZio(pool.trimFactsOverBucketCap(6001L, maxPerBucket = 2))
     trimmed shouldBe 2
-    run(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "第4条状态", "第3条状态")
+    TestSupport.runZio(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "第4条状态", "第3条状态")
 
     // 对话推翻旧事实：直接删匹配的 auto，不碰 master 且不写入 suppressed
-    run(
+    TestSupport.runZio(
       pool.applyDelta(
         SocialDelta(
           profiles = List(
@@ -810,7 +809,7 @@ class SocialMemoryPoolSpec extends AnyFlatSpec with Matchers {
         now.plusMinutes(10),
       ),
     )
-    run(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "替代第3条的新近况", "第4条状态")
-    run(pool.listActiveSuppressionTerms(List(6001L), now.plusMinutes(11))).getOrElse(6001L, Nil) shouldBe empty
+    TestSupport.runZio(pool.listActiveFactsFor(6001L, group)).map(_.content) shouldBe List("主人手写永不裁", "替代第3条的新近况", "第4条状态")
+    TestSupport.runZio(pool.listActiveSuppressionTerms(List(6001L), now.plusMinutes(11))).getOrElse(6001L, Nil) shouldBe empty
   }
 }

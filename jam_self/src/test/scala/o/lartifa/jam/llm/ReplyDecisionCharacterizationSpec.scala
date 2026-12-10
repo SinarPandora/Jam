@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.testing.TestSupport
+
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -10,7 +12,7 @@ import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import zio.{Duration, Runtime, Task, Unsafe, ZIO}
+import zio.{Duration, Task, ZIO}
 
 import java.time.LocalDateTime
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,42 +27,9 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
 
   private val MemoryHintMarker = "【表征·记忆软信号】"
 
-  private def run[A](task: Task[A]): A =
-    Unsafe.unsafe { implicit u =>
-      Runtime.default.unsafe.run(task).getOrThrowFiberFailure()
-    }
 
-  private def awaitUntil(cond: => Boolean, timeoutMs: Long = 2500L): Task[Unit] = {
-    val start = System.currentTimeMillis()
-    def loop: Task[Unit] =
-      if (cond) ZIO.unit
-      else if (System.currentTimeMillis() - start >= timeoutMs) ZIO.unit
-      else ZIO.sleep(Duration.fromMillis(10)) *> loop
-    loop
-  }
 
-  private def makeGroupMsg(
-    id: Long,
-    text: String,
-    sender: Long,
-    groupId: Long,
-    out: OutboundGateway,
-  ): GroupMessage =
-    GroupMessage(
-      postType = "message",
-      messageType = "group",
-      messageId = id,
-      senderId = sender,
-      selfId = 9L,
-      time = 1L,
-      message = text,
-      rawMessage = text,
-      font = 0L,
-      subType = None,
-      groupId = groupId,
-      sender = SenderInfo(sender),
-      outbound = out,
-    )
+
 
   private def record(id: Long, text: String, sender: Long, messageId: Long = 1L): MessageRecord =
     MessageRecord(
@@ -248,12 +217,12 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg, "立刻应一声"),
     )
 
-    run {
+    TestSupport.runZio {
       for {
         _ <- service.maybeReply(
-          makeGroupMsg(1L, "[CQ:at,qq=9] 在吗", 10L, 9501L, recordingOutbound(sent)),
+          TestSupport.makeGroupMsg(1L, "[CQ:at,qq=9] 在吗", 10L, 9501L, recordingOutbound(sent)),
         )
-        _ <- awaitUntil(sent.size() >= 1)
+        _ <- TestSupport.awaitUntil(sent.size() >= 1)
       } yield ()
     }
 
@@ -279,9 +248,9 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg, "不该发出去"),
     )
 
-    run {
+    TestSupport.runZio {
       service.maybeReply(
-        makeGroupMsg(2L, "你们觉得艾尔菲斯今天怎样", 10L, 9502L, recordingOutbound(sent)),
+        TestSupport.makeGroupMsg(2L, "你们觉得艾尔菲斯今天怎样", 10L, 9502L, recordingOutbound(sent)),
       ) *> ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -307,9 +276,9 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
+    TestSupport.runZio {
       service.maybeReply(
-        makeGroupMsg(3L, "今天天气不错", 10L, 9503L, recordingOutbound(sent)),
+        TestSupport.makeGroupMsg(3L, "今天天气不错", 10L, 9503L, recordingOutbound(sent)),
       ) *> ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -335,9 +304,9 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       stubClient(cfg),
     )
 
-    run {
+    TestSupport.runZio {
       service.maybeReply(
-        makeGroupMsg(4L, "路人闲聊一句", 10L, 9504L, recordingOutbound(sent)),
+        TestSupport.makeGroupMsg(4L, "路人闲聊一句", 10L, 9504L, recordingOutbound(sent)),
       ) *> ZIO.sleep(Duration.fromMillis(80))
     }
 
@@ -370,12 +339,12 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       },
     )
 
-    run {
+    TestSupport.runZio {
       for {
         _ <- service.maybeReply(
-          makeGroupMsg(5L, "插话窗口这一句", 10L, 9505L, recordingOutbound(sent)),
+          TestSupport.makeGroupMsg(5L, "插话窗口这一句", 10L, 9505L, recordingOutbound(sent)),
         )
-        _ <- awaitUntil(memory.judgeHintCalls.get() >= 1 || linesSilence.size() >= 1)
+        _ <- TestSupport.awaitUntil(memory.judgeHintCalls.get() >= 1 || linesSilence.size() >= 1)
       } yield ()
     }
 
@@ -412,10 +381,10 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       echoFollowJudge = (_, _, _) => ZIO.succeed(GroupEchoFollow.Verdict.Follow),
     )
 
-    run {
+    TestSupport.runZio {
       for {
-        _ <- service.maybeReply(makeGroupMsg(20L, text, 2L, 9506L, recordingOutbound(sent)))
-        _ <- awaitUntil(sent.size() >= 1)
+        _ <- service.maybeReply(TestSupport.makeGroupMsg(20L, text, 2L, 9506L, recordingOutbound(sent)))
+        _ <- TestSupport.awaitUntil(sent.size() >= 1)
       } yield ()
     }
 
@@ -449,12 +418,12 @@ class ReplyDecisionCharacterizationSpec extends AnyFlatSpec with Matchers {
       history = history,
     )
 
-    run {
+    TestSupport.runZio {
       for {
         _ <- service.maybeReply(
-          makeGroupMsg(11L, "冷场测试", 3L, 9507L, recordingOutbound(sent)),
+          TestSupport.makeGroupMsg(11L, "冷场测试", 3L, 9507L, recordingOutbound(sent)),
         )
-        _ <- awaitUntil(gate.markCount.get() >= 1 && lullJudgeCalls.get() >= 1)
+        _ <- TestSupport.awaitUntil(gate.markCount.get() >= 1 && lullJudgeCalls.get() >= 1)
       } yield ()
     }
 
