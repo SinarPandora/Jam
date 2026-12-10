@@ -101,7 +101,7 @@ class LegacyStackFreezeSpec extends AnyFlatSpec with Matchers {
     val root = LegacyStackFreeze.repoRoot()
     val problems = LegacyStackFreeze.legacyAreaProblems(root)
     if (problems.nonEmpty) fail(problems.mkString("\n"))
-    LegacyStackFreeze.slickLegacyArea.size shouldBe 10
+    LegacyStackFreeze.slickLegacyArea.size shouldBe 0
     LegacyStackFreeze.slickOutsideBaselineFiles.size shouldBe LegacyStackFreeze.SlickOutsideBaseline
     val hits = LegacyStackFreeze.slickOutside(root)
     val drift = LegacyStackFreeze.drift(hits, LegacyStackFreeze.slickOutsideBaselineFiles)

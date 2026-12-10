@@ -20,8 +20,8 @@ ThisBuild / resolvers += "jitpack" at "https://jitpack.io"
 ThisBuild / Compile / packageDoc / publishArtifact := false
 Global / excludeLintKeys += packageDoc / publishArtifact
 
-val slickVersion = "3.5.2"
 val groovyVersion = "3.0.25"
+val hikariVersion = "5.1.0"
 val scalatestVersion = "3.2.19"
 val flywayVersion = "11.7.2"
 // 跟 zio-http 3.12 实际带进来的是同一版。写成 2.1.21 时编译用的是 2.1.27，未使用依赖检查会对不上这个 jar
@@ -87,14 +87,19 @@ lazy val jam_self = (project in file("jam_self"))
     Compile / discoveredMainClasses := Seq("o.lartifa.jam.Bootloader"),
     executableScriptName := "jam_self",
     Test / sources := (Test / sources).value.filterNot(_.getName == "Playground.scala"),
-    // JamContext / BlocksSql 经 schema 读 botConfigFile；无 config.file 会 Missing databases
+    // Memory / DbSettings / BlocksSql 读 botConfigFile；无 config.file 会 Missing databases
     Test / fork := true,
-    Test / javaOptions += s"-Dconfig.file=${(baseDirectory.value / "conf" / "bot.conf").getAbsolutePath}",
+    Test / javaOptions ++= Seq(
+      s"-Dconfig.file=${(baseDirectory.value / "conf" / "bot.conf").getAbsolutePath}",
+      // 单测不碰 jam_self/db/memory 文件库，避免与残留进程抢锁把 JamContext 初始化弄挂
+      "-Ddatabases.H2.db.url=jdbc:h2:mem:jam-self-test;MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+    ),
     libraryDependencies ++= Seq(
       "org.reflections" % "reflections" % "0.10.2",
       "net.redhogs.cronparser" % "cron-parser-core" % "3.5",
-      "com.typesafe.slick" %% "slick" % slickVersion,
-      "com.typesafe.slick" %% "slick-hikaricp" % slickVersion,
+      "com.zaxxer" % "HikariCP" % hikariVersion,
+      // 原先经 slick 传递；bot.conf / DbSettings / LLM 配置都直接 import
+      "com.typesafe" % "config" % "1.4.3",
       "org.scala-lang.modules" %% "scala-parallel-collections" % "1.2.0",
       "org.eclipse.jgit" % "org.eclipse.jgit" % "5.13.0.202109080827-r",
       "dev.zio" %% "zio-blocks-next-sql" % zioBlocksVersion,
@@ -110,8 +115,6 @@ lazy val jam_self = (project in file("jam_self"))
       "com.github.kokorin.jaffree" % "jaffree" % "0.11.0",
       "com.github.houbb" % "pinyin" % "0.4.0",
       "com.github.hydevelop" % "HyLogger" % "4.0.254",
-      // 只给 test 源里的 code_generator.CodeGen 用
-      "com.typesafe.slick" %% "slick-codegen" % slickVersion % Test,
       // 编译期没有 import。驱动按 bot.conf 里的类名加载；Flyway 的 PostgreSQL 方言靠 ServiceLoader；
       // jsoup / json-path / httpclient5 被 conf/lambda 脚本 import。Test 会继承 Runtime，打包也会带上。
       "com.h2database" % "h2" % "2.1.212" % Runtime,
