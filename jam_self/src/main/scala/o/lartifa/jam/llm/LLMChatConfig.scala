@@ -4,7 +4,7 @@ import com.typesafe.config.Config
 import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
-import o.lartifa.jam.llm.gate.GateSettings
+import o.lartifa.jam.llm.gate.{GateSettings, NameShutMuteLogic}
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
@@ -13,6 +13,7 @@ import o.lartifa.jam.pool.JamContext
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
+import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
 /** 单路 Chat Completions 端点与思考参数。 */
@@ -539,7 +540,24 @@ object LLMChatConfig extends Reloadable {
         math.max(0, g.getIntOrElse("topic_shift_quiet_messages", defaults.topicShiftQuietMessages)),
       topicShiftQuietMs =
         math.max(0L, g.getLongOrElse("topic_shift_quiet_ms", defaults.topicShiftQuietMs)),
+      nameShutMuteMs = math.max(0L, g.getLongOrElse("name_shut_mute_ms", defaults.nameShutMuteMs)),
+      nameShutMutePhrases = readNameShutMutePhrases(g, defaults.nameShutMutePhrases),
+      nameShutMuteAck = {
+        val raw = g.getStringOrElse("name_shut_mute_ack", defaults.nameShutMuteAck).trim
+        if (raw.nonEmpty) raw else NameShutMuteLogic.DefaultAck
+      },
     )
+
+  private def readNameShutMutePhrases(g: Config, defaults: List[String]): List[String] =
+    if (!g.hasPath("name_shut_mute_phrases")) defaults
+    else {
+      val parsed =
+        g.getStringList("name_shut_mute_phrases").asScala.iterator
+          .map(_.trim)
+          .filter(_.nonEmpty)
+          .toList
+      if (parsed.nonEmpty) parsed else defaults
+    }
 
   /**
    * 读残留的 `memory.engine`：空 / topic_card 及别名视为无告警；

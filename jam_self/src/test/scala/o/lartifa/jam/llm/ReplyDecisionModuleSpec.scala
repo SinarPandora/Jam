@@ -205,6 +205,8 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
     usesDefaultReplyLinesJudge: Boolean = false,
     topicShiftSilence: o.lartifa.jam.llm.gate.TopicShiftSilence =
       TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
+    nameShutMute: o.lartifa.jam.llm.gate.NameShutMute =
+      TestSupport.runZio(o.lartifa.jam.llm.gate.NameShutMute.make),
     effectiveFrequency: Int => Int = identity,
     nextPercent: () => Int = () => 0,
     nowMs: () => Long = () => System.currentTimeMillis(),
@@ -224,6 +226,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       usesDefaultReplyJudge = usesDefaultReplyJudge,
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
       topicShiftSilence = topicShiftSilence,
+      nameShutMute = nameShutMute,
       effectiveFrequency = effectiveFrequency,
       nextPercent = nextPercent,
       nowMs = nowMs,
@@ -640,5 +643,90 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
     )
     nameOnlySkip shouldBe a[ReplyDecision.Skip]
     TestSupport.runZio(silence.current(chat.serialize)).map(_.topicTitle) shouldBe Some("第三次换题")
+  }
+
+  it should "arm shut-mute on Direct+phrase, skip normal chat, break only on Direct, ignore NameOnly" in {
+    val mute = TestSupport.runZio(o.lartifa.jam.llm.gate.NameShutMute.make)
+    val clock = new AtomicLong(1_000L)
+    val judgeCalls = new AtomicInteger(0)
+    val cfg = baseConfig.copy(
+      replyGate = o.lartifa.jam.llm.gate.GateSettings(
+        cooldownMs = 0L,
+        maxRepliesPerMin = 99,
+        topicShiftQuietMessages = 0,
+        topicShiftQuietMs = 0L,
+        nameShutMuteMs = 60_000L,
+        nameShutMutePhrases = List("闭嘴"),
+        nameShutMuteAck = "好",
+      ),
+    )
+    val event = groupMsg(30L, "艾尔菲斯闭嘴", groupId = 9702L)
+    val chat = ChatInfo(event)
+    val module = makeModule(
+      cfg,
+      new RecordingMemory,
+      new RecordingGate(),
+      { (_, _, _, _, _) =>
+        judgeCalls.incrementAndGet()
+        ZIO.succeed(Verdict.Short)
+      },
+      nameShutMute = mute,
+      nowMs = () => clock.get(),
+    )
+
+    val ack = TestSupport.runZio(
+      module.decideImmediate(
+        event,
+        chat,
+        cfg,
+        "艾尔菲斯闭嘴",
+        Set(30L),
+        ChatFallbackService.ImmediateKind.Direct,
+      ),
+    )
+    ack shouldBe ReplyDecision.ShutMuteAck("好")
+    judgeCalls.get() shouldBe 0
+    TestSupport.runZio(mute.current(chat.serialize)).isDefined shouldBe true
+
+    val normalSkip = TestSupport.runZio(
+      module.decideNormal(
+        groupMsg(31L, "今天吃啥", groupId = 9702L),
+        chat,
+        cfg,
+        "今天吃啥",
+        Set(31L),
+        skipGate = false,
+      ),
+    )
+    normalSkip shouldBe a[ReplyDecision.Skip]
+    judgeCalls.get() shouldBe 0
+
+    val nameOnlyStillMuted = TestSupport.runZio(
+      module.decideImmediate(
+        groupMsg(32L, "你说艾尔菲斯会不会来", groupId = 9702L),
+        chat,
+        cfg,
+        "你说艾尔菲斯会不会来",
+        Set(32L),
+        ChatFallbackService.ImmediateKind.NameOnly,
+      ),
+    )
+    nameOnlyStillMuted shouldBe a[ReplyDecision.Skip]
+    TestSupport.runZio(mute.current(chat.serialize)).isDefined shouldBe true
+    judgeCalls.get() shouldBe 0
+
+    val breakDirect = TestSupport.runZio(
+      module.decideImmediate(
+        groupMsg(33L, "艾尔菲斯回来聊聊", groupId = 9702L),
+        chat,
+        cfg,
+        "艾尔菲斯回来聊聊",
+        Set(33L),
+        ChatFallbackService.ImmediateKind.Direct,
+      ),
+    )
+    breakDirect shouldBe a[ReplyDecision.Single]
+    judgeCalls.get() shouldBe 1
+    TestSupport.runZio(mute.current(chat.serialize)) shouldBe None
   }
 }
