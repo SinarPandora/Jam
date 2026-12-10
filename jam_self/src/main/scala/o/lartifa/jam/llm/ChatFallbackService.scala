@@ -6,7 +6,7 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{ReplyGate, TopicCardReplyGate, TopicShiftSilence}
+import o.lartifa.jam.llm.gate.{NameShutMute, ReplyGate, TopicCardReplyGate, TopicShiftSilence}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
 import java.time.LocalDateTime
@@ -63,6 +63,7 @@ class ChatFallbackService(
   ) => Task[Map[String, LineAction]] = ChatFallbackService.DefaultReplyLinesJudge,
   visionEnabled: () => Boolean = () => LLMVisionGate.isEnabled,
   topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
+  nameShutMute: NameShutMute = NameShutMute.shared,
   effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
   nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
 ) {
@@ -97,6 +98,7 @@ class ChatFallbackService(
     usesDefaultReplyJudge = replyJudge eq ChatFallbackService.DefaultReplyJudge,
     usesDefaultReplyLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge,
     topicShiftSilence = topicShiftSilence,
+    nameShutMute = nameShutMute,
     effectiveFrequency = effectiveFrequency,
     nextPercent = nextPercent,
   )
@@ -492,6 +494,8 @@ class ChatFallbackService(
     decisionModule.decideImmediate(event, chat, c, turnText, excludeIds, kind).flatMap {
       case ReplyDecision.Skip(reason) =>
         ZIO.succeed(logDebug(reason))
+      case ReplyDecision.ShutMuteAck(text) =>
+        sendShutMuteAck(event, chat, c, text)
       case ReplyDecision.Single(_, deep, text, _) =>
         coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
           case Some(token) =>
@@ -514,6 +518,53 @@ class ChatFallbackService(
         }
       case other =>
         ZIO.succeed(logDebug(s"立刻回路径未预期判决：$other"))
+    }
+  }
+
+  /** 叫名闭嘴：发固定短回应；静音窗已在判决里 arm。 */
+  private def sendShutMuteAck(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    text: String,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    coordinator.tryBeginImmediate(chatKey, isDeep = false, waitForThink = c.waitForThink).flatMap {
+      case None =>
+        coordinator.deferDuringThink(chatKey, event, immediate = true).unit
+      case Some(token) =>
+        ZIO.succeed(
+          interjectionWindow.markHandledUpTo(chatKey, event.messageId, System.currentTimeMillis()),
+        ) *>
+          coordinator
+            .runWithRelease(chatKey, Some(token)) { handoff =>
+              scheduleSend(chat, 0L, Some(handoff)) {
+                if (!coordinator.stillCurrent(chatKey, Some(token)))
+                  ZIO.succeed(logDebug("已有更新的回复，丢掉闭嘴短回应"))
+                else
+                  ZIO
+                    .attempt(event.respond(text))
+                    .flatMap { sentId =>
+                      saveBotReply(event, text, sentId)
+                        .catchAll { err =>
+                          ZIO.succeed(logDebug(s"记下闭嘴短回应失败：${err.getMessage}")).as(false)
+                        }
+                        .unit
+                    } *>
+                    recordReplyPlaceholder(event, "叫名闭嘴短回应")
+                      .catchAll { err =>
+                        ZIO.succeed(logDebug(s"写入闭嘴短回应占位失败：${err.getMessage}")).as(false)
+                      }
+                      .unit *>
+                    replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                    topicShiftSilence.breakSilence(chatKey) *>
+                    ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
+                    ZIO.succeed(logDebug(s"叫名闭嘴已短回应并静音：${text.take(20)}"))
+              }
+            }
+            .catchAllCause { cause =>
+              ZIO.succeed(logWarning(s"叫名闭嘴短回应失败：${cause.prettyPrint.take(800)}"))
+            }
     }
   }
 

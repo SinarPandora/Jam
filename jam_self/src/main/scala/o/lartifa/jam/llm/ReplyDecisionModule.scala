@@ -4,7 +4,15 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip as GateSkip, TopicShiftSilence}
+import o.lartifa.jam.llm.gate.{
+  Engage,
+  GateDecision,
+  NameShutMute,
+  NameShutMuteLogic,
+  ReplyGate,
+  Skip as GateSkip,
+  TopicShiftSilence,
+}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
@@ -43,13 +51,49 @@ final class ReplyDecisionModule(
   usesDefaultReplyJudge: Boolean,
   usesDefaultReplyLinesJudge: Boolean,
   topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
+  nameShutMute: NameShutMute = NameShutMute.shared,
   effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
   nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) {
 
-  /** 立刻回：裁判 → Skip 改写 → 破换题静默 → 是否认真思考。 */
+  /**
+   * 立刻回：Direct∧闭嘴词 → 短回应并 arm；静音中仅 Direct 破窗后照常裁判；
+   * 否则裁判 → Skip 改写 → 破换题静默 → 是否认真思考。
+   */
   def decideImmediate(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    turnText: String,
+    excludeIds: Set[Long],
+    kind: ChatFallbackService.ImmediateKind,
+  ): Task[ReplyDecision] = {
+    val chatKey = chat.serialize
+    val now = nowMs()
+    val gate = c.replyGate
+    if (
+      kind == ChatFallbackService.ImmediateKind.Direct &&
+      NameShutMuteLogic.isEnabled(gate) &&
+      NameShutMuteLogic.matchesShutPhrase(turnText, gate)
+    ) {
+      nameShutMute
+        .arm(chatKey, now)
+        .as(ReplyDecision.ShutMuteAck(NameShutMuteLogic.ackText(gate)))
+    } else {
+      checkNameShutMute(chat, c, now).flatMap {
+        case GateSkip(reason) if kind != ChatFallbackService.ImmediateKind.Direct =>
+          ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
+        case GateSkip(_) =>
+          // Direct 破叫名闭嘴窗后走正常立刻回
+          nameShutMute.breakSilence(chatKey) *> runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
+        case Engage =>
+          runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
+      }
+    }
+  }
+
+  private def runImmediateJudged(
     event: ChatMessage,
     chat: ChatInfo,
     c: LLMChatConfig,
@@ -87,7 +131,7 @@ final class ReplyDecisionModule(
   }
 
   /**
-   * 普通单线：换题硬静默 → 频率抽签 → 跟读互斥 → 门禁 → 裁判（带记忆 soft hint）。
+   * 普通单线：叫名闭嘴静音 → 换题硬静默 → 频率抽签 → 跟读互斥 → 门禁 → 裁判（带记忆 soft hint）。
    * 调用方须已处理思考暂缓与忙状态。
    */
   def decideNormal(
@@ -99,42 +143,47 @@ final class ReplyDecisionModule(
     skipGate: Boolean,
   ): Task[ReplyDecision] = {
     val now = nowMs()
-    checkTopicSilence(event, chat, c, now).flatMap {
+    checkNameShutMute(chat, c, now).flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
       case Engage =>
-        checkFrequency(c) match {
-          case Some(freqSkip) => ZIO.succeed(freqSkip)
-          case None =>
-            decideEchoOrContinue(event, chat, c, excludeIds, skipGate).flatMap {
-              case Some(echoDecision) => ZIO.succeed(echoDecision)
+        checkTopicSilence(event, chat, c, now).flatMap {
+          case GateSkip(reason) =>
+            ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
+          case Engage =>
+            checkFrequency(c) match {
+              case Some(freqSkip) => ZIO.succeed(freqSkip)
               case None =>
-                (if (skipGate) ZIO.succeed(Engage)
-                 else replyGate().decide(event, chat, now)).flatMap {
-                  case GateSkip(reason) =>
-                    ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
-                  case Engage =>
-                    asideHint(event, chat, c).flatMap { hint =>
-                      judged(
-                        event,
-                        chat,
-                        lull = false,
-                        turnText,
-                        excludeIds,
-                        hint,
-                        attachMemoryHint = ReplyDecision.attachMemoryHintOnNormal,
-                      ).map {
-                        case Verdict.Skip =>
-                          ReplyDecision.Skip("接话裁判：不回")
-                        case verdict =>
-                          val deep = useDeepThink(verdict, chat.serialize, immediate = false, c)
-                          ReplyDecision.Single(
-                            action = verdict,
-                            deepThink = deep,
-                            turnText = turnText,
-                            immediateTrigger = false,
-                          )
-                      }
+                decideEchoOrContinue(event, chat, c, excludeIds, skipGate).flatMap {
+                  case Some(echoDecision) => ZIO.succeed(echoDecision)
+                  case None =>
+                    (if (skipGate) ZIO.succeed(Engage)
+                     else replyGate().decide(event, chat, now)).flatMap {
+                      case GateSkip(reason) =>
+                        ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
+                      case Engage =>
+                        asideHint(event, chat, c).flatMap { hint =>
+                          judged(
+                            event,
+                            chat,
+                            lull = false,
+                            turnText,
+                            excludeIds,
+                            hint,
+                            attachMemoryHint = ReplyDecision.attachMemoryHintOnNormal,
+                          ).map {
+                            case Verdict.Skip =>
+                              ReplyDecision.Skip("接话裁判：不回")
+                            case verdict =>
+                              val deep = useDeepThink(verdict, chat.serialize, immediate = false, c)
+                              ReplyDecision.Single(
+                                action = verdict,
+                                deepThink = deep,
+                                turnText = turnText,
+                                immediateTrigger = false,
+                              )
+                          }
+                        }
                     }
                 }
             }
@@ -143,7 +192,7 @@ final class ReplyDecisionModule(
   }
 
   /**
-   * 群多线插空：换题硬静默 → 频率抽签 → 跟读 → 门禁 → 整理线 → 裁判 → 预算。
+   * 群多线插空：叫名闭嘴静音 → 换题硬静默 → 频率抽签 → 跟读 → 门禁 → 整理线 → 裁判 → 预算。
    * 调用方须已处理思考暂缓与忙状态；窗口水位见 [[ReplyDecision.InterjectionResult]]。
    */
   def decideInterjection(
@@ -155,7 +204,16 @@ final class ReplyDecisionModule(
   ): Task[ReplyDecision.InterjectionResult] = {
     val excludeIds = Set(triggerEvent.messageId)
     val now = nowMs()
-    checkTopicSilence(triggerEvent, chat, c, now).flatMap {
+    checkNameShutMute(chat, c, now).flatMap {
+      case GateSkip(reason) =>
+        ZIO.succeed(
+          ReplyDecision.InterjectionResult(
+            decision = ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"),
+            markHandledUpToMsgId = None,
+          ),
+        )
+      case Engage =>
+        checkTopicSilence(triggerEvent, chat, c, now).flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(
           ReplyDecision.InterjectionResult(
@@ -270,6 +328,7 @@ final class ReplyDecisionModule(
             }
         }
     }
+    }
   }
 
   /**
@@ -303,7 +362,16 @@ final class ReplyDecisionModule(
             ),
           )
         else
-          checkTopicSilence(event, chat, c, nowMs()).flatMap {
+          checkNameShutMute(chat, c, nowMs()).flatMap {
+            case GateSkip(reason) =>
+              ZIO.succeed(
+                ReplyDecision.LullResult(
+                  decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
+                  markLullSpoken = true,
+                ),
+              )
+            case Engage =>
+              checkTopicSilence(event, chat, c, nowMs()).flatMap {
             case GateSkip(reason) =>
               ZIO.succeed(
                 ReplyDecision.LullResult(
@@ -363,7 +431,15 @@ final class ReplyDecisionModule(
                   }
               }
           }
+        }
     }
+
+  private def checkNameShutMute(
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    now: Long,
+  ): Task[GateDecision] =
+    nameShutMute.check(chat.serialize, c.replyGate, now)
 
   private def checkTopicSilence(
     event: ChatMessage,

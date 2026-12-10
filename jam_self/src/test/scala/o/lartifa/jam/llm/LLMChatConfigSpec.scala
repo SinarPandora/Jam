@@ -44,6 +44,9 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.replyGate.maxRepliesPerMin shouldBe 4
     cfg.replyGate.topicShiftQuietMessages shouldBe 2
     cfg.replyGate.topicShiftQuietMs shouldBe 15_000L
+    cfg.replyGate.nameShutMuteMs shouldBe 600_000L
+    cfg.replyGate.nameShutMuteAck shouldBe "好"
+    cfg.replyGate.nameShutMutePhrases should contain("闭嘴")
     cfg.replyFrequency shouldBe 100
     cfg.autoDream shouldBe true
     cfg.dreamDayBoundaryHour shouldBe 2
@@ -146,6 +149,9 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
         max_replies_per_min = 5
         topic_shift_quiet_messages = 2
         topic_shift_quiet_ms = 30000
+        name_shut_mute_ms = 120000
+        name_shut_mute_ack = "嗯"
+        name_shut_mute_phrases = ["闭嘴", "别说了"]
       }
         |      social {
         |        enabled = true
@@ -290,6 +296,9 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.replyGate.maxRepliesPerMin shouldBe 5
     cfg.replyGate.topicShiftQuietMessages shouldBe 2
     cfg.replyGate.topicShiftQuietMs shouldBe 30000L
+    cfg.replyGate.nameShutMuteMs shouldBe 120000L
+    cfg.replyGate.nameShutMuteAck shouldBe "嗯"
+    cfg.replyGate.nameShutMutePhrases shouldBe List("闭嘴", "别说了")
     cfg.topicCard.social.enabled shouldBe true
     cfg.topicCard.social.maxPromptChars shouldBe 420
     cfg.topicCard.social.maxMentionedPeople shouldBe 2

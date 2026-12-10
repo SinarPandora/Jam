@@ -17,6 +17,9 @@ object ReplyDecision {
   /** 群复读跟读：外层原样发出 text，不再走闲聊生成。 */
   final case class EchoFollow(text: String) extends ReplyDecision
 
+  /** 叫名闭嘴触发：外层发固定短回应并已 arm 静音窗，不再走闲聊生成。 */
+  final case class ShutMuteAck(text: String) extends ReplyDecision
+
   /**
    * 单线开口（立刻回或普通单线裁判后）。
    * @param action Short 或 Deep（Skip 已在策略里改写或滤掉）
