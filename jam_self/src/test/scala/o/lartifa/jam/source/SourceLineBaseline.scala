@@ -13,7 +13,6 @@ object SourceLineBaseline {
     "jam_self/src/main/scala/o/lartifa/jam/cool/qq/command/LLMMasterCommands.scala" -> 541,
     "jam_self/src/main/scala/o/lartifa/jam/engine/ssdl/parser/CommandParser.scala" -> 682,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ChatCurrentImages.scala" -> 547,
-    "jam_self/src/main/scala/o/lartifa/jam/llm/ChatFallbackService.scala" -> 2207,
     "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 726,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ReplyBubbles.scala" -> 534,
     "jam_self/src/main/scala/o/lartifa/jam/llm/memory/social/SocialMemoryService.scala" -> 715,

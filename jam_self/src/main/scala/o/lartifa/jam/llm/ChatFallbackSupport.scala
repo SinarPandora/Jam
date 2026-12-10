@@ -11,6 +11,37 @@ import zio.{Task, ZIO}
  */
 object ChatFallbackSupport {
 
+  def defaultLookupMessage(messageId: Long): Task[Option[MessageRecord]] =
+    if (messageId <= 0L) ZIO.succeed(None)
+    else
+      JamContext.messagePool
+        .findByMessageId(messageId)
+        .orLogDefault("按消息编号查本地记录失败", None)
+        .flatMap {
+          case some @ Some(_) => ZIO.succeed(some)
+          case None =>
+            ZIO
+              .attemptBlocking {
+                Option(JamContext.apiClient).flatMap(_.getMsg(messageId)).map { sm =>
+                  MessageRecord(
+                    id = 0L,
+                    message = sm.rawMessage,
+                    messageId = sm.messageId,
+                    messageType = sm.messageType,
+                    postType = "message",
+                    rawMessage = sm.rawMessage,
+                    selfId = 0L,
+                    senderId = sm.userId,
+                    groupId = sm.groupId,
+                    senderName = sm.nickname,
+                    timestamp = java.time.LocalDateTime.now(),
+                  )
+                }
+              }
+              .orLogDefault("按消息编号向协议端补查失败", None)
+        }
+
+
   /** 与 PersonaFactsSync 相同的切行规则，供短设定常驻注入。 */
   private[llm] def formatInlinePersonaFacts(raw: String): String =
     Option(raw)
