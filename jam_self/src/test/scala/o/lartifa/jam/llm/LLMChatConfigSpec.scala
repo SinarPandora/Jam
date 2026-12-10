@@ -54,7 +54,7 @@ class LLMChatConfigSpec extends AnyFlatSpec with Matchers {
     cfg.dreamMaxTopics shouldBe 3
     cfg.dreamPrompt should include("第一人称短梦")
     cfg.reflectThinking shouldBe true
-    cfg.reflectReasoningEffort shouldBe "high"
+    cfg.reflectReasoningEffort shouldBe "low"
     cfg.reflectMaxTokens shouldBe 4096
     cfg.reflectTimeoutMs shouldBe 90000
     cfg.maxChars shouldBe 60
