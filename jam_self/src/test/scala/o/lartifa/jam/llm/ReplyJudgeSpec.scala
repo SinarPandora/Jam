@@ -52,7 +52,12 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     text should include("你刚说过话。")
     text should include("谁：说了什么")
     text should include("不回、回 或 想")
-    text.linesIterator.next() shouldBe "现在是：2026年12月1日 17:03"
+    text.linesIterator.next() shouldBe "最近的聊天（每行都是「谁：说了什么」）："
+    val lines = text.linesIterator.toList
+    val clockIdx = lines.indexWhere(_.contains("现在是：2026年12月1日 17:03"))
+    val outIdx = lines.indexWhere(_.contains("只输出：不回、回 或 想"))
+    clockIdx should be >= 0
+    outIdx should be > clockIdx
   }
 
   it should "label a burst as one turn with the speaker" in {

@@ -103,12 +103,12 @@ object GroupEchoFollow {
       else historyLines.mkString("\n")
     val who = Option(speaker).map(_.trim).filter(_.nonEmpty).getOrElse("对方")
     val said = Option(current).getOrElse("")
-    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
-    s"""${when}最近的聊天（每行都是「谁：说了什么」）：
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
+    s"""最近的聊天（每行都是「谁：说了什么」）：
        |$hist
        |
        |$who：$said
-       |刚才至少 $humanCount 个不同的人连续发了同一句。
+       |刚才至少 $humanCount 个不同的人连续发了同一句。$when
        |只输出：跟 或 不跟""".stripMargin
   }
 
@@ -145,7 +145,7 @@ object GroupEchoFollow {
           humanCount = hit.humanSenderIds.size,
         )
         client
-          .complete(system, user, maxTokensOverride = Some(8), webSearch = false)
+          .completeAs("echo", system, user, maxTokensOverride = Some(8), webSearch = false)
           .map(raw => parse(raw).getOrElse(Verdict.Skip))
           .orLogDefault("群复读判决调用失败", Verdict.Skip)
       }

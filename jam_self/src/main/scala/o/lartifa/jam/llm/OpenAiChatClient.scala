@@ -1,8 +1,9 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.pool.JamContext
 import org.json4s.JsonDSL.*
 import org.json4s.jackson.JsonMethods.{compact, parse, render}
-import org.json4s.{JArray, JObject, JString, JValue}
+import org.json4s.{JArray, JInt, JLong, JObject, JString, JValue}
 import zio.{Task, ZIO}
 
 /**
@@ -45,9 +46,49 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       webSearch = webSearch,
       reflect = reflect,
       deepThink = deepThink,
+      callKind = "",
+      hasImages = images.nonEmpty,
     ) { (c, tokens) =>
       buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)
     }
+
+  /**
+   * 与 [[complete]] 相同，额外带调用类型标签（写入 usage 日志，便于区分裁判 / 复读 / 闲聊）。
+   * 测试替身仍只覆写 `complete` 即可。
+   */
+  def completeAs(
+    callKind: String,
+    system: String,
+    user: String,
+    maxTokensOverride: Option[Int] = None,
+    webSearch: Boolean = false,
+    images: List[String] = Nil,
+    imageDetail: String = "low",
+    reflect: Boolean = false,
+    deepThink: Boolean = false,
+  ): Task[String] =
+    if (usesCustomCompleteOverride)
+      complete(
+        system = system,
+        user = user,
+        maxTokensOverride = maxTokensOverride,
+        webSearch = webSearch,
+        images = images,
+        imageDetail = imageDetail,
+        reflect = reflect,
+        deepThink = deepThink,
+      )
+    else
+      completePayload(
+        maxTokensOverride = maxTokensOverride,
+        webSearch = webSearch,
+        reflect = reflect,
+        deepThink = deepThink,
+        callKind = callKind,
+        hasImages = images.nonEmpty,
+      ) { (c, tokens) =>
+        buildPayload(c, system, user, tokens, webSearch, images, imageDetail, reflect, deepThink)
+      }
 
   /**
    * 带逐图前置归属说明的多模态请求：每张图前紧跟一条 text 说明（例如 `【附图#1｜发送人：对】`），
@@ -81,6 +122,8 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
         webSearch = webSearch,
         reflect = reflect,
         deepThink = deepThink,
+        callKind = "",
+        hasImages = images.nonEmpty,
       ) { (c, tokens) =>
         buildAttributedPayload(
           c,
@@ -100,6 +143,8 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
     webSearch: Boolean,
     reflect: Boolean,
     deepThink: Boolean,
+    callKind: String,
+    hasImages: Boolean,
   )(makePayload: (LLMChatConfig, Int) => JValue): Task[String] =
     ZIO.attemptBlocking {
       val c = cfg()
@@ -131,7 +176,10 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
         throw new IllegalStateException(s"LLM HTTP ${resp.statusCode}: ${resp.text().take(300)}")
       }
-      extractContent(resp.text())
+      val raw = resp.text()
+      val kind = resolveCallKind(callKind, reflect = reflect, deepThink = deepThink, webSearch = webSearch, hasImages = hasImages)
+      logUsage(kind, extractUsage(raw))
+      extractContent(raw)
     }
 
   /** 组装请求体（单测可直接断言是否带上搜索工具 / 图片段 / 思考开关） */
@@ -251,9 +299,63 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       case other =>
         throw new IllegalStateException(s"LLM 响应缺少 choices: $other / ${rawJson.take(300)}")
     }
+
+  /** 解析 DeepSeek / OpenAI 兼容的 usage（含前缀缓存命中）。缺字段当 0。 */
+  def extractUsage(rawJson: String): OpenAiChatClient.Usage = {
+    val usage = parse(rawJson) \ "usage"
+    val hit =
+      intField(usage, "prompt_cache_hit_tokens")
+        .orElse(intField(usage \ "prompt_tokens_details", "cached_tokens"))
+        .getOrElse(0)
+    val miss = intField(usage, "prompt_cache_miss_tokens").getOrElse {
+      val prompt = intField(usage, "prompt_tokens").getOrElse(0)
+      math.max(0, prompt - hit)
+    }
+    val out = intField(usage, "completion_tokens").getOrElse(0)
+    OpenAiChatClient.Usage(cacheHit = hit, cacheMiss = miss, completion = out)
+  }
+
+  private def intField(node: JValue, name: String): Option[Int] =
+    node \ name match {
+      case JInt(n)  => Some(n.toInt)
+      case JLong(n) => Some(n.toInt)
+      case _        => None
+    }
+
+  private def resolveCallKind(
+    callKind: String,
+    reflect: Boolean,
+    deepThink: Boolean,
+    webSearch: Boolean,
+    hasImages: Boolean,
+  ): String = {
+    val trimmed = Option(callKind).map(_.trim).filter(_.nonEmpty)
+    trimmed.getOrElse {
+      if (deepThink) "deep_think"
+      else if (reflect) "reflect"
+      else if (webSearch && hasImages) "chat_vision_web"
+      else if (webSearch) "chat_web"
+      else if (hasImages) "chat_vision"
+      else "chat"
+    }
+  }
+
+  private def logUsage(kind: String, usage: OpenAiChatClient.Usage): Unit =
+    try
+      Option(JamContext.loggerFactory.get()).foreach { factory =>
+        factory
+          .getLogger(classOf[OpenAiChatClient])
+          .debug(
+            s"LLM usage kind=$kind hit=${usage.cacheHit} miss=${usage.cacheMiss} out=${usage.completion}",
+          )
+      }
+    catch {
+      case _: Throwable => ()
+    }
 }
 
 object OpenAiChatClient {
   final case class LabeledImage(dataUrl: String, label: String = "")
+  final case class Usage(cacheHit: Int, cacheMiss: Int, completion: Int)
   val shared: OpenAiChatClient = new OpenAiChatClient()
 }

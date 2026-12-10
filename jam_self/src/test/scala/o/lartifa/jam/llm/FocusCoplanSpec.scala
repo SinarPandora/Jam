@@ -52,6 +52,11 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
     prompt.system should include("private_200")
     prompt.system should include("暗黑大局 说：「在吗」")
     prompt.user should include("嗨")
-    prompt.user.linesIterator.next() shouldBe "现在是：2026年12月1日 17:03"
+    prompt.user.linesIterator.next() shouldBe "关联会话近况："
+    val lines = prompt.user.linesIterator.toList
+    val clockIdx = lines.indexWhere(_.contains("现在是：2026年12月1日 17:03"))
+    val jsonIdx = lines.indexWhere(_.contains("请输出规划 JSON："))
+    clockIdx should be >= 0
+    jsonIdx should be > clockIdx
   }
 }

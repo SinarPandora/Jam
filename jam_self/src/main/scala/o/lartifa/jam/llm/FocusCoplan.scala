@@ -39,10 +39,10 @@ object FocusCoplan {
          |- 分清谁说了什么，人称只对准当前说话人
          |- 触发会话是 ${trigger.serialize}，$who 说：「${clip(triggerText, 160)}」——优先考虑要不要在这里接话
          |""".stripMargin.trim
-    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"$s\n").getOrElse("")
+    val when = Option(clockHint).map(_.trim).filter(_.nonEmpty).map(s => s"\n$s").getOrElse("")
     val user =
-      s"""${when}关联会话近况：
-         |${if (memberContext.isBlank) "(暂无)" else memberContext}
+      s"""关联会话近况：
+         |${if (memberContext.isBlank) "(暂无)" else memberContext}$when
          |
          |请输出规划 JSON：""".stripMargin
     ChatPromptBuilder.BuiltPrompt(system = system, user = user)
