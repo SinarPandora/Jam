@@ -67,7 +67,8 @@ class LLMDreamService(
     else {
       val prompt = DreamNarrative.buildPrompt(usable, c.dreamPrompt)
       client
-        .complete(
+        .completeAs(
+          "dream",
           prompt.system,
           prompt.user,
           webSearch = false,
