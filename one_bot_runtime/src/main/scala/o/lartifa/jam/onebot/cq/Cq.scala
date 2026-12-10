@@ -39,10 +39,6 @@ object Cq {
     def toCq: String = s"[CQ:image,file=base64://$base64]"
   }
 
-  final case class ImageNoCache(fileOrUrl: String) extends Component {
-    def toCq: String = s"[CQ:image,cache=0,file=$fileOrUrl]"
-  }
-
   final case class Face(faceId: Int) extends Component {
     def toCq: String = s"[CQ:face,id=$faceId]"
   }

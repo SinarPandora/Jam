@@ -19,6 +19,7 @@ import o.lartifa.jam.pool.{
   SemanticEmojiPool,
   SocialMemoryPool,
 }
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Duration, Task, ZIO}
 
 /**
@@ -442,7 +443,7 @@ class ChatFallbackService(
         .take(10)
         .toList
     ZIO
-      .foreach(missingIds)(id => lookupMessageById(id).catchAll(_ => ZIO.succeed(None)).map(id -> _))
+      .foreach(missingIds)(id => lookupMessageById(id).orLogDefault("引用消息补全失败", None).map(id -> _))
       .map { fetched =>
         val lookup = inMem ++ fetched.iterator.collect { case (id, Some(rec)) => id -> rec }.toMap
         histRaw.map { r =>
@@ -1135,7 +1136,7 @@ class ChatFallbackService(
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
       // 多取一些，滤掉占位脏行与合并连发气泡后仍尽量凑满引擎窗长
-      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
+      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).orLogDefault("单线回复读取近期消息失败", Seq.empty)
       dropIds = excludeIds + event.messageId
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
@@ -1390,7 +1391,7 @@ class ChatFallbackService(
       currentText <- expandReplies(event, turnText)
       engine = memoryEngine()
       ctxSize = engine.dialogueContextSize
-      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).catchAll(_ => ZIO.succeed(Seq.empty))
+      history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).orLogDefault("多线回复读取近期消息失败", Seq.empty)
       dropIds = excludeIds + event.messageId
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
       collapsedHistory = ChatPromptBuilder.collapseConsecutiveBotTurns(cleanHistory, event.selfId)
@@ -1936,7 +1937,7 @@ object ChatFallbackService {
     else
       JamContext.messagePool
         .findByMessageId(messageId)
-        .catchAll(_ => ZIO.succeed(None))
+        .orLogDefault("按消息编号查本地记录失败", None)
         .flatMap {
           case some @ Some(_) => ZIO.succeed(some)
           case None =>
@@ -1958,7 +1959,7 @@ object ChatFallbackService {
                   )
                 }
               }
-              .catchAll(_ => ZIO.succeed(None))
+              .orLogDefault("按消息编号向协议端补查失败", None)
         }
 
   val shared: ChatFallbackService = new ChatFallbackService()
@@ -2067,7 +2068,7 @@ object ChatFallbackService {
       socialPool
         .getProfile(senderId)
         .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)))
-        .catchAll(_ => ZIO.succeed(None))
+        .orLogDefault("读取首选称呼失败", None)
         .flatMap {
           case some @ Some(_) => ZIO.succeed(some)
           case None           => messagePool.findLatestSenderName(chat, senderId)
@@ -2090,7 +2091,7 @@ object ChatFallbackService {
             }
             .toMap
         }
-        .catchAll(_ => ZIO.succeed(Map.empty))
+        .orLogDefault("批量读取首选称呼失败", Map.empty)
   }
 
   /**

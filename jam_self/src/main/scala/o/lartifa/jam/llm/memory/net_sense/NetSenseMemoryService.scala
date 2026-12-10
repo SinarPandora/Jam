@@ -5,6 +5,7 @@ import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{ChatPromptBuilder, LLMChatConfig, LLMChatSessionGate, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, NetSensePool}
+import o.lartifa.jam.common.util.LoggedFallback.*
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -67,7 +68,7 @@ class NetSenseMemoryService(
       )
     val trimmedCurrent = Option(line.text).map(_.trim).getOrElse("")
     for {
-      recent <- recentMessages(chat, fetchCount).catchAll(_ => ZIO.succeed(Nil))
+      recent <- recentMessages(chat, fetchCount).orLogDefault("网感快车道读取近期消息失败", Nil)
       neighbors =
         if (s.fastNeighborLimit <= 0) Nil
         else
@@ -161,8 +162,8 @@ class NetSenseMemoryService(
   private def maintainChat(chat: ChatInfo): Task[Unit] = {
     val s = settings
     for {
-      cards <- topicPool.listLatest(chat, s.nightlyCardLimit).catchAll(_ => ZIO.succeed(Nil))
-      rawMsgs <- recentMessages(chat, math.max(20, s.nightlyMessageLimit)).catchAll(_ => ZIO.succeed(Nil))
+      cards <- topicPool.listLatest(chat, s.nightlyCardLimit).orLogDefault("网感夜间读取话题卡失败", Nil)
+      rawMsgs <- recentMessages(chat, math.max(20, s.nightlyMessageLimit)).orLogDefault("网感夜间读取近期消息失败", Nil)
       windowStart =
         if (cards.nonEmpty) cards.iterator.map(_.startedAt).min.minusMinutes(5)
         else now.minusHours(24)

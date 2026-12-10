@@ -4,6 +4,7 @@ import o.lartifa.jam.cool.qq.command.base.{PublicCommandResult, PublicEverywhere
 import o.lartifa.jam.llm.{ChatFallbackService, LLMChatConfig, LLMChatSessionGate}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.common.util.LoggedFallback.*
 import zio.{Task, ZIO}
 
 /**
@@ -35,7 +36,7 @@ object LLMPublicCommands {
                 ChatFallbackService.shared.replyAsk(recorded, question)
               }
           }
-          .catchAll(_ => ZIO.succeed(PublicCommandResult.ReplyNow("闲聊还没配好")))
+          .orLogDefault("公开提问读取闲聊配置失败", PublicCommandResult.ReplyNow("闲聊还没配好"))
     }
   }
 }
