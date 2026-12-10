@@ -1,0 +1,229 @@
+package o.lartifa.jam.llm.memory.social
+
+import o.lartifa.jam.common.util.LoggedFallback.*
+import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.onebot.domain.ChatMessage
+import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
+import o.lartifa.jam.pool.{ChatTopicCardPool, SocialMemoryPool}
+import _root_.zio.{Task, ZIO}
+
+/**
+ * 社交座位图召回：从 [[SocialMemoryService]] 外移压行数。
+ */
+private[social] trait SocialMemorySeat {
+  protected def pool: SocialMemoryPool
+  protected def topicPool: ChatTopicCardPool
+  protected def settings: SocialSettings
+  protected def botSelfId: () => Long
+  protected def botName: () => String
+  protected def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]]
+  protected def logSocialDebug(msg: String): Unit
+
+  def buildSeatMap(
+    chat: ChatInfo,
+    event: ChatMessage,
+    history: Seq[MessageRecord],
+    currentText: String,
+  ): Task[SocialSeatPrompt] = {
+    if (!settings.enabled) ZIO.succeed(SocialSeatPrompt())
+    else {
+      val s = settings
+      val selfId = math.max(0L, botSelfId())
+      val text = Option(currentText).getOrElse("")
+      val rosterIntent = SocialRosterQuery.detect(text)
+      val mentionQueries = SocialParticipantResolver.extractMentionQueryNames(text)
+      val historySpeakerIds =
+        history.iterator.map(_.senderId).filter(_ > 0).toList ++
+          Option(event.senderId).filter(_ > 0).toList
+      for {
+        recentAliasProfiles <- pool.listRecentProfilesForAliasMatch(s.aliasMatchTopN)
+        // 点名句式时拉全量档案，避免单字外号人不在近期 topN 里漏座
+        aliasProfiles <-
+          if (mentionQueries.isEmpty) ZIO.succeed(recentAliasProfiles)
+          else pool.listAllProfiles().orLogDefault("点名全量档案读取失败", recentAliasProfiles)
+        resolved = SocialParticipantResolver.resolve(
+          event = event,
+          currentText = currentText,
+          history = history,
+          profiles = aliasProfiles,
+          maxRelated = s.maxMentionedPeople,
+        )
+        pendingAll <- pool.listPending(chat).orLogDefault("待认领人物读取失败", Nil)
+        mentionTexts = Option(currentText).toList ++ history.take(3).map(r => Option(r.message).getOrElse(""))
+        pendingMentions = SocialParticipantResolver.matchPendingMentions(mentionTexts, pendingAll, limit = 2)
+        introducerIds = pendingMentions.map(_.introducerQQ).filter(_ > 0)
+        seatIds = (resolved.speakerId :: resolved.relatedIds ++ introducerIds).filter(_ > 0).distinct
+        // 对话行标签也要盖过历史里其他人的群名片，故一并拉档案
+        nameIds = (seatIds ++ historySpeakerIds ++ Option(selfId).filter(_ > 0)).distinct
+        profiles <- pool.getProfiles(nameIds)
+        suppressByQQ <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
+        facts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
+        relations <-
+          pool.listRelationsAmong(
+            resolved.speakerId :: resolved.relatedIds,
+            s.relationMinEvidence,
+            chat,
+          )
+        selfRelations <-
+          if (selfId <= 0) ZIO.succeed(Nil)
+          else
+            pool
+              .listRelationsFor(selfId, chat)
+              .map(
+                _.filter(r =>
+                  (SocialKinds.normalizeSource(r.source) == SocialKinds.SourceMaster ||
+                    r.evidenceCount >= s.relationMinEvidence) &&
+                    (seatIds.contains(r.userA) || seatIds.contains(r.userB)),
+                ),
+              )
+              .orLogDefault("读取与机器人的关系失败", Nil)
+        members <-
+          rosterIntent match {
+            case Some(intent)
+                if intent != SocialRosterQuery.Intent.OpenPickKnown &&
+                  chat.chatType == "group" && chat.chatId > 0 =>
+              loadGroupMembers(chat.chatId)
+            case _ => ZIO.succeed(Nil)
+          }
+        allKnownForRoster <-
+          rosterIntent match {
+            case Some(SocialRosterQuery.Intent.OpenPickKnown)
+                if chat.chatType == "group" && chat.chatId > 0 && resolved.relatedIds.isEmpty =>
+              pool
+                .listQqIdsKnownInChat(chat)
+                .flatMap(ids => pool.getProfiles(ids))
+                .map(_.values.toList)
+                .orLogDefault("花名册已知人物读取失败", Nil)
+            case Some(_) if chat.chatType == "group" && chat.chatId > 0 =>
+              pool.listAllProfiles().orLogDefault("花名册全量档案读取失败", aliasProfiles)
+            case _ => ZIO.succeed(Nil)
+          }
+        rosterHint =
+          if (chat.chatType == "group" && chat.chatId > 0)
+            rosterIntent.flatMap {
+              case SocialRosterQuery.Intent.OpenPickKnown =>
+                // 句中已解析出第三人名：走座位图，不注入开放全池
+                if (resolved.relatedIds.nonEmpty) None
+                else {
+                  val known = SocialRosterQuery.fromChatProfiles(allKnownForRoster, selfId)
+                  Some(
+                    SocialRosterQuery.format(
+                      SocialRosterQuery.Intent.OpenPickKnown,
+                      known,
+                      math.max(80, s.maxPromptChars),
+                    ),
+                  )
+                }
+              case intent =>
+                val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId)
+                Some(SocialRosterQuery.format(intent, known, math.max(80, s.maxPromptChars)))
+            }
+          else None
+        speakerProfile = profiles.get(resolved.speakerId)
+        needFallback =
+          speakerProfile.isEmpty ||
+            facts.getOrElse(resolved.speakerId, Nil).isEmpty
+        fallback <-
+          if (!needFallback) ZIO.succeed(Nil)
+          else loadTopicFallback(chat, speakerProfile, resolved.speakerId, s.topicFallbackCards)
+        preferredNames =
+          profiles.iterator
+            .flatMap { case (k, v) =>
+              Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
+            }
+            .toMap ++
+            (if (selfId > 0)
+               Map(selfId -> Option(botName()).map(_.trim).filter(_.nonEmpty).getOrElse("你"))
+             else Map.empty)
+        nameMap = preferredNames
+        scrubbedSelfAliases =
+          if (selfId > 0)
+            profiles
+              .get(selfId)
+              .map { p =>
+                val blocked = suppressByQQ.getOrElse(selfId, Nil)
+                SocialAliasCodec
+                  .decode(SocialAliasCodec.filterNotSuppressed(p.aliases, blocked))
+              }
+              .getOrElse(Nil)
+          else Nil
+        seat = SocialSeatContext(
+          speaker = speakerProfile.map { p =>
+            val blocked = suppressByQQ.getOrElse(p.qqId, Nil)
+            SocialPersonSeat(
+              profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
+              facts = facts.getOrElse(p.qqId, Nil),
+              isCurrentSpeaker = true,
+              highlightedAliases = resolved.matchedAliasesByQQ
+                .getOrElse(p.qqId, Nil)
+                .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
+              suppressedAliases = blocked,
+            )
+          },
+          others = resolved.relatedIds.flatMap { id =>
+            profiles.get(id).map { p =>
+              val blocked = suppressByQQ.getOrElse(id, Nil)
+              SocialPersonSeat(
+                profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
+                facts = facts.getOrElse(id, Nil),
+                isCurrentSpeaker = false,
+                highlightedAliases = resolved.matchedAliasesByQQ
+                  .getOrElse(id, Nil)
+                  .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
+                suppressedAliases = blocked,
+              )
+            }
+          },
+          relations = relations,
+          topicFallback = fallback,
+          pendingMentions = pendingMentions,
+          extraNamesByQQ = nameMap,
+          selfFacts = if (selfId > 0) facts.getOrElse(selfId, Nil) else Nil,
+          selfAliases = scrubbedSelfAliases,
+          selfRelations = selfRelations,
+          rosterHint = rosterHint,
+        )
+        body = SocialPromptFormatter.format(seat, s)
+      } yield SocialSeatPrompt(
+        body = Option(body).map(_.trim).filter(_.nonEmpty),
+        preferredNamesByQQ = preferredNames,
+      )
+    }.catchAll { err =>
+      ZIO.succeed(logSocialDebug(s"社交座位图失败：${err.getMessage}")).as(SocialSeatPrompt())
+    }
+  }
+
+  protected def loadTopicFallback(
+    chat: ChatInfo,
+    profile: Option[o.lartifa.jam.database.SocialProfileRecord],
+    speakerId: Long,
+    limit: Int,
+  ): Task[List[o.lartifa.jam.database.ChatTopicCardRecord]] = {
+    val n = math.max(0, limit)
+    if (n == 0) ZIO.succeed(Nil)
+    else {
+      val needles =
+        profile
+          .map { p =>
+            (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
+              .map(_.trim)
+              .filter(_.nonEmpty)
+          }
+          .getOrElse(Nil)
+          .distinct
+      topicPool
+        .listLatest(chat, math.max(8, n * 4))
+        .map { cards =>
+          cards.iterator
+            .filter { c =>
+              val people = Option(c.participants).getOrElse("")
+              needles.exists(people.contains) || people.contains(speakerId.toString)
+            }
+            .take(n)
+            .toList
+        }
+        .orLogDefault("按人物检索话题卡失败", Nil)
+    }
+  }
+}
