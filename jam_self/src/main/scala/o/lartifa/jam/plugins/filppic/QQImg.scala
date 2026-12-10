@@ -3,6 +3,7 @@ package o.lartifa.jam.plugins.filppic
 import o.lartifa.jam.onebot.domain.ChatMessage
 import cc.moecraft.logger.HyLogger
 import com.sksamuel.scrimage.nio.{ImageWriter, JpegWriter, PngWriter}
+import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.plugins.filppic.QQImg.ImageType
 import o.lartifa.jam.pool.JamContext
 
@@ -62,7 +63,7 @@ object QQImg {
     CQ_IMAGE_PATTERN.findFirstMatchIn(message.replaceAll("""\s""", ""))
       .map { it =>
         val url = it.group("url")
-        val resp = Try(requests.get(url)).recoverWith(err => {
+        val resp = Try(TimedHttp.get(url)).recoverWith(err => {
           logger.error("下载聊天图片失败", err)
           Failure(err)
         }).getOrElse(return None)

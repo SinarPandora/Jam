@@ -1,6 +1,7 @@
 package jam.plugins.cool.apis.commands
 
 import cc.moecraft.logger.HyLogger
+import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
@@ -36,7 +37,7 @@ object RainbowFart extends RainbowFart {
    */
   override def execute()(implicit context: CommandExecuteContext): Task[String] =
     ZIO.attemptBlocking {
-      val fart = requests.get("https://chp.shadiao.app/api.php").text()
+      val fart = TimedHttp.get("https://chp.shadiao.app/api.php").text()
       if (isGroup) reply(s"$atSender $fart")
       else reply(fart)
       fart

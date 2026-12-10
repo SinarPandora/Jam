@@ -4,7 +4,7 @@ import cc.moecraft.logger.HyLogger
 import cn.hutool.core.text.CharSequenceUtil
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.config.PluginConfig
-import o.lartifa.jam.common.util.MasterUtil
+import o.lartifa.jam.common.util.{MasterUtil, TimedHttp}
 import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.picbot.APIResponse.*
@@ -64,7 +64,7 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
    */
   private def doDownload: Task[Int] =
     ZIO.attemptBlocking {
-      val rawResponse = requests.get(API, check = false)
+      val rawResponse = TimedHttp.get(API, check = false)
       (rawResponse.statusCode, rawResponse.text())
     }.flatMap {
       case (429, _) =>
@@ -140,7 +140,7 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
     if (retry > 3) {
       logger.warning(s"图片下载失败且尝试次数过多，地址：$url")
       None
-    } else Try(requests.get(url).bytes pipe encoder.encodeToString) match {
+    } else Try(TimedHttp.get(url).bytes pipe encoder.encodeToString) match {
       case Failure(_) => logger.debug(s"图片下载失败，正在重试：$url"); downloadPicture(url, retry + 1)
       case Success(value) => logger.debug(s"图片下载完成：$url"); Some(value)
     }

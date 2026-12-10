@@ -2,6 +2,7 @@ package jam.plugins.cool.apis.commands
 
 import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JSONConfig.formats
+import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.cool.qq.listener.asking.{Answerer, Result}
 import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
 import o.lartifa.jam.model.CommandExecuteContext
@@ -50,7 +51,7 @@ object WhatTheWeather extends WhatTheWeather {
         case city =>
           Try {
             val resp = jParse {
-              requests.get(s"http://wthrcdn.etouch.cn/weather_mini?city=$city").text()
+              TimedHttp.get(s"http://wthrcdn.etouch.cn/weather_mini?city=$city").text()
             }
             if ((resp \ "status").extract[Int] != 1000) {
               reply(s"找不到${city}的天气信息")

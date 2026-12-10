@@ -34,7 +34,12 @@ object ResUtil {
    * @return 转换结果
    */
   def downloadPicToHTMLBase64(imageURL: String, timeout: Long = 20000)(implicit session: Session = requests.Session()): HTMLImageData = {
-    val data = Base64.getEncoder.encodeToString(session.get(imageURL, readTimeout = 20000).bytes)
+    val readMs = math.min(math.max(timeout, 1L), Int.MaxValue.toLong).toInt
+    val data = Base64.getEncoder.encodeToString(session.get(
+      imageURL,
+      readTimeout = readMs,
+      connectTimeout = math.min(readMs, 10000),
+    ).bytes)
     val filename = getLastPartFromURL(imageURL)
     val indexOfPeriod = filename.indexOf('.')
     val prefix = if (indexOfPeriod != -1) {

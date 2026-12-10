@@ -82,12 +82,13 @@ object MiraiBackend extends Backend {
       if (args.contains("--use_mirai3")) s"($qID) Login successful"
       else "[NETWORK] ConfigPushSvc.PushReq: Success"
 
+    val log = JamContext.loggerFactory.get().system
     breakable {
       while (true) {
         val line = reader.readLine()
         if (line == null) Thread.sleep(500)
         else if (line.contains(successMessage)) break()
-        else println(line)
+        else log.log("{}", line)
       }
     }
     reader.close()
