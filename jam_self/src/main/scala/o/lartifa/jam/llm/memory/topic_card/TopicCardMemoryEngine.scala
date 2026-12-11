@@ -194,46 +194,55 @@ final class TopicCardMemoryEngine(
   override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {
     val chat = ChatInfo(event)
     val key = chat.serialize
-    val who =
+    val fallbackWho =
       event.sender.card.map(_.trim).filter(_.nonEmpty)
         .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
         .getOrElse(s"用户${event.senderId}")
-    val line = IncomingLine(
-      messageId = event.messageId,
-      senderId = event.senderId,
-      senderName = who,
-      text = Option(expandedText).getOrElse(""),
-      atMs = nowMs(),
-    )
-    val touch =
-      social.touchIncoming(event).catchAll { err =>
-        ZIO.logDebug(s"社交触达失败：${err.getMessage}")
-      }
-    val fast =
-      if (!SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
+    val whoEffect =
+      if (!settings.social.enabled || event.senderId <= 0L) ZIO.succeed(fallbackWho)
       else
-        social
-          .observeFastTurn(chat, line)
-          .catchAll(err => ZIO.logDebug(s"社交快车道失败：${err.getMessage}"))
-          .forkDaemon
-          .unit
-    val netSenseFast =
-      if (!NetSenseFastDetector.shouldFastLane(line.text, settings.netSense.fastReflectSignals))
-        ZIO.unit
-      else
-        netSense
-          .observeFastTurn(chat, line)
-          .catchAll(err => ZIO.logDebug(s"网感快车道失败：${err.getMessage}"))
-          .forkDaemon
-          .unit
-    val topic =
-      buffer
-        .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
-        .flatMap { flushed =>
-          if (flushed.isEmpty) ZIO.unit
-          else flushBatch(chat, flushed).ignore
+        socialPool
+          .getProfile(event.senderId)
+          .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)).getOrElse(fallbackWho))
+          .catchAll(_ => ZIO.succeed(fallbackWho))
+    whoEffect.flatMap { who =>
+      val line = IncomingLine(
+        messageId = event.messageId,
+        senderId = event.senderId,
+        senderName = who,
+        text = Option(expandedText).getOrElse(""),
+        atMs = nowMs(),
+      )
+      val touch =
+        social.touchIncoming(event).catchAll { err =>
+          ZIO.logDebug(s"社交触达失败：${err.getMessage}")
         }
-    touch *> fast *> netSenseFast *> topic
+      val fast =
+        if (!SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
+        else
+          social
+            .observeFastTurn(chat, line)
+            .catchAll(err => ZIO.logDebug(s"社交快车道失败：${err.getMessage}"))
+            .forkDaemon
+            .unit
+      val netSenseFast =
+        if (!NetSenseFastDetector.shouldFastLane(line.text, settings.netSense.fastReflectSignals))
+          ZIO.unit
+        else
+          netSense
+            .observeFastTurn(chat, line)
+            .catchAll(err => ZIO.logDebug(s"网感快车道失败：${err.getMessage}"))
+            .forkDaemon
+            .unit
+      val topic =
+        buffer
+          .offer(key, line, settings, lines => flushBatch(chat, lines).ignore)
+          .flatMap { flushed =>
+            if (flushed.isEmpty) ZIO.unit
+            else flushBatch(chat, flushed).ignore
+          }
+      touch *> fast *> netSenseFast *> topic
+    }
   }
 
   def observeAfterReply(event: ChatMessage, userText: String, botReply: String): Task[Unit] = {

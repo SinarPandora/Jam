@@ -401,4 +401,80 @@ class ChatFallbackInterjectionSpec extends AnyFlatSpec with Matchers {
     sent.size() shouldBe 3
     spokeCount.get() shouldBe 1
   }
+
+  it should "use preferred names for pending entries and expand quotes on fallback trigger line" in {
+    val capturedLines = new CopyOnWriteArrayList[TopicLineGrouper.CandidateLine]()
+    val out = recordingOutbound(new CopyOnWriteArrayList[String]())
+    val cfg = baseConfig.copy(interjectionDebounceMs = 0L, interjectionMaxWaitMs = 0L)
+    val groupId = 9305L
+    val now = System.currentTimeMillis()
+    val botPrev = rec(1L, "达芬奇亲叫我来打你啦", 601L, 9L, "艾尔菲斯", now - 20_000L)
+    val client = new OpenAiChatClient(() => cfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = ZIO.succeed("")
+    }
+    val svc = new ChatFallbackService(
+      client = client,
+      cfg = () => cfg,
+      debouncer = new ChatDebouncer(),
+      memoryEngine = () => noopMemory,
+      replyGate = () => countingGate(new AtomicInteger(0)),
+      replyJudge = (_, _, _, _, _) => ZIO.succeed(Verdict.Skip),
+      sessionAllowed = _ => true,
+      thinkEnabled = () => false,
+      characterName = () => "艾尔菲斯",
+      recentHistory = (_, _) => ZIO.succeed(Nil),
+      lookupMessageById = id => ZIO.succeed(if (id == 601L) Some(botPrev) else None),
+      lookupSenderName = (_, _) => ZIO.succeed(None),
+      recordBotReply = (_, _) => ZIO.succeed(true),
+      recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
+      replyLinesJudge = (_, lines, _, _, _) =>
+        ZIO.succeed {
+          capturedLines.addAll(lines.asJava)
+          Map.empty
+        },
+      preferredNamesLookup = _ => ZIO.succeed(Map(11L -> "习子", 22L -> "喵君")),
+    )
+
+    val pendingMsg = TestSupport.makeGroupMsg(
+      602L,
+      "今天下班好晚",
+      11L,
+      groupId,
+      out,
+      nickname = Some("神父今天填坑了吗"),
+    )
+    val triggerMsg = TestSupport.makeGroupMsg(
+      603L,
+      "[CQ:reply,id=601]打回去",
+      22L,
+      groupId,
+      out,
+      nickname = Some("Sinar"),
+    )
+
+    val linesFromPending = TestSupport.runZio {
+      for {
+        _ <- svc.maybeReply(pendingMsg)
+        _ <- TestSupport.awaitUntil(capturedLines.size() >= 1, timeoutMs = 1500L)
+      } yield capturedLines.asScala.toList
+    }
+    linesFromPending.flatMap(_.speakers) should contain("习子")
+    linesFromPending.flatMap(_.speakers) should not contain "神父今天填坑了吗"
+
+    val fallbackLines = TestSupport.runZio {
+      svc.buildCandidateLines(triggerMsg, Seq.empty, Vector.empty, cfg)
+    }
+    fallbackLines.flatMap(_.speakers) shouldBe List("喵君")
+    fallbackLines.head.turns.head should include("[引用]你：达芬奇亲叫我来打你啦")
+    fallbackLines.head.mentionsOrQuotesBot shouldBe true
+  }
 }

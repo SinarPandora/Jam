@@ -109,7 +109,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     }
   }
 
-  protected def buildCandidateLines(
+  protected[llm] def buildCandidateLines(
     triggerEvent: ChatMessage,
     history: Seq[MessageRecord],
     pending: Vector[InterjectionWindow.PendingEntry],
@@ -119,82 +119,77 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     val chronologicalHist = cleanHist.reverse
     val nameIds =
       triggerEvent.senderId ::
+        pending.iterator.flatMap(p => p.senderId :: ReplyExpand.extractAtQQIds(p.rawText)).toList :::
         cleanHist.iterator
           .flatMap { r =>
             r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
           }
           .toList
-    ChatFallbackService.preferredNamesByQQ(nameIds).flatMap { preferred =>
+    preferredNamesLookup(nameIds).flatMap { preferred =>
       val nameOf =
         ChatFallbackService.senderNameResolver(cleanHist, triggerEvent.selfId, characterName(), preferred)
-      expandHistoryRecords(chronologicalHist, history, nameOf, triggerEvent.selfId).map { expandedHist =>
-      val histById = cleanHist.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
-      val fromHist = expandedHist.map { r =>
-        val raw = Option(r.rawMessage).filter(_.nonEmpty).getOrElse(Option(r.message).getOrElse(""))
-        val tsMs =
-          Option(r.timestamp)
-            .map(_.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli)
-            .getOrElse(0L)
-        val quotesBot =
-          triggerEvent.selfId > 0L &&
-            ReplyExpand.extractIds(raw).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
-        TopicLineGrouper.LineMessage(
-          messageId = r.messageId,
-          senderId = r.senderId,
-          senderName = ChatPromptBuilder.speakerLabel(
-            r.senderId,
-            triggerEvent.selfId,
-            Option(r.senderName).getOrElse(""),
-            preferred.getOrElse(r.senderId, ""),
-          ),
-          rawText = raw,
-          expandedText = Option(r.message).getOrElse(""),
-          timestampMs = tsMs,
-          isBot = triggerEvent.selfId > 0L && r.senderId == triggerEvent.selfId,
-          quotedBot = quotesBot,
-        )
-      }
-      val histIds = fromHist.iterator.map(_.messageId).filter(_ > 0L).toSet
-      val extraPending = pending.filterNot(p => p.messageId > 0L && histIds.contains(p.messageId)).map { p =>
-        val quotesBot =
-          triggerEvent.selfId > 0L &&
-            ReplyExpand.extractIds(p.rawText).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
-        TopicLineGrouper.LineMessage(
-          messageId = p.messageId,
-          senderId = p.senderId,
-          senderName = p.senderName,
-          rawText = p.rawText,
-          expandedText = p.expandedText,
-          timestampMs = p.timestampMs,
-          isBot = false,
-          quotedBot = quotesBot,
-        )
-      }
-      val allMsgs =
-        if (extraPending.nonEmpty || (triggerEvent.messageId > 0L && histIds.contains(triggerEvent.messageId)))
-          fromHist ++ extraPending
-        else {
-          val raw = Option(triggerEvent.message).getOrElse("")
-          fromHist :+ TopicLineGrouper.LineMessage(
-            messageId = triggerEvent.messageId,
-            senderId = triggerEvent.senderId,
-            senderName = ChatPromptBuilder.speakerOf(
-              triggerEvent,
+      expandHistoryRecords(chronologicalHist, history, nameOf, triggerEvent.selfId).flatMap { expandedHist =>
+        val histById = cleanHist.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+        val fromHist = expandedHist.map { r =>
+          val raw = Option(r.rawMessage).filter(_.nonEmpty).getOrElse(Option(r.message).getOrElse(""))
+          val tsMs =
+            Option(r.timestamp)
+              .map(_.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli)
+              .getOrElse(0L)
+          val quotesBot =
+            triggerEvent.selfId > 0L &&
+              ReplyExpand.extractIds(raw).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
+          TopicLineGrouper.LineMessage(
+            messageId = r.messageId,
+            senderId = r.senderId,
+            senderName = ChatPromptBuilder.speakerLabel(
+              r.senderId,
               triggerEvent.selfId,
-              preferred.getOrElse(triggerEvent.senderId, ""),
+              Option(r.senderName).getOrElse(""),
+              preferred.getOrElse(r.senderId, ""),
             ),
             rawText = raw,
-            expandedText = ReplyExpand.expandMentions(raw, nameOf),
-            timestampMs = System.currentTimeMillis(),
-            isBot = false,
+            expandedText = Option(r.message).getOrElse(""),
+            timestampMs = tsMs,
+            isBot = triggerEvent.selfId > 0L && r.senderId == triggerEvent.selfId,
+            quotedBot = quotesBot,
           )
         }
-      TopicLineGrouper.group(
-        historyChronological = allMsgs,
-        botSelfId = triggerEvent.selfId,
-        characterName = characterName(),
-        maxLines = c.judgeMaxLines,
-      )
+        val histIds = fromHist.iterator.map(_.messageId).filter(_ > 0L).toSet
+        val extraPending = pending.filterNot(p => p.messageId > 0L && histIds.contains(p.messageId)).map { p =>
+          val quotesBot =
+            triggerEvent.selfId > 0L &&
+              ReplyExpand.extractIds(p.rawText).exists(id => histById.get(id).exists(_.senderId == triggerEvent.selfId))
+          val speaker = ChatPromptBuilder.speakerLabel(
+            p.senderId,
+            triggerEvent.selfId,
+            p.senderName,
+            preferred.getOrElse(p.senderId, ""),
+          )
+          TopicLineGrouper.LineMessage(
+            messageId = p.messageId,
+            senderId = p.senderId,
+            senderName = speaker,
+            rawText = p.rawText,
+            expandedText = p.expandedText,
+            timestampMs = p.timestampMs,
+            isBot = false,
+            quotedBot = quotesBot,
+          )
+        }
+        val allMsgsEffect =
+          if (extraPending.nonEmpty || (triggerEvent.messageId > 0L && histIds.contains(triggerEvent.messageId)))
+            ZIO.succeed(fromHist ++ extraPending)
+          else
+            expandCandidateTriggerLine(triggerEvent, histById, nameOf, preferred).map(fromHist :+ _)
+        allMsgsEffect.map { allMsgs =>
+          TopicLineGrouper.group(
+            historyChronological = allMsgs,
+            botSelfId = triggerEvent.selfId,
+            characterName = characterName(),
+            maxLines = c.judgeMaxLines,
+          )
+        }
       }
     }
   }

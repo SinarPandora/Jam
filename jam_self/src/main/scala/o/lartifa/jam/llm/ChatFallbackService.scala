@@ -66,6 +66,8 @@ class ChatFallbackService(
   protected val nameShutMute: NameShutMute = NameShutMute.shared,
   protected val effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
   protected val nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
+  protected val preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
+    ids => ChatFallbackService.preferredNamesByQQ(ids),
 ) extends ChatFallbackBase
   with ChatFallbackOrchestration
   with ChatFallbackExpand

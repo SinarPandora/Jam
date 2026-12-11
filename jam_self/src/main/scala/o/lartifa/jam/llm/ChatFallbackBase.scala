@@ -55,6 +55,7 @@ private[llm] trait ChatFallbackBase {
   protected def nameShutMute: NameShutMute
   protected def effectiveFrequency: Int => Int
   protected def nextPercent: () => Int
+  protected def preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]]
 
   protected def bursts: SenderBurst
   protected def interjectionWindow: InterjectionWindow
