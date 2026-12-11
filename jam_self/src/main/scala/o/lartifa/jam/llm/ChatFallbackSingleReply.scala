@@ -99,16 +99,16 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
       actions = FocusCoplan.parsePlan(cleanedRaw, members, chat)
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.succeed(logDebug("已有更新的回复，丢掉这次共规划"))
+          ZIO.logDebug("已有更新的回复，丢掉这次共规划")
         else if (actions.isEmpty)
-          ZIO.succeed(logDebug("Focus 共规划无动作，跳过发送"))
+          ZIO.logDebug("Focus 共规划无动作，跳过发送")
         else {
           val sample = actions.iterator.map(_.say).mkString
           val delay =
             if (pace) TypingDelay.millis(sample, c.typingCharsPerSec, c.typingMaxMs) else 0L
           scheduleSend(chat, delay, handoff) {
             if (!coordinator.stillCurrent(chat.serialize, replyToken))
-              ZIO.succeed(logDebug("已有更新的回复，丢掉这次共规划"))
+              ZIO.logDebug("已有更新的回复，丢掉这次共规划")
             else
               FocusCoplan.deliver(actions, event) *>
                 replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
@@ -232,18 +232,19 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
         c.visionDownloadMaxBytes,
         c.visionMozJpegPath,
       )
-      _ = if (dialoguePrep.photoSlots.nonEmpty) {
-        val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
-        val pickedDesc =
-          if (selectedSlots.isEmpty) "无"
-          else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
-        val sentDesc =
-          if (images.isEmpty) "无"
-          else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
-        logInfo(
-          s"看图归属：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
-        )
-      }
+      _ <-
+        if (dialoguePrep.photoSlots.nonEmpty) {
+          val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+          val pickedDesc =
+            if (selectedSlots.isEmpty) "无"
+            else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+          val sentDesc =
+            if (images.isEmpty) "无"
+            else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
+          ZIO.logInfo(
+            s"看图归属：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
+          )
+        } else ZIO.unit
       visionAttribution = ChatFallbackService.formatVisionSlotAttribution(
         dialoguePrep.photoSlots,
         images.iterator.map(_.slotIndex).filter(_ > 0).toSet,
@@ -362,11 +363,11 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
         else 0L
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
+          ZIO.logDebug("已有更新的回复，丢掉这句")
         else if (parts.isEmpty)
-          ZIO.succeed(logDebug("LLM 返回空内容，跳过发送"))
+          ZIO.logDebug("LLM 返回空内容，跳过发送")
         else if (ReplyEcho.tooClose(cleaned, ownLines))
-          ZIO.succeed(logDebug("和刚说过的太像，丢掉"))
+          ZIO.logDebug("和刚说过的太像，丢掉")
         else
           scheduleSend(chat, firstDelay, handoff) {
             deliverBubbles(

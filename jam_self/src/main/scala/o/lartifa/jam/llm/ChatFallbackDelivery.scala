@@ -64,11 +64,11 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
-                  ZIO.succeed(logDebug(s"会话记忆观察失败：${err.getMessage}"))
+                  ZIO.logDebug(s"会话记忆观察失败：${err.getMessage}")
                 }
         case head :: tail =>
           if (!coordinator.stillCurrent(chat.serialize, replyToken))
-            ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
+            ZIO.logDebug("已有更新的回复，丢掉这句")
           else {
             val outbound =
               if (tail.isEmpty) emoji.map(e => s"${head.outboundText}\n$e").getOrElse(head.outboundText)
@@ -79,13 +79,13 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
                 .flatMap { sentId =>
                   saveBotReply(event, head.plainText, sentId)
                     .catchAll { err =>
-                      ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                      ZIO.logDebug(s"记下自己说的话失败：${err.getMessage}").as(false)
                     }
                     .unit
                 } *>
                 (if (index == 0)
                    recordReplyPlaceholder(event, placeholder)
-                     .catchAll(err => ZIO.succeed(logDebug(s"写入回复占位失败：${err.getMessage}")).as(false))
+                     .catchAll(err => ZIO.logDebug(s"写入回复占位失败：${err.getMessage}").as(false))
                      .unit
                  else ZIO.unit)
             val waitNext =
@@ -126,35 +126,31 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
           case None => ZIO.succeed(firstReply)
           case Some(badWho) =>
             val trueSenders = photoSenders.toList.sorted.mkString("、")
-            logWarning(
-              s"拦截到图片归属疑似认错：「$badWho」未发图却被说成发图；真发图人=$trueSenders；触发纠偏重写；原句=${firstReply.take(120)}",
-            )
             val correction =
               s"\n\n[纠偏] 你上一句错把「$badWho」说成发图人了。实际上发图的只有：$trueSenders，「$badWho」没有发图。请重新回复，只顺着「$badWho」刚说的话或只评图，不要再把图安到「$badWho」头上。"
-            client
-              .completeAttributed(
-                system = system,
-                user = user + correction,
-                maxTokensOverride = Some(tokenBudget),
-                webSearch = webSearch,
-                images = images,
-                imageDetail = imageDetail,
-                deepThink = deepThink,
-              )
-              .map { retried =>
-                ImageAttributionGuard.findMisattributedSpeaker(retried, photoSenders, nonPhotoSpeakers) match {
-                  case None => retried
-                  case Some(stillBad) =>
-                    logWarning(s"纠偏重写后仍错指「$stillBad」发图，丢弃本条回复")
-                    ""
+            ZIO.logWarning(
+              s"拦截到图片归属疑似认错：「$badWho」未发图却被说成发图；真发图人=$trueSenders；触发纠偏重写；原句=${firstReply.take(120)}",
+            ) *>
+              client
+                .completeAttributed(
+                  system = system,
+                  user = user + correction,
+                  maxTokensOverride = Some(tokenBudget),
+                  webSearch = webSearch,
+                  images = images,
+                  imageDetail = imageDetail,
+                  deepThink = deepThink,
+                )
+                .flatMap { retried =>
+                  ImageAttributionGuard.findMisattributedSpeaker(retried, photoSenders, nonPhotoSpeakers) match {
+                    case None => ZIO.succeed(retried)
+                    case Some(stillBad) =>
+                      ZIO.logWarning(s"纠偏重写后仍错指「$stillBad」发图，丢弃本条回复").as("")
+                  }
                 }
-              }
-              .catchAll { err =>
-                ZIO.succeed {
-                  logWarning(s"纠偏重写失败（${err.getMessage}），丢弃原疑似认错回复")
-                  ""
+                .catchAll { err =>
+                  ZIO.logWarning(s"纠偏重写失败（${err.getMessage}），丢弃原疑似认错回复").as("")
                 }
-              }
         }
       }
 
@@ -185,11 +181,11 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
               engine
                 .observeAfterReply(event, justSaid, joined)
                 .catchAll { err =>
-                  ZIO.succeed(logDebug(s"会话记忆观察失败：${err.getMessage}"))
+                  ZIO.logDebug(s"会话记忆观察失败：${err.getMessage}")
                 }
         case head :: tail =>
           if (!coordinator.stillCurrent(chat.serialize, replyToken))
-            ZIO.succeed(logDebug("已有更新的回复，丢掉这句"))
+            ZIO.logDebug("已有更新的回复，丢掉这句")
           else {
             val outbound =
               if (tail.isEmpty) emoji.map(e => s"$head\n$e").getOrElse(head)
@@ -200,13 +196,13 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
                 .flatMap { sentId =>
                   saveBotReply(event, head, sentId)
                     .catchAll { err =>
-                      ZIO.succeed(logDebug(s"记下自己说的话失败：${err.getMessage}")).as(false)
+                      ZIO.logDebug(s"记下自己说的话失败：${err.getMessage}").as(false)
                     }
                     .unit
                 } *>
                 (if (index == 0)
                    recordReplyPlaceholder(event, placeholder)
-                     .catchAll(err => ZIO.succeed(logDebug(s"写入回复占位失败：${err.getMessage}")).as(false))
+                     .catchAll(err => ZIO.logDebug(s"写入回复占位失败：${err.getMessage}").as(false))
                      .unit
                  else ZIO.unit)
             val waitNext =
@@ -252,7 +248,7 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
             }
           }
           .catchAll { err =>
-            ZIO.succeed(logDebug(s"详细设定召回失败：${err.getMessage}")).as("")
+            ZIO.logDebug(s"详细设定召回失败：${err.getMessage}").as("")
           }
     }
   }
@@ -273,7 +269,7 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
             }
         }
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"表达向量召回失败，回落采样：${err.getMessage}")) *>
+          ZIO.logDebug(s"表达向量召回失败，回落采样：${err.getMessage}") *>
             ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
         }
     } else ExpressionJargonPool.shared.sampleExpressionHabits(chat, c.expressionSampleSize)
@@ -292,7 +288,7 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
           }
         }
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"表情向量召回失败，回落关键词：${err.getMessage}")) *>
+          ZIO.logDebug(s"表情向量召回失败，回落关键词：${err.getMessage}") *>
             SemanticEmojiPool.shared.pickForText(cleaned)
         }
     } else SemanticEmojiPool.shared.pickForText(cleaned)

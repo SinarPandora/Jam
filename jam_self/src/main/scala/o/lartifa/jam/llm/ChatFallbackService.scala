@@ -74,15 +74,6 @@ class ChatFallbackService(
   with ChatFallbackSingleReply
   with ChatFallbackMultiReply
   with ChatFallbackDelivery {
-  protected def logDebug(msg: => String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).debug(msg))
-    catch { case _: Throwable => () }
-  protected def logInfo(msg: => String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).log(msg))
-    catch { case _: Throwable => () }
-  protected def logWarning(msg: => String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[ChatFallbackService]).warning(msg))
-    catch { case _: Throwable => () }
   protected val bursts = new SenderBurst(debouncer)
   protected val interjectionWindow = new InterjectionWindow()
   protected val sxdlFirstAt = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()

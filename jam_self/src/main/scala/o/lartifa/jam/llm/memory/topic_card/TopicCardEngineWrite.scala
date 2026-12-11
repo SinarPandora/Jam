@@ -21,7 +21,6 @@ private[topic_card] trait TopicCardEngineWrite {
   protected def cfg: () => LLMChatConfig
   protected def topicShiftSilence: TopicShiftSilence
   protected def latestTopicByChat: ConcurrentHashMap[String, ActiveTopicSnapshot]
-  protected def logDebug(msg: String): Unit
 
   protected def reflectActions(
     batch: List[IncomingLine],
@@ -43,7 +42,7 @@ private[topic_card] trait TopicCardEngineWrite {
         }
         .catchAll { err =>
           ZIO
-            .succeed(logDebug(s"topic_card reflect 失败，降级：${err.getMessage}"))
+            .logDebug(s"topic_card reflect 失败，降级：${err.getMessage}")
             .as(TopicCardReflector.fallbackAction(batch, open, t).toList)
         }
     }
@@ -162,7 +161,7 @@ private[topic_card] trait TopicCardEngineWrite {
           else (Some(PgVectorLiteral.fromFloats(arr)), Some(arr))
         }
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"topic_card 嵌入失败：${err.getMessage}")).as((None, None))
+          ZIO.logDebug(s"topic_card 嵌入失败：${err.getMessage}").as((None, None))
         }
   }
 

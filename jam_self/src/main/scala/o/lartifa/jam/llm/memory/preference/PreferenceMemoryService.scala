@@ -1,12 +1,11 @@
 package o.lartifa.jam.llm.memory.preference
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.BotPreferenceRecord
 import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
-import o.lartifa.jam.pool.{BotPreferencePool, JamContext, SocialMemoryPool}
+import o.lartifa.jam.pool.{BotPreferencePool, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
 
 import java.time.{Instant, LocalDateTime, ZoneId}
@@ -24,9 +23,6 @@ class PreferenceMemoryService(
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) {
-  private lazy val logger: HyLogger =
-    JamContext.loggerFactory.get().getLogger(classOf[PreferenceMemoryService])
-
   private val cacheRef: AtomicReference[List[PreferenceMatcher.CachedPreference]] =
     new AtomicReference(Nil)
 
@@ -60,7 +56,7 @@ class PreferenceMemoryService(
       }
     } yield ()
   }.catchAll { err =>
-    ZIO.succeed(logger.debug(s"喜好缓存刷新失败：${err.getMessage}"))
+    ZIO.logDebug(s"喜好缓存刷新失败：${err.getMessage}")
   }
 
   def snapshotCache(): List[PreferenceMatcher.CachedPreference] =
@@ -102,7 +98,7 @@ class PreferenceMemoryService(
       } yield n
     }
   }.catchAll { err =>
-    ZIO.succeed(logger.debug(s"先天喜好同步失败：${err.getMessage}")).as(0)
+    ZIO.logDebug(s"先天喜好同步失败：${err.getMessage}").as(0)
   }
 
   def observeBatch(lines: List[IncomingLine]): Task[Unit] = {
@@ -126,7 +122,7 @@ class PreferenceMemoryService(
           prompt = PreferenceReflector.buildPrompt(usable, existing, tones)
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
           _ <- PreferenceReflector.parseDelta(raw, s) match {
-            case None => ZIO.succeed(logger.debug("喜好慢车道解析失败，跳过"))
+            case None => ZIO.logDebug("喜好慢车道解析失败，跳过")
             case Some(batch) if batch.items.isEmpty => ZIO.unit
             case Some(batch) =>
               ZIO.foreachDiscard(batch.items) { item =>
@@ -137,7 +133,7 @@ class PreferenceMemoryService(
       }
     }
   }.catchAll { err =>
-    ZIO.succeed(logger.debug(s"喜好慢车道失败：${err.getMessage}"))
+    ZIO.logDebug(s"喜好慢车道失败：${err.getMessage}")
   }
 
   private def applyLearnedGuarded(
@@ -283,12 +279,10 @@ class PreferenceMemoryService(
         trimmed <- pool.trimLearnedOverMax(settings.maxLearned)
         expired <- pool.expireOldSuppressions(now)
         _ <- refreshCache()
-        _ <- ZIO.succeed(
-          logger.debug(s"喜好夜间整理：衰减 $decayed，裁剪 $trimmed，清理抑制 $expired"),
-        )
+        _ <- ZIO.logDebug(s"喜好夜间整理：衰减 $decayed，裁剪 $trimmed，清理抑制 $expired")
       } yield ()
     }.catchAll { err =>
-      ZIO.succeed(logger.debug(s"喜好夜间整理失败：${err.getMessage}"))
+      ZIO.logDebug(s"喜好夜间整理失败：${err.getMessage}")
     }
 }
 

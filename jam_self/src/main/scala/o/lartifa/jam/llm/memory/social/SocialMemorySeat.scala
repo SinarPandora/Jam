@@ -18,7 +18,6 @@ private[social] trait SocialMemorySeat {
   protected def botSelfId: () => Long
   protected def botName: () => String
   protected def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]]
-  protected def logSocialDebug(msg: String): Unit
 
   def buildSeatMap(
     chat: ChatInfo,
@@ -190,7 +189,7 @@ private[social] trait SocialMemorySeat {
         preferredNamesByQQ = preferredNames,
       )
     }.catchAll { err =>
-      ZIO.succeed(logSocialDebug(s"社交座位图失败：${err.getMessage}")).as(SocialSeatPrompt())
+      ZIO.logDebug(s"社交座位图失败：${err.getMessage}").as(SocialSeatPrompt())
     }
   }
 

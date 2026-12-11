@@ -24,10 +24,6 @@ class NetSenseMemoryService(
   activeChats: () => List[ChatInfo] =
     () => LLMChatSessionGate.snapshot.flatMap(ChatInfo.parseKey),
 ) {
-  private def logDebug(msg: => String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[NetSenseMemoryService]).debug(msg))
-    catch { case _: Throwable => () }
-
   private def settings: NetSenseSettings = cfg().topicCard.netSense
 
   private def now: LocalDateTime =
@@ -43,7 +39,7 @@ class NetSenseMemoryService(
           pool
             .upsert(chat, draft, now)
             .catchAll { err =>
-              ZIO.succeed(logDebug(s"网感快车道失败：${err.getMessage}"))
+              ZIO.logDebug(s"网感快车道失败：${err.getMessage}")
             }
         case None =>
           if (
@@ -88,7 +84,7 @@ class NetSenseMemoryService(
       raw <- chatClient
         .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"网感长段快车道模型失败：${err.getMessage}")).as("")
+          ZIO.logDebug(s"网感长段快车道模型失败：${err.getMessage}").as("")
         }
       drafts =
         NetSenseNightlyExtractor
@@ -99,7 +95,7 @@ class NetSenseMemoryService(
       }
       _ <-
         if (drafts.isEmpty) ZIO.unit
-        else ZIO.succeed(logDebug(s"网感长段快车道入库 ${chat.serialize}：${drafts.size} 条"))
+        else ZIO.logDebug(s"网感长段快车道入库 ${chat.serialize}：${drafts.size} 条")
     } yield ()
   }
 
@@ -127,7 +123,7 @@ class NetSenseMemoryService(
                 .as(Some(body))
           }
           .catchAll { err =>
-            ZIO.succeed(logDebug(s"网感近景命中失败：${err.getMessage}")).as(None)
+            ZIO.logDebug(s"网感近景命中失败：${err.getMessage}").as(None)
           }
     }
   }
@@ -157,13 +153,13 @@ class NetSenseMemoryService(
           .pruneStaleAndExpired(s.staleIdleDays, s.staleMaxConfidence, now)
           .flatMap { case (expired, stale) =>
             if (expired == 0 && stale == 0) ZIO.unit
-            else ZIO.succeed(logDebug(s"网感${label}清理：到期抑制 $expired 条，冷门过期 $stale 条"))
+            else ZIO.logDebug(s"网感${label}清理：到期抑制 $expired 条，冷门过期 $stale 条")
           }
           .catchAll { err =>
-            ZIO.succeed(logDebug(s"网感${label}清理失败：${err.getMessage}"))
+            ZIO.logDebug(s"网感${label}清理失败：${err.getMessage}")
           }
       val maintain =
-        if (chats.isEmpty) ZIO.succeed(logDebug(s"网感${label}：无开闲聊会话"))
+        if (chats.isEmpty) ZIO.logDebug(s"网感${label}：无开闲聊会话")
         else
           ZIO.foreachDiscard(chats) { chat =>
             maintainChat(chat, label, windowHours, callKind).catchAllCause { cause =>
@@ -172,7 +168,7 @@ class NetSenseMemoryService(
                   .orElse(cause.dieOption.collect { case t: Throwable => t })
                   .map(_.getMessage)
                   .getOrElse(cause.prettyPrint.take(200))
-              ZIO.succeed(logDebug(s"网感${label}整理失败 ${chat.serialize}：$msg"))
+              ZIO.logDebug(s"网感${label}整理失败 ${chat.serialize}：$msg")
             }
           }
       prune *> maintain
@@ -217,7 +213,7 @@ class NetSenseMemoryService(
       }
       _ <-
         if (drafts.isEmpty) ZIO.unit
-        else ZIO.succeed(logDebug(s"网感${label}入库 ${chat.serialize}：${drafts.size} 条"))
+        else ZIO.logDebug(s"网感${label}入库 ${chat.serialize}：${drafts.size} 条")
     } yield ()
   }
 
@@ -279,7 +275,7 @@ class NetSenseMemoryService(
               .map(_.getMessage)
               .getOrElse(cause.prettyPrint.take(200))
           ZIO
-            .succeed(logDebug(s"网感原文提炼失败，改用规则：$msg"))
+            .logDebug(s"网感原文提炼失败，改用规则：$msg")
             .as(ruleFallback(windowMsgs, cards, s))
         }
     }
@@ -348,7 +344,7 @@ class NetSenseMemoryService(
             .map(_.getMessage)
             .getOrElse(cause.prettyPrint.take(200))
         ZIO
-          .succeed(logDebug(s"网感模型提炼失败，改用规则：$msg"))
+          .logDebug(s"网感模型提炼失败，改用规则：$msg")
           .as(
             NetSenseNightlyExtractor
               .extractRules(cards, s.nightlyMinRepeat)

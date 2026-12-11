@@ -122,18 +122,19 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
         c.visionDownloadMaxBytes,
         c.visionMozJpegPath,
       )
-      _ = if (dialoguePrep.photoSlots.nonEmpty) {
-        val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
-        val pickedDesc =
-          if (selectedSlots.isEmpty) "无"
-          else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
-        val sentDesc =
-          if (images.isEmpty) "无"
-          else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
-        logInfo(
-          s"看图归属(多线)：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
-        )
-      }
+      _ <-
+        if (dialoguePrep.photoSlots.nonEmpty) {
+          val allDesc = dialoguePrep.photoSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+          val pickedDesc =
+            if (selectedSlots.isEmpty) "无"
+            else selectedSlots.map(s => s"${s.speaker}#${s.index}").mkString("、")
+          val sentDesc =
+            if (images.isEmpty) "无"
+            else images.map(i => s"${i.speaker}#${i.slotIndex}").mkString("、")
+          ZIO.logInfo(
+            s"看图归属(多线)：触发人=${dialoguePrep.currentSpeaker}，对话图=[$allDesc]，选中=[$pickedDesc]，实际送视觉=[$sentDesc]",
+          )
+        } else ZIO.unit
       visionAttribution = ChatFallbackService.formatVisionSlotAttribution(
         dialoguePrep.photoSlots,
         images.iterator.map(_.slotIndex).filter(_ > 0).toSet,
@@ -271,9 +272,9 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
         else 0L
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.succeed(logDebug("已有更新的回复，丢掉这轮多线回复"))
+          ZIO.logDebug("已有更新的回复，丢掉这轮多线回复")
         else if (bubbles.isEmpty)
-          ZIO.succeed(logDebug("多线生成为空或命中复读，跳过发送"))
+          ZIO.logDebug("多线生成为空或命中复读，跳过发送")
         else
           scheduleSend(chat, firstDelay, handoff) {
             deliverMultiLineBubbles(
