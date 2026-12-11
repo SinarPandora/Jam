@@ -1061,30 +1061,21 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
           }
         }
       }
-      // 必须与上面写入事实的 now 对齐；否则墙钟一过印象闲置天数，夜间整理会先清掉素材再压缩
-      val fixedNowMs =
-        now.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
+      // nowMs 与写入事实的 now 对齐，避免墙钟超过印象闲置天数后先清素材
       val svc = new SocialMemoryService(
         pool = socialPool,
         topicPool = new ChatTopicCardPool(null),
         chatClient = stubClient,
         cfg = () => cfg,
-        nowMs = () => fixedNowMs,
+        nowMs = () => now.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
       )
-
       TestSupport.runZio(svc.runNightlyMaintenance())
-
-      // 1) global 阶段看不到任何 groupA / groupB 的 impression
       val captured = seenPrompts.toArray.toList.map(_.asInstanceOf[(String, String)])
       val globalCall = captured.find(_._2.contains("待整理全局条目")).get
       globalCall._2 should not include "中二设定"
       globalCall._2 should not include "groupB"
-
-      // 2) groupA 阶段只看到 global（只读）和 groupA，不会看到 groupB
       val groupACall = captured.find(_._2.contains(groupA.serialize)).get
       groupACall._2 should not include "groupB"
-
-      // 3) 私聊 / groupB 看不到 groupA 的小圈子 impression，只能看到精简后的 global + master + 各自群
       val dmFacts = TestSupport.runZio(socialPool.listActiveFactsFor(3985L, ChatInfo("private", 3985L))).map(_.content)
       dmFacts should contain("主人手动记下：怕冷")
       dmFacts should contain("居家办公、冬天怕冷，进被炉容易犯困；养了13岁小猫mushroom")
