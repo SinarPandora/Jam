@@ -18,7 +18,15 @@ private[social] trait SocialMemoryNightly {
   protected def now: LocalDateTime
   protected def logSocialDebug(msg: String): Unit
 
+  /** 夜间全量：含 LLM 分桶压缩。 */
   def runNightlyMaintenance(): Task[Unit] =
+    runMaintenance(includeLlmConsolidate = true, label = "夜间")
+
+  /** 中午轻量：只做规则折叠 / 裁剪 / 过期，不跑 LLM 分桶压缩。 */
+  def runLightMaintenance(): Task[Unit] =
+    runMaintenance(includeLlmConsolidate = false, label = "中午")
+
+  private def runMaintenance(includeLlmConsolidate: Boolean, label: String): Task[Unit] =
     if (!settings.enabled) ZIO.unit
     else {
       val s = settings
@@ -26,18 +34,20 @@ private[social] trait SocialMemoryNightly {
         retiredFacts <- pool.retireStaleAutoFacts(s, now)
         retiredRels <- pool.retireStaleRelations(s, now)
         collapsed <- pool.collapseAllNearDuplicateAutoFacts()
-        consolidated <- consolidateAllProfiles(now)
+        consolidated <-
+          if (includeLlmConsolidate) consolidateAllProfiles(now)
+          else ZIO.succeed(0)
         trimmed <- pool.trimAllFactsOverBucketCap(s.maxFactsPerBucket)
         expired <- pool.expireOldSuppressions(now)
         expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).orLogDefault("过期待认领人物清理失败", 0)
         _ <- ZIO.succeed(
           logSocialDebug(
-            s"社交夜间整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
+            s"社交${label}整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
           ),
         )
       } yield ()
     }.catchAll { err =>
-      ZIO.succeed(logSocialDebug(s"社交夜间整理失败：${err.getMessage}"))
+      ZIO.succeed(logSocialDebug(s"社交${label}整理失败：${err.getMessage}"))
     }
 
   private[social] def consolidateAllProfiles(tNow: LocalDateTime): Task[Int] =

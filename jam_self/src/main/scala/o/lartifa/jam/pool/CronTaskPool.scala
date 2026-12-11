@@ -69,6 +69,7 @@ class CronTaskPool {
       "回复频率变更" -> TaskDefinition("回复频率变更", classOf[ChangeRespFrequency], isSingleton = false),
       "睡眠" -> TaskDefinition("睡眠", classOf[GoASleep], isSingleton = true),
       "起床" -> TaskDefinition("起床", classOf[WakeUp], isSingleton = true),
+      "记忆整理" -> TaskDefinition("记忆整理", classOf[NoonMemoryConsolidate], isSingleton = true),
       "更新图片库" -> TaskDefinition("更新图片库", classOf[FetchPictureTask], isSingleton = true),
     ) ++ JamPluginLoader.loadedComponents.cronTaskDefinitions.map(it => it.name -> it)
     this._taskDefinition.values.foreach(_.startRequireTasks(this))
