@@ -114,7 +114,8 @@ lazy val jam_self = (project in file("jam_self"))
       "com.sksamuel.scrimage" % "scrimage-filters" % "4.0.31",
       "com.github.kokorin.jaffree" % "jaffree" % "0.11.0",
       "com.github.houbb" % "pinyin" % "0.4.0",
-      "com.github.hydevelop" % "HyLogger" % "4.0.254",
+      // 原先经 HyLogger→HyCommonUtils 传递；业务仍直接用 StopWatch/CronPattern 等
+      "cn.hutool" % "hutool-all" % "5.8.48",
       // 编译期没有 import。驱动按 bot.conf 里的类名加载；Flyway 的 PostgreSQL 方言靠 ServiceLoader；
       // jsoup / json-path / httpclient5 被 conf/lambda 脚本 import。Test 会继承 Runtime，打包也会带上。
       "com.h2database" % "h2" % "2.1.212" % Runtime,

@@ -1,6 +1,5 @@
 package o.lartifa.jam.pool
 
-import o.lartifa.jam.common.util.LoggerFactory
 import o.lartifa.jam.onebot.JamBot
 import o.lartifa.jam.onebot.ZioRuntime
 import o.lartifa.jam.onebot.protocol.api.{BotApi, OutboundGateway}
@@ -22,7 +21,6 @@ object JamContext {
   val stepPool: AtomicReference[StepPool] = new AtomicReference[StepPool]()
   val cronTaskPool: AtomicReference[CronTaskPool] = new AtomicReference[CronTaskPool]()
   val variablePool: DBVarPool = DBVarPool()
-  val loggerFactory: AtomicReference[LoggerFactory] = new AtomicReference[LoggerFactory]()
   val messagePool: MessagePool = new MessagePool()
   val outbound: AtomicReference[OutboundGateway] = new AtomicReference[OutboundGateway]()
 
