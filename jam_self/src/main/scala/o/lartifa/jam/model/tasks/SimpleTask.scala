@@ -1,15 +1,14 @@
 package o.lartifa.jam.model.tasks
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.BotConfig
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.cool.qq.listener.BanList
-import o.lartifa.jam.model.tasks.SimpleTask.{logger, unsafeMockContext}
+import o.lartifa.jam.model.tasks.SimpleTask.unsafeMockContext
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Executable}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage, SenderInfo}
-import o.lartifa.jam.pool.{JamContext, CronTaskPool}
-import zio.{Duration, Task, ZIO}
+import o.lartifa.jam.pool.{CronTaskPool, JamContext}
+import zio.{Cause, Duration, Task, ZIO}
 
 import java.sql.Timestamp
 import java.time.Instant
@@ -42,7 +41,7 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
         ZIO.sleep(Duration.fromScala(scala.concurrent.duration.Duration(2, TimeUnit.SECONDS))) *>
           executable
             .execute()(unsafeMockContext(it))
-            .tapError(err => ZIO.succeed(logger.error(err)))
+            .tapError(err => ZIO.logErrorCause("STDL 定时任务执行出错", Cause.fail(err)))
             .either
             .unit
       }.unit
@@ -52,8 +51,6 @@ class SimpleTask(id: Long, name: String, val cronExp: String, chatInfo: ChatInfo
 }
 
 object SimpleTask {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(SimpleTask.getClass)
-
   /**
    * 【不安全】创建 mocked 指令执行上下文
    *

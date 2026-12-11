@@ -2,7 +2,6 @@ package o.lartifa.jam.plugins.lambda.runner
 
 import o.lartifa.jam.onebot.ZioRuntime
 import better.files.*
-import cc.moecraft.logger.HyLogger
 import cn.hutool.core.io.resource.ResourceUtil
 import groovy.lang.Binding
 import groovy.util.GroovyScriptEngine
@@ -12,7 +11,7 @@ import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.plugins.lambda.context.LambdaContext
 import o.lartifa.jam.plugins.lambda.wrapper.DBVarPoolWrapper
 import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import java.lang.reflect.Method
 import scala.jdk.CollectionConverters.*
@@ -26,7 +25,6 @@ import scala.jdk.CollectionConverters.*
 object ScriptRunner {
   private lazy val scriptRootPath: File = botConfigFile.getString("lambda.script_root_path").toFile.createDirectoryIfNotExists()
   private lazy val groovyEngine: GroovyScriptEngine = new GroovyScriptEngine(Array(scriptRootPath.url), ClassLoader.getSystemClassLoader)
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(ScriptRunner.getClass)
   private var dslWrapper: Method = _
 
   /**
@@ -36,8 +34,10 @@ object ScriptRunner {
     dslWrapper = groovyEngine.getGroovyClassLoader
       .parseClass(ResourceUtil.readUtf8Str("wrapper/LambdaDSLWrapper.groovy"))
       .getMethod("setUp", classOf[Binding], classOf[CommandExecuteContext])
-    logger.log(s"""Jam Lambda 脚本引擎初始化完成""")
-    logger.log("脚本会随着更改自动更新，无需重启 Bot")
+    JamContext.runZIO {
+      ZIO.logInfo("Jam Lambda 脚本引擎初始化完成") *>
+        ZIO.logInfo("脚本会随着更改自动更新，无需重启 Bot")
+    }
   }
 
   /**
@@ -56,7 +56,6 @@ object ScriptRunner {
       binding.setVariable("$vars", new DBVarPoolWrapper(ctx.vars, ctx.eventMessage))
       binding.setVariable("$temp", ctx.tempVars._commandScopeParameters.asJava)
       binding.setVariable("$msg", ctx.eventMessage)
-      binding.setVariable("log", logger)
       binding.setVariable("$bot", JamContext.bot.get())
       binding.setVariable("$api", JamContext.apiClient) // BotApi（#38）
       args.foreach {
@@ -67,7 +66,7 @@ object ScriptRunner {
         groovyEngine.run(scriptPath, binding)
       } catch {
         case e: Throwable =>
-          logger.error("执行脚本过程中出错", e)
+          JamContext.runZIO(ZIO.logErrorCause("执行脚本过程中出错", Cause.fail(e)))
           throw ExecutionException(s"执行脚本过程中出错：${e.getMessage}")
       }
     }

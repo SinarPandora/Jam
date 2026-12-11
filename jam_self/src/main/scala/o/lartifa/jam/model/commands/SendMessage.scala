@@ -1,13 +1,12 @@
 package o.lartifa.jam.model.commands
 
 import better.files.File
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.SendMessage.Type
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import java.util.Base64
 import scala.util.{Failure, Success, Try}
@@ -19,7 +18,6 @@ import scala.util.{Failure, Success, Try}
  * 2020/1/3 23:05
  */
 case class SendMessage(`type`: Type, template: RenderStrTemplate) extends Command[Boolean] {
-  private final val logger: HyLogger = JamContext.loggerFactory.get().getLogger(this.getClass)
 
   override def execute()(implicit context: CommandExecuteContext): Task[Boolean] =
     `type` match {
@@ -52,18 +50,24 @@ case class SendMessage(`type`: Type, template: RenderStrTemplate) extends Comman
       }).toString
       Try(reply(content)) match {
         case Failure(exception) =>
-          logger.error("图片发送可能失败，请检查是否图片较大或地址不正确", exception)
+          JamContext.runZIO(ZIO.logErrorCause(
+            "图片发送可能失败，请检查是否图片较大或地址不正确",
+            Cause.fail(exception),
+          ))
           false
         case Success(_) => true
       }
     }
 
   private def sendAudio()(implicit context: CommandExecuteContext): Task[Boolean] =
-    template.execute().map { audioUri =>
-      val audioMessage = new Cq.MessageBuilder().add(Cq.Record(audioUri)).toString
+    template.execute().map { message =>
+      val audioMessage = new Cq.MessageBuilder().add(Cq.Record(message)).toString
       Try(reply(audioMessage)) match {
         case Failure(exception) =>
-          logger.error("语音发送可能失败，请检查是否语音文件较大或尝试将语音文件放在对应后端的 /data/record 目录下", exception)
+          JamContext.runZIO(ZIO.logErrorCause(
+            "语音发送可能失败，请检查是否语音文件较大或尝试将语音文件放在对应后端的 /data/record 目录下",
+            Cause.fail(exception),
+          ))
           false
         case Success(_) => true
       }

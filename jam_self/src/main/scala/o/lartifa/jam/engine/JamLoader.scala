@@ -1,11 +1,9 @@
 package o.lartifa.jam.engine
 
 import better.files.StringExtensions
-import cc.moecraft.logger.{HyLogger, LoggerInstanceManager}
-import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.bionic.BehaviorInitializer
 import o.lartifa.jam.common.config.*
-import o.lartifa.jam.common.util.{LoggerFactory, MasterUtil}
+import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.cool.qq.command.MasterCommands
 import o.lartifa.jam.cool.qq.listener.{BanList, EvtMatchers, MsgMatchers, QMessageListener}
@@ -23,7 +21,7 @@ import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.{CronTaskPool, JamContext, StepPool}
 import o.lartifa.jam.common.config.JSONConfig.formats
 import org.json4s.jackson.Serialization.write
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import scala.collection.mutable
 import scala.collection.mutable.ListBuffer
@@ -37,15 +35,14 @@ import scala.util.Try
  * 2020/1/4 23:50
  */
 object JamLoader {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamLoader.getClass)
   private val shutdownHookThread: Thread = new Thread(() => {
     val tasks = JamPluginLoader.loadedComponents.shutdownTasks
     if (tasks.nonEmpty) {
-      logger.log(s"[ShutdownTasks] 检测到${JamConfig.config.name}关闭，正在执行关闭任务...")
+      JamContext.runZIO(ZIO.logInfo(s"[ShutdownTasks] 检测到${JamConfig.config.name}关闭，正在执行关闭任务..."))
       tasks.par.map(it => Try(it()).recover(error =>
-        logger.error("[ShutdownTasks] 执行关闭任务时出现错误：", error)
+        JamContext.runZIO(ZIO.logErrorCause("[ShutdownTasks] 执行关闭任务时出现错误：", Cause.fail(error)))
       )).seq
-      logger.log(s"[ShutdownTasks] ${JamConfig.config.name}正在终止")
+      JamContext.runZIO(ZIO.logInfo(s"[ShutdownTasks] ${JamConfig.config.name}正在终止"))
     }
   })
 
@@ -74,7 +71,7 @@ object JamLoader {
       _ <- o.lartifa.jam.llm.PersonaFactsSync
         .sync(o.lartifa.jam.llm.LLMChatConfig.config)
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"启动时同步详细设定失败：${err.getMessage}"))
+          ZIO.logDebug(s"启动时同步详细设定失败：${err.getMessage}")
         }
     } yield {
       ScriptRunner.init()
@@ -125,7 +122,6 @@ object JamLoader {
   def compileOnly(): Task[Unit] =
     for {
       _ <- ZIO.attempt {
-        JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
         JamContext.setAPIClient(() => null)
       }
       _ <- initSXDL(compileOnly = true)
@@ -184,18 +180,18 @@ object JamLoader {
   private def runBootTasks(): Unit = {
     val tasks = JamPluginLoader.loadedComponents.bootTasks
     if (tasks.nonEmpty) {
-      logger.log("[BootTasks] 正在依次执行启动任务")
       JamContext.runZIO {
-        ZIO.foreachPar(tasks) { it =>
-          ZIO.attempt(it()).catchAll { error =>
-            ZIO.logErrorCause(
-              s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，请查看错误信息并尝试禁用相关插件",
-              zio.Cause.fail(error),
-            )
-          }
-        }
+        ZIO.logInfo("[BootTasks] 正在依次执行启动任务") *>
+          ZIO.foreachPar(tasks) { it =>
+            ZIO.attempt(it()).catchAll { error =>
+              ZIO.logErrorCause(
+                s"[BootTasks] 执行启动任务时出现错误，${JamConfig.config.name}可能无法正常运作，请查看错误信息并尝试禁用相关插件",
+                Cause.fail(error),
+              )
+            }
+          } *>
+          ZIO.logInfo("[BootTasks] 启动任务执行完成")
       }
-      logger.log("[BootTasks] 启动任务执行完成")
     }
   }
 
@@ -215,30 +211,29 @@ object JamLoader {
    * @return 错误信息
    */
   private def loadSXDL(compileOnly: Boolean = false): Task[Option[List[String]]] = {
-    logger.log(s"${AnsiColor.GREEN}SSDL&STDL脚本解析开始")
-    SXDLParseEngine.load().map { result =>
-      val success: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(true)
-      val fails: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(false)
-      if (fails.isDefined) {
-        Some("脚本内容存在问题，请确认：" +: handleParseFail(fails.get.flatMap(_.left.toSeq)).getOrElse(List.empty))
-      } else if (success.isDefined) {
-        val stepDefs = ListBuffer.empty[SSDLParseSuccessResult]
-        val taskDefs = ListBuffer.empty[STDLParseSuccessResult]
-        success.get.flatMap(_.toSeq).foreach {
-          case x: SSDLParseSuccessResult => stepDefs.addOne(x)
-          case x: STDLParseSuccessResult => taskDefs.addOne(x)
+    ZIO.logInfo("SSDL&STDL脚本解析开始") *>
+      SXDLParseEngine.load().map { result =>
+        val success: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(true)
+        val fails: Option[Seq[Either[SXDLParseFailResult, SXDLParseSuccessResult]]] = result.get(false)
+        if (fails.isDefined) {
+          Some("脚本内容存在问题，请确认：" +: handleParseFail(fails.get.flatMap(_.left.toSeq)).getOrElse(List.empty))
+        } else if (success.isDefined) {
+          val stepDefs = ListBuffer.empty[SSDLParseSuccessResult]
+          val taskDefs = ListBuffer.empty[STDLParseSuccessResult]
+          success.get.flatMap(_.toSeq).foreach {
+            case x: SSDLParseSuccessResult => stepDefs.addOne(x)
+            case x: STDLParseSuccessResult => taskDefs.addOne(x)
+          }
+          val stepSetupMsg = handleSSDLParseResult(stepDefs.toSeq, compileOnly).getOrElse(List.empty)
+          val taskSetupMsg = handleSTDLParseResult(taskDefs.toSeq).getOrElse(List.empty)
+          Some(stepSetupMsg ++ taskSetupMsg)
         }
-        val stepSetupMsg = handleSSDLParseResult(stepDefs.toSeq, compileOnly).getOrElse(List.empty)
-        val taskSetupMsg = handleSTDLParseResult(taskDefs.toSeq).getOrElse(List.empty)
-        Some(stepSetupMsg ++ taskSetupMsg)
+        else None
+      }.catchAll { e =>
+        ZIO.logErrorCause("解析引擎出现未知错误", Cause.fail(e)).as(
+          Some("解析引擎出现未知错误：" +: List(e.getMessage))
+        )
       }
-      else None
-    }.catchAll { e =>
-      ZIO.succeed {
-        logger.error(e)
-        Some("解析引擎出现未知错误：" +: List(e.getMessage))
-      }
-    }
   }
 
   /**
@@ -332,13 +327,13 @@ object JamLoader {
         val outFile = SystemConfig.sxdlPath / "ssdl.json"
         if (outFile.exists) outFile.delete()
         outFile.createFile().writeText(result)
-        logger.log(s"${AnsiColor.GREEN}${steps.size}条SSDL脚本已全部编译完毕并导出！")
+        JamContext.runZIO(ZIO.logInfo(s"${steps.size}条SSDL脚本已全部编译完毕并导出！"))
         // --compile 成功就停在这里。若返回 Bootloader，后面还会把机器人拉起来。
         sys.exit(0)
       }
 
       JamContext.stepPool.getAndSet(StepPool(steps.toMap))
-      logger.log(s"${AnsiColor.GREEN}${steps.size}条SSDL脚本已全部成功载入！")
+      JamContext.runZIO(ZIO.logInfo(s"${steps.size}条SSDL脚本已全部成功载入！"))
       Some(List(
         "SXDL Compile Success!\n0 Warning, 0 Error",
         s"""[SSDL解析器] 已载入：
@@ -363,7 +358,7 @@ object JamLoader {
       case STDLParseSuccessResult(_, _, Succ(id, InterpreterResult(cronExp, description), executable), chatInfo, name) =>
         val task = SimpleTask(id = id, name = name, cronExp = cronExp, chatInfo = chatInfo, executable = executable)
         if (!taskDefs.contains(task.name)) {
-          logger.debug(s"任务：${task.name}已被设置在：$description")
+          JamContext.runZIO(ZIO.logDebug(s"任务：${task.name}已被设置在：$description"))
           val taskDef = TaskDefinition(task.name, classOf[SimpleTask], isSingleton = true, simpleTaskInstance = Some(task))
           taskDefs += task.name -> taskDef
           instance += task

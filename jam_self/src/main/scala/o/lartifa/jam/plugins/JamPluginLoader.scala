@@ -1,7 +1,5 @@
 package o.lartifa.jam.plugins
 
-import cc.moecraft.logger.format.AnsiColor
-import cc.moecraft.logger.{HyLogger, LogLevel}
 import o.lartifa.jam.common.config.{JamConfig, JamPluginConfig}
 import o.lartifa.jam.common.util.{MasterUtil, TimeUtil}
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
@@ -17,7 +15,7 @@ import o.lartifa.jam.plugins.api.JamPluginInstaller
 import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
 import o.lartifa.jam.pool.JamContext
 import org.reflections.Reflections
-import zio.{Task, ZIO}
+import zio.{Cause, LogLevel, Task, ZIO}
 // sql.* 必须放最后：否则会把根包名 zio 盖成 zio.blocks.sql.zio
 import zio.blocks.sql.*
 
@@ -32,8 +30,6 @@ import scala.util.{Failure, Success, Try}
  * 2020/10/1 03:31
  */
 object JamPluginLoader {
-
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(JamPluginLoader.getClass)
 
   case class LoadedComponents
   (
@@ -72,21 +68,24 @@ object JamPluginLoader {
         val missingPlugins = installedPlugins.view.filterKeys(it => !installers.keySet.contains(it)).map {
           case (packageName, record) => s"名称：${record.name}，作者：${record.author}，包名：$packageName"
         }.mkString("\n")
-        if (missingPlugins.nonEmpty) {
-          logger.warning(s"以下插件丢失：$missingPlugins")
-          MasterUtil.notifyMaster(s"[警告⚠️] 以下插件丢失（他们已经无法找到并没有被正确卸载）：")
-          MasterUtil.notifyMaster(missingPlugins)
-        }
+        val warnMissing =
+          if (missingPlugins.nonEmpty) {
+            MasterUtil.notifyMaster(s"[警告⚠️] 以下插件丢失（他们已经无法找到并没有被正确卸载）：")
+            MasterUtil.notifyMaster(missingPlugins)
+            ZIO.logWarning(s"以下插件丢失：$missingPlugins")
+          } else ZIO.unit
 
-        for {
-          installResult <- autoInstallTask(installedPlugins.keySet)
-          _ <- autoUpgradeTask(installedPlugins)
-        } yield {
-          val needLoad: Set[String] = installedPlugins.values.groupBy(_.isEnabled).getOrElse(true, Nil).map(_.packageName).toSet ++ {
-            if (JamPluginConfig.autoEnablePlugins) installResult.getOrElse(true, Nil)
-            else Nil
-          }.toSet
-          this._loadedComponents = mountPlugins(installers.view.filterKeys(needLoad.contains).values)
+        warnMissing *> {
+          for {
+            installResult <- autoInstallTask(installedPlugins.keySet)
+            _ <- autoUpgradeTask(installedPlugins)
+          } yield {
+            val needLoad: Set[String] = installedPlugins.values.groupBy(_.isEnabled).getOrElse(true, Nil).map(_.packageName).toSet ++ {
+              if (JamPluginConfig.autoEnablePlugins) installResult.getOrElse(true, Nil)
+              else Nil
+            }.toSet
+            this._loadedComponents = mountPlugins(installers.view.filterKeys(needLoad.contains).values)
+          }
         }
       } else ZIO.unit
     }
@@ -123,7 +122,7 @@ object JamPluginLoader {
           val insertSuccess = needInsert.sizeIs == counts.sum
           if (!insertSuccess) {
             MasterUtil.notifyAndLog(s"插件安装数量与预期不符，这很可能是一个 bug，若${JamConfig.config.name}无法正常运作，请联系作者",
-              LogLevel.WARNING)
+              LogLevel.Warning)
           }
           installResult
         }
@@ -171,7 +170,7 @@ object JamPluginLoader {
    * @return 挂载组件对象
    */
   private def mountPlugins(installers: Iterable[JamPluginInstaller]): LoadedComponents = {
-    logger.log(s"${AnsiColor.YELLOW} 准备挂载已启用的插件：${installers.map(_.pluginName).mkString("，")}")
+    JamContext.runZIO(ZIO.logInfo(s"准备挂载已启用的插件：${installers.map(_.pluginName).mkString("，")}"))
     val bootTasks: ListBuffer[LifeCycleTask] = ListBuffer.empty
     val shutdownTasks: ListBuffer[LifeCycleTask] = ListBuffer.empty
     val preHandleTasks: ListBuffer[PreHandleTask] = ListBuffer.empty
@@ -195,7 +194,7 @@ object JamPluginLoader {
       parsers.get(Regex).foreach(regexModeCommandParsers ++= _)
       parsers.get(HighOrder).foreach(highOrderModeCommandParsers ++= _)
     }
-    logger.log(s"${AnsiColor.YELLOW} 插件挂载结束！")
+    JamContext.runZIO(ZIO.logInfo("插件挂载结束！"))
     LoadedComponents(
       bootTasks.result(), shutdownTasks.result(), preHandleTasks.result(), postHandleTasks.result(),
       containsModeCommandParsers.result(), regexModeCommandParsers.result(), highOrderModeCommandParsers.result(),
@@ -217,7 +216,7 @@ object JamPluginLoader {
     if (err.getMessage == "Scanner SubTypesScanner was not configured")
       Success(Map.empty[String, JamPluginInstaller])
     else {
-      logger.error("插件扫描器初始化失败", err)
+      JamContext.runZIO(ZIO.logErrorCause("插件扫描器初始化失败", Cause.fail(err)))
       Failure(err)
     }
   }).getOrElse(Map.empty)
@@ -230,21 +229,19 @@ object JamPluginLoader {
    * @param exec        异步上下文
    * @return 安装结果
    */
-  private def tryInstallPlugin(packageName: String, installer: JamPluginInstaller): Task[(String, Try[Unit])] = {
-    logger.log(s"正在安装插件：${installer.pluginName}，作者：${installer.author}，包名：$packageName")
-    installer.install().catchAll { err =>
-      MasterUtil.notifyAndLog(s"[${installer.pluginName}] 安装插件出错，正在自动尝试卸载...（包名为：$packageName）",
-        LogLevel.ERROR, Some(err))
-      installer.uninstall().catchAll { uninstallErr =>
-        MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件卸载失败，请删除该插件并可以尝试联系插件作者：${installer.author}，包名为：$packageName",
-          LogLevel.ERROR, Some(uninstallErr))
-        ZIO.succeed(Failure(uninstallErr): Try[Unit])
+  private def tryInstallPlugin(packageName: String, installer: JamPluginInstaller): Task[(String, Try[Unit])] =
+    ZIO.logInfo(s"正在安装插件：${installer.pluginName}，作者：${installer.author}，包名：$packageName") *>
+      installer.install().catchAll { err =>
+        MasterUtil.notifyAndLog(s"[${installer.pluginName}] 安装插件出错，正在自动尝试卸载...（包名为：$packageName）",
+          LogLevel.Error, Some(err))
+        installer.uninstall().catchAll { uninstallErr =>
+          MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件卸载失败，请删除该插件并可以尝试联系插件作者：${installer.author}，包名为：$packageName",
+            LogLevel.Error, Some(uninstallErr))
+          ZIO.succeed(Failure(uninstallErr): Try[Unit])
+        }
+      }.flatMap { it =>
+        ZIO.logInfo(s"插件${installer.pluginName}安装结束！").as(packageName -> it)
       }
-    }.map { it =>
-      logger.log(s"插件${installer.pluginName}安装结束！")
-      packageName -> it
-    }
-  }
 
   /**
    * 尝试升级插件
@@ -254,17 +251,15 @@ object JamPluginLoader {
    * @param installer   安装器
    * @return 安装结果
    */
-  private def tryUpgradePlugin(packageName: String, oldVersion: BigDecimal, installer: JamPluginInstaller): Task[(String, Try[JamPluginInstaller])] = {
-    logger.log(s"正在升级插件：${installer.pluginName}，版本：$oldVersion -> ${installer.version}，包名：$packageName")
-    installer.upgrade(oldVersion).catchAll { err =>
-      MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件升级失败，可以尝试联系插件作者：${installer.author}，包名为：$packageName",
-        LogLevel.ERROR, Some(err))
-      ZIO.succeed(Failure(err): Try[JamPluginInstaller])
-    }.map { it =>
-      logger.log(s"插件${installer.pluginName}升级结束！")
-      packageName -> it
-    }
-  }
+  private def tryUpgradePlugin(packageName: String, oldVersion: BigDecimal, installer: JamPluginInstaller): Task[(String, Try[JamPluginInstaller])] =
+    ZIO.logInfo(s"正在升级插件：${installer.pluginName}，版本：$oldVersion -> ${installer.version}，包名：$packageName") *>
+      installer.upgrade(oldVersion).catchAll { err =>
+        MasterUtil.notifyAndLog(s"[${installer.pluginName}] 插件升级失败，可以尝试联系插件作者：${installer.author}，包名为：$packageName",
+          LogLevel.Error, Some(err))
+        ZIO.succeed(Failure(err): Try[JamPluginInstaller])
+      }.flatMap { it =>
+        ZIO.logInfo(s"插件${installer.pluginName}升级结束！").as(packageName -> it)
+      }
 
   /**
    * 列出全部插件
@@ -319,17 +314,14 @@ object JamPluginLoader {
           sql"""UPDATE plugins SET is_enabled = $isEnabled WHERE id = $id""".update
         }.flatMap { result =>
           if (result != 1) {
-            logger.error("更新插件状态失败，请检查数据库连接！")
             chat.respond("更新插件状态失败，请检查数据库连接！")
-            ZIO.unit
+            ZIO.logError("更新插件状态失败，请检查数据库连接！")
           } else {
             chat.respond(s"插件已成功${if (isEnabled) "启用" else "禁用"}")
             if (reloadNow) {
               JamLoader.reload().catchAll { err =>
-                ZIO.succeed {
-                  logger.error(s"重新加载过程中出现错误！", err)
-                  chat.respond(s"重新加载过程中出现错误！请检查${JamConfig.config.name}的日志")
-                }
+                chat.respond(s"重新加载过程中出现错误！请检查${JamConfig.config.name}的日志")
+                ZIO.logErrorCause("重新加载过程中出现错误！", Cause.fail(err))
               }
             } else ZIO.unit
           }
@@ -352,15 +344,15 @@ object JamPluginLoader {
           uninstalled <- installer.uninstall()
           _ <- uninstalled match {
             case Failure(exception) =>
-              logger.error(s"未能成功卸载，请联系插件的作者：${installer.author}", exception)
-              ZIO.succeed(chat.respond(s"未能成功卸载，请联系插件的作者：${installer.author}"))
+              chat.respond(s"未能成功卸载，请联系插件的作者：${installer.author}")
+              ZIO.logErrorCause(s"未能成功卸载，请联系插件的作者：${installer.author}", Cause.fail(exception))
             case Success(_) =>
               BlocksSql.sharedTransactor.connect {
                 sql"""DELETE FROM plugins WHERE id = $id""".update
               }.flatMap { result =>
                 if (result != 1) {
-                  logger.error("插件记录删除失败，请检查数据库连接！")
-                  ZIO.succeed(chat.respond("插件记录删除失败，请检查数据库连接！"))
+                  chat.respond("插件记录删除失败，请检查数据库连接！")
+                  ZIO.logError("插件记录删除失败，请检查数据库连接！")
                 } else {
                   ZIO.succeed(chat.respond("插件卸载成功！"))
                 }

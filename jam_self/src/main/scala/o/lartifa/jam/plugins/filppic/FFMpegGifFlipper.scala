@@ -1,10 +1,10 @@
 package o.lartifa.jam.plugins.filppic
 
 import better.files.*
-import cc.moecraft.logger.HyLogger
 import com.github.kokorin.jaffree.ffmpeg.{FFmpeg, UrlInput, UrlOutput}
 import o.lartifa.jam.common.config.SystemConfig
 import o.lartifa.jam.pool.JamContext
+import zio.{Cause, ZIO}
 
 import java.nio.file.Path
 import scala.util.{Failure, Try}
@@ -15,7 +15,6 @@ import scala.util.{Failure, Try}
  * 2021/5/9 20:27
  */
 object FFMpegGifFlipper {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(FFMpegGifFlipper.getClass)
   private val tmp: File = (File(SystemConfig.tempDir) / "flip_pic_cache").createDirectoryIfNotExists()
 
   /**
@@ -40,7 +39,7 @@ object FFMpegGifFlipper {
       case Right(source) => flipImgViaFFMpeg(source)
     }
   }.recoverWith { err =>
-    logger.error(s"FFMpeg 处理图片失败", err)
+    JamContext.runZIO(ZIO.logErrorCause("FFMpeg 处理图片失败", Cause.fail(err)))
     Failure(err)
   }.toOption
 

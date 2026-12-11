@@ -1,6 +1,5 @@
 package o.lartifa.jam.plugins.picbot
 
-import cc.moecraft.logger.HyLogger
 import cn.hutool.core.text.CharSequenceUtil
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.config.PluginConfig
@@ -8,10 +7,9 @@ import o.lartifa.jam.common.util.{MasterUtil, TimedHttp}
 import o.lartifa.jam.database.BlocksSql
 import o.lartifa.jam.model.tasks.JamCronTask
 import o.lartifa.jam.plugins.picbot.APIResponse.*
-import o.lartifa.jam.plugins.picbot.FetchPictureTask.logger
 import o.lartifa.jam.pool.JamContext
 import org.json4s.jackson.Serialization.read
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 import zio.blocks.sql.*
 
 import java.util.Base64
@@ -43,18 +41,13 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
       _ <- ZIO.succeed(MasterUtil.notifyMaster("图片更新任务开始"))
       counts <- ZIO.foreachPar((1 to 10).toList) { _ =>
         doDownload.catchAll { e =>
-          ZIO.succeed {
-            logger.error("API调用出现未知错误", e)
-            0
-          }
+          ZIO.logErrorCause("API调用出现未知错误", Cause.fail(e)).as(0)
         }
       }.withParallelism(3)
-      _ <- ZIO.succeed {
-        counts.foreach(count => logger.log(s"已添加：${count}张图片"))
-        val result = counts.sum
-        logger.log(s"已添加：${result}张图片")
-        MasterUtil.notifyMaster(s"图片更新任务结束，已添加：${result}张图片")
-      }
+      _ <- ZIO.foreachDiscard(counts)(count => ZIO.logInfo(s"已添加：${count}张图片"))
+      result = counts.sum
+      _ <- ZIO.logInfo(s"已添加：${result}张图片")
+      _ <- ZIO.succeed(MasterUtil.notifyMaster(s"图片更新任务结束，已添加：${result}张图片"))
     } yield ()
 
   /**
@@ -68,26 +61,17 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
       (rawResponse.statusCode, rawResponse.text())
     }.flatMap {
       case (429, _) =>
-        ZIO.succeed {
-          logger.warning("API请求次数已达上限")
-          0
-        }
+        ZIO.logWarning("API请求次数已达上限").as(0)
       case (200, body) =>
         val resp = read[Response](body)
         if (CharSequenceUtil.isNotBlank(resp.error)) {
-          ZIO.succeed {
-            logger.warning("本次API调用失败，错误：{}", resp.error)
-            0
-          }
+          ZIO.logWarning(s"本次API调用失败，错误：${resp.error}").as(0)
         } else {
           val dataList = resp.data.filter(_.urls.contains("original"))
           ZIO.foreachPar(dataList)(upsertPicture).map(_.sum)
         }
       case (code, body) =>
-        ZIO.succeed {
-          logger.warning("本次API调用失败，错误码：{}，响应：{}", code, body)
-          0
-        }
+        ZIO.logWarning(s"本次API调用失败，错误码：$code，响应：$body").as(0)
     }
 
   /**
@@ -136,17 +120,17 @@ class FetchPictureTask(name: String) extends JamCronTask(name) {
    */
   @tailrec
   private def downloadPicture(url: String, retry: Int = 0): Option[String] = {
-    logger.debug(s"开始下载图片：$url")
+    JamContext.runZIO(ZIO.logDebug(s"开始下载图片：$url"))
     if (retry > 3) {
-      logger.warning(s"图片下载失败且尝试次数过多，地址：$url")
+      JamContext.runZIO(ZIO.logWarning(s"图片下载失败且尝试次数过多，地址：$url"))
       None
     } else Try(TimedHttp.get(url).bytes pipe encoder.encodeToString) match {
-      case Failure(_) => logger.debug(s"图片下载失败，正在重试：$url"); downloadPicture(url, retry + 1)
-      case Success(value) => logger.debug(s"图片下载完成：$url"); Some(value)
+      case Failure(_) =>
+        JamContext.runZIO(ZIO.logDebug(s"图片下载失败，正在重试：$url"))
+        downloadPicture(url, retry + 1)
+      case Success(value) =>
+        JamContext.runZIO(ZIO.logDebug(s"图片下载完成：$url"))
+        Some(value)
     }
   }
-}
-
-object FetchPictureTask {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(FetchPictureTask.getClass)
 }
