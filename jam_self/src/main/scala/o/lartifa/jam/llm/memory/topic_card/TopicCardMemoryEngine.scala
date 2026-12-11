@@ -204,7 +204,7 @@ final class TopicCardMemoryEngine(
         socialPool
           .getProfile(event.senderId)
           .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)).getOrElse(fallbackWho))
-          .catchAll(_ => ZIO.succeed(fallbackWho))
+          .orLogDefault("旁听读取说话人首选称呼失败", fallbackWho)
     whoEffect.flatMap { who =>
       val line = IncomingLine(
         messageId = event.messageId,

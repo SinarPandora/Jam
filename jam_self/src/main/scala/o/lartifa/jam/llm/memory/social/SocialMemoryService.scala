@@ -98,7 +98,7 @@ class SocialMemoryService(
     else {
       pool
         .getProfile(line.senderId)
-        .catchAll(_ => ZIO.succeed(None))
+        .orLogDefault("社交快车道读取人物档案失败", None)
         .flatMap { knownProfile =>
           val prompt = SocialReflector.buildFastPrompt(line, knownProfile)
           chatClient
