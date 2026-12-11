@@ -172,8 +172,40 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     )
     shown shouldBe "[引用]花匠：[图片#1（花匠发的）]\n[表情][图片#2（葱葱发的）] 看看"
     slots shouldBe List(
-      ChatCurrentImages.PhotoSlot(1, "花匠", Some("https://x/a.jpg"), None, 88L, -1L, isCurrent = false, isQuoted = true),
+      ChatCurrentImages.PhotoSlot(
+        1,
+        "花匠",
+        Some("https://x/a.jpg"),
+        None,
+        88L,
+        -1L,
+        isCurrent = false,
+        isQuoted = true,
+        isCurrentQuote = true,
+      ),
       ChatCurrentImages.PhotoSlot(2, "葱葱", Some("https://x/c.jpg"), None, 88L, 2002L, isCurrent = true, isQuoted = false),
+    )
+
+    val (_, histSlots) = ChatCurrentImages.redactExpandedAttributed(
+      message = "[引用]马雅茹：[CQ:image,file=h.jpg,sub_type=0,url=https://x/h.jpg]\n同感",
+      speaker = "暗黑大局",
+      startIndex = 1,
+      messageId = 77L,
+      senderId = 1001L,
+      isCurrent = false,
+    )
+    histSlots shouldBe List(
+      ChatCurrentImages.PhotoSlot(
+        1,
+        "马雅茹",
+        Some("https://x/h.jpg"),
+        None,
+        77L,
+        -1L,
+        isCurrent = false,
+        isQuoted = true,
+        isCurrentQuote = false,
+      ),
     )
   }
 

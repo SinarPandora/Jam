@@ -33,6 +33,7 @@ object ChatCurrentImages {
     senderId: Long = 0L,
     isCurrent: Boolean = false,
     isQuoted: Boolean = false,
+    isCurrentQuote: Boolean = false,
   )
 
   /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None；speaker 为空表示无归属。 */
@@ -276,6 +277,7 @@ object ChatCurrentImages {
               senderId = -1L,
               isCurrent = false,
               isQuoted = true,
+              isCurrentQuote = isCurrent,
             )
             (s"[引用]$qWho：$redactedBody", bodySlots)
           case _ =>
@@ -311,6 +313,7 @@ object ChatCurrentImages {
     senderId: Long = 0L,
     isCurrent: Boolean = false,
     isQuoted: Boolean = false,
+    isCurrentQuote: Boolean = false,
   ): (String, List[PhotoSlot]) = {
     val who = Option(speaker).map(_.trim).getOrElse("")
     if (message == null || message.isEmpty) ("", Nil)
@@ -343,6 +346,7 @@ object ChatCurrentImages {
                 senderId = senderId,
                 isCurrent = isCurrent,
                 isQuoted = isQuoted,
+                isCurrentQuote = isCurrentQuote,
               )
             }
             cursor = tag.end

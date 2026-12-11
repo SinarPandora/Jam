@@ -178,6 +178,7 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
 
   it should "forbid naming an image sender without dialogue or attribution evidence" in {
     ChatPromptBuilder.DefaultRules should include("没在对话行或附图归属里看到某人发出该图/该梗，就不要说是谁发的")
+    ChatPromptBuilder.DefaultRules should include("动作对准引起这件事的人或对方指明的对象")
   }
 
   "ChatFallbackService.senderNameResolver" should "prefer preferred_name over history sender_name" in {

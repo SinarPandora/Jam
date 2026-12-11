@@ -241,7 +241,7 @@ object ReplyJudge {
         val speaker = ChatPromptBuilder.speakerOf(event, event.selfId, preferred.getOrElse(event.senderId, ""))
         val user = buildUser(lines, shownCurrent, lull, combinedHint, speaker = speaker)
         client
-          .completeAs("judge", system, user, maxTokensOverride = Some(32), webSearch = false)
+          .completeAs("judge", system, user, maxTokensOverride = Some(64), webSearch = false)
           .flatMap { raw =>
             val parsed = parseDetailed(raw)
             val verdict = parsed.map(_._2).getOrElse(Verdict.Skip)

@@ -314,6 +314,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     capturedMultiUser.get() should not include "大菜狗"
 
     val capturedSingleUser = new java.util.concurrent.atomic.AtomicReference[String]("")
+    val capturedSingleMaxTokens = new java.util.concurrent.atomic.AtomicReference[Option[Int]](None)
     val singleClient = new OpenAiChatClient(() => dummyCfg) {
       override def complete(
         system: String,
@@ -326,6 +327,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
         deepThink: Boolean,
       ): Task[String] = {
         capturedSingleUser.set(user)
+        capturedSingleMaxTokens.set(maxTokensOverride)
         ZIO.succeed("对杯子 | 不回")
       }
     }
@@ -341,6 +343,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
       )
     }
     singleRes shouldBe Verdict.Skip
+    capturedSingleMaxTokens.get() shouldBe Some(64)
     capturedSingleUser.get() should include("杯子：或者直接屏蔽那个群")
     capturedSingleUser.get() should include("喵君：群号有吗")
     capturedSingleUser.get() should not include "大菜狗"

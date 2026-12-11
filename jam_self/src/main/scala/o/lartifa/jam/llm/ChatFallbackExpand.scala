@@ -76,9 +76,11 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
             id =>
               foundById.get(id).flatten.map { record =>
                 val who =
-                  nameOf(record.senderId)
-                    .orElse(Option(record.senderName).map(_.trim).filter(_.nonEmpty))
-                    .getOrElse(s"用户${record.senderId}")
+                  if (event.selfId > 0L && record.senderId == event.selfId) "你"
+                  else
+                    nameOf(record.senderId)
+                      .orElse(Option(record.senderName).map(_.trim).filter(_.nonEmpty))
+                      .getOrElse(s"用户${record.senderId}")
                 ReplyExpand.formatQuote(who, Option(record.message).getOrElse(""))
               },
             nameOf,
@@ -134,8 +136,7 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
                 id =>
                   lookup.get(id).map { q =>
                     val who =
-                      if (selfId > 0L && q.senderId == selfId)
-                        nameOf(selfId).getOrElse("你")
+                      if (selfId > 0L && q.senderId == selfId) "你"
                       else
                         nameOf(q.senderId)
                           .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
