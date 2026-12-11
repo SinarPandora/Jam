@@ -291,7 +291,8 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
     withEngine(
       ZIO.succeed("[]"),
       now,
-      topic = quietTopic().copy(recallTopK = 1, minSemanticScore = 0.32),
+      // deepRecallMinScore=0：关掉远景穿透，只验近景 rerank（旧卡 sim 更高但会被新鲜度压下去）
+      topic = quietTopic().copy(recallTopK = 1, minSemanticScore = 0.32, deepRecallMinScore = 0.0),
       embeddingModel = "bge-m3",
       embedderOverride = Some(stubEmbedder),
       poolFactory = fakePoolFactory,

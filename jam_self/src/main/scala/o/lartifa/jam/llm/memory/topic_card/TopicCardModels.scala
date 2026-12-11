@@ -27,6 +27,13 @@ final case class TopicCardSettings(
    * 上一句人类消息也超此时长则整段近窗清空。0 = 关闭。回顾路径不受影响。
    */
   nearIdleHours: Int = 24,
+  /**
+   * 高相关旧话题卡穿透近景闲置硬切的最低语义相似度。
+   * ≤0 或 ≥1 时关闭穿透。
+   */
+  deepRecallMinScore: Double = 0.52,
+  /** 穿透通道最多带回的历史话题卡张数。 */
+  deepRecallMaxCards: Int = 2,
   maxPromptChars: Int = 800,
   recapMaxPromptChars: Int = 1800,
   recapMaxCards: Int = 12,

@@ -57,7 +57,20 @@ private[social] trait SocialMemorySeat {
         nameIds = (seatIds ++ historySpeakerIds ++ Option(selfId).filter(_ > 0)).distinct
         profiles <- pool.getProfiles(nameIds)
         suppressByQQ <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
-        facts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
+        allFacts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
+        queryTexts =
+          Option(currentText).toList ++ history.take(2).map(r => Option(r.message).getOrElse(""))
+        coldByQQ =
+          allFacts.map { case (qq, list) =>
+            qq -> list.filter(f => SocialKinds.isCold(f.memoryTier))
+          }
+        wokenCold = SocialColdMatcher.matchColdFacts(coldByQQ, queryTexts, s.coldWakeupMaxPerPerson)
+        facts =
+          allFacts.map { case (qq, list) =>
+            val hot = list.filter(f => SocialKinds.isHot(f.memoryTier))
+            val woken = wokenCold.getOrElse(qq, Nil)
+            qq -> (hot ++ woken)
+          }
         relations <-
           pool.listRelationsAmong(
             resolved.speakerId :: resolved.relatedIds,
@@ -184,6 +197,19 @@ private[social] trait SocialMemorySeat {
           rosterHint = rosterHint,
         )
         body = SocialPromptFormatter.format(seat, s)
+        renderedColdIds =
+          wokenCold.values.flatten
+            .filter(f => body.contains(f.content.trim))
+            .map(_.id)
+            .toList
+        _ <-
+          if (renderedColdIds.isEmpty) ZIO.unit
+          else
+            pool
+              .reinforceColdFacts(renderedColdIds, s)
+              .catchAll(err => ZIO.logDebug(s"冷档案强化失败：${err.getMessage}"))
+              .forkDaemon
+              .unit
       } yield SocialSeatPrompt(
         body = Option(body).map(_.trim).filter(_.nonEmpty),
         preferredNamesByQQ = preferredNames,

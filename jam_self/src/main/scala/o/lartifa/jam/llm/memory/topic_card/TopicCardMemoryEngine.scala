@@ -325,7 +325,7 @@ final class TopicCardMemoryEngine(
     val cleanedRecent = recentLines.map(TopicCardBuffer.cleanForMemory).filter(_.nonEmpty).takeRight(3)
     val cleanedCurrent = TopicCardBuffer.cleanForMemory(currentText)
     val queryText = (cleanedRecent :+ cleanedCurrent).filter(_.nonEmpty).mkString("\n").take(800)
-    def bitsFromCards(cards: Seq[ChatTopicCardRecord]): MemoryPromptBits = {
+    def nearBits(cards: Seq[ChatTopicCardRecord]): Seq[ChatTopicCardRecord] = {
       val clustered = TopicCardRanker.keepFreshestCluster(cards, s.freshestClusterSlackMinutes)
       if (clustered.size < cards.size)
         JamContext.runZIO(
@@ -340,15 +340,24 @@ final class TopicCardMemoryEngine(
             s"topic_card 近景闲置硬切：${clustered.size}→${kept.size}（near_idle_hours=${s.nearIdleHours}）",
           ),
         )
+      kept
+    }
+
+    def bitsFromCards(
+      near: Seq[ChatTopicCardRecord],
+      deep: Seq[ChatTopicCardRecord] = Nil,
+    ): MemoryPromptBits = {
+      val nearIds = near.map(_.id).toSet
+      val merged = near ++ deep.filterNot(c => nearIds.contains(c.id))
       MemoryPromptBits(
-        eventMemory = TopicCardRanker.formatCardsForPrompt(kept, now, s.maxPromptChars),
+        eventMemory = TopicCardRanker.formatCardsForPrompt(merged, now, s.maxPromptChars),
       )
     }
 
     val fallbackLatest =
       pool
         .listLatest(chat, s.recallTopK)
-        .map(bitsFromCards)
+        .map(cards => bitsFromCards(nearBits(cards)))
         .catchAll { err =>
           ZIO.logDebug(s"topic_card 取最近卡片失败：${err.getMessage}").as(MemoryPromptBits())
         }
@@ -362,7 +371,10 @@ final class TopicCardMemoryEngine(
           if (emb.isEmpty) fallbackLatest
           else {
             val lit = PgVectorLiteral.fromFloats(emb)
-            val maxDistance = 1.0 - s.minSemanticScore
+            val deepFloor =
+              if (s.deepRecallMinScore > 0.0 && s.deepRecallMinScore < 1.0) s.deepRecallMinScore
+              else s.minSemanticScore
+            val maxDistance = 1.0 - math.min(s.minSemanticScore, deepFloor)
             pool
               .recallByVector(chat, lit, math.max(1, s.recallTopK) * 3, maxDistance)
               .map { hits =>
@@ -385,7 +397,10 @@ final class TopicCardMemoryEngine(
                   (card, sim)
                 }
                 val ranked = TopicCardRanker.rank(candidates, now, s).map(_.card)
-                bitsFromCards(ranked)
+                val near = nearBits(ranked)
+                val deep =
+                  TopicCardDeepRecall.select(candidates, near, s.deepRecallMinScore, s.deepRecallMaxCards)
+                bitsFromCards(near, deep)
               }
           }
         }

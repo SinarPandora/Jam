@@ -136,5 +136,6 @@ class SocialFactConsolidatorSpec extends AnyFlatSpec with Matchers {
     val prompt = SocialFactConsolidator.buildGlobalPrompt(List(older, newer), Nil)
     prompt.user.indexOf("最近搬来成都") should be < prompt.user.indexOf("以前住大连")
     prompt.system should include("互相矛盾")
+    prompt.system should include("必须保留人名、宠物名")
   }
 }

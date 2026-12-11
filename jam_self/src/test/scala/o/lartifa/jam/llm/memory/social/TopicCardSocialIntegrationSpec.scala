@@ -1,7 +1,6 @@
 package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.testing.TestSupport
-
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
@@ -179,7 +178,8 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
             |  last_confirmed_at TIMESTAMP NOT NULL,
             |  updated_at TIMESTAMP NOT NULL,
             |  scope VARCHAR(16) DEFAULT 'global' NOT NULL,
-            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL
+            |  source_chat VARCHAR(64) DEFAULT '' NOT NULL,
+            |  memory_tier VARCHAR(16) DEFAULT 'hot' NOT NULL, confirm_count INT DEFAULT 1 NOT NULL
             |)""".stripMargin,
         )
         st.execute(

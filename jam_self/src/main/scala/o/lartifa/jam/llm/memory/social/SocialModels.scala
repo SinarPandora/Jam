@@ -35,6 +35,10 @@ final case class SocialSettings(
   maxFactsPerBucket: Int = 10,
   /** 每人最多保留的外号数量（含首选称呼） */
   maxAliasesPerPerson: Int = 8,
+  /** 开口前每人最多唤醒的冷档案条数 */
+  coldWakeupMaxPerPerson: Int = 2,
+  /** 冷档案被连续唤醒达到此次数后升回热层 */
+  reheatConfirmThreshold: Int = 2,
 )
 
 sealed trait FamiliarityTier
@@ -160,6 +164,8 @@ object SocialKinds {
   val PendingStatusExpired: String = "expired"
   val ScopeGlobal: String = "global"
   val ScopeChat: String = "chat"
+  val TierHot: String = "hot"
+  val TierCold: String = "cold"
 
   def normalizeKind(raw: String): String =
     Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
@@ -179,6 +185,16 @@ object SocialKinds {
       case ScopeGlobal | "全局" | "跨群" => ScopeGlobal
       case _                             => ScopeChat
     }
+
+  def normalizeTier(raw: String): String =
+    Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
+      case TierCold | "冷" | "冷档案" => TierCold
+      case _                          => TierHot
+    }
+
+  def isHot(tier: String): Boolean = normalizeTier(tier) == TierHot
+
+  def isCold(tier: String): Boolean = normalizeTier(tier) == TierCold
 
   def scopeLabel(scope: String): String =
     if (normalizeScope(scope) == ScopeGlobal) "全局" else "仅本群"

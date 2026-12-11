@@ -115,4 +115,10 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     )
     prompt.user should include("已知印象：最近处于失业状态")
   }
+
+  "SocialReflector.DefaultSystem" should "要求保留宠物与人名等专名" in {
+    SocialReflector.DefaultSystem should include("必须保留具体名字")
+    SocialReflector.DefaultSystem should include("mushroom")
+    SocialReflector.DefaultSystem should include("禁止抽干成")
+  }
 }
