@@ -151,6 +151,31 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
   }
 
   /**
+   * 群聊在 `since` 之后（含）发过真人消息的发送者 QQ 集合。
+   * 排除占位行（post_type = placeholder / message_id <= 0）与机器人自身发言（sender_id = self_id）。
+   */
+  def recentGroupHumanSpeakers(groupId: Long, since: LocalDateTime): Task[Set[Long]] =
+    if (groupId <= 0L) ZIO.succeed(Set.empty)
+    else {
+      val groupType = MessageType.GROUP
+      val msgPost = "message"
+      transactor
+        .connect {
+          sql"""
+            SELECT DISTINCT sender_id FROM message_records
+            WHERE message_type = $groupType
+              AND group_id = $groupId
+              AND post_type = $msgPost
+              AND message_id > 0
+              AND sender_id > 0
+              AND sender_id <> self_id
+              AND timestamp >= $since
+          """.query[Long]
+        }
+        .map(_.toSet)
+    }
+
+  /**
    * 取某人在本会话里最近一次非空群名片/昵称（`@` 展开用人名时用）。
    */
   def findLatestSenderName(chatInfo: ChatInfo, senderId: Long): Task[Option[String]] = {
