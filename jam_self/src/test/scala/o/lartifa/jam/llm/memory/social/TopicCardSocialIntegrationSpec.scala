@@ -1061,11 +1061,15 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with Befo
           }
         }
       }
+      // 必须与上面写入事实的 now 对齐；否则墙钟一过印象闲置天数，夜间整理会先清掉素材再压缩
+      val fixedNowMs =
+        now.atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli
       val svc = new SocialMemoryService(
         pool = socialPool,
         topicPool = new ChatTopicCardPool(null),
         chatClient = stubClient,
         cfg = () => cfg,
+        nowMs = () => fixedNowMs,
       )
 
       TestSupport.runZio(svc.runNightlyMaintenance())
