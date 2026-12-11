@@ -142,10 +142,15 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
       hasVision = images.nonEmpty
       deepCharCap = if (deepThink || hasVision || searchOn) c.maxCharsRich else c.maxChars
       deepCharBudget = bits.recapMaxChars.map(n => math.max(deepCharCap, n)).getOrElse(deepCharCap)
+      allowSkip = event.isInstanceOf[GroupMessage]
+      skippableLineIds =
+        if (allowSkip) approved.filterNot(_.line.mentionsOrQuotesBot).map(_.line.id.toUpperCase).toSet
+        else Set.empty[String]
       multiInstruction = ChatPromptBuilder.buildApprovedLinesInstruction(
         approved,
         lightMaxChars = c.lightReplyMaxChars,
         deepMaxChars = deepCharBudget,
+        allowSkip = allowSkip,
       )
       prompt = ChatPromptBuilder.build(
         persona = c.persona,
@@ -214,8 +219,15 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
         nonPhotoSpeakers = nonPhotoSpeakers,
       )
       parsedLines = ReplyBubbles.parseMultiLineOutput(reply, approved)
+      (skippedParsed, keptParsed) = parsedLines.partition { case (item, rawText) =>
+        skippableLineIds.contains(item.line.id.toUpperCase) && ReplySkipGuard.isSkipResponse(rawText)
+      }
+      _ <-
+        if (skippedParsed.nonEmpty)
+          ZIO.logInfo(s"多线生成主动跳过（非对Bot）：${skippedParsed.map(_._1.line.id).mkString("、")}")
+        else ZIO.unit
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
-      rawBubbles = parsedLines.flatMap { case (item, rawText) =>
+      rawBubbles = keptParsed.flatMap { case (item, rawText) =>
         val lineParts = (item.action match {
           case LineAction.Light =>
             ChatFallbackService.formatPlainReply(
