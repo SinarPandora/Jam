@@ -82,9 +82,9 @@ object OneBotInbound {
                   case Some(meta) =>
                     SystemEventListener.handleMetaEvent(meta)
                   case None =>
-                    JamContext.loggerFactory.get()
-                      .getLogger(OneBotInbound.getClass)
-                      .debug(s"忽略未识别入站事件：${data.take(120)}")
+                    JamContext.runZIO(
+                      ZIO.logDebug(s"忽略未识别入站事件：${data.take(120)}"),
+                    )
                 }
             }
         }

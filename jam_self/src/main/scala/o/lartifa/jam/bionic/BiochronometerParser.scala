@@ -1,7 +1,5 @@
 package o.lartifa.jam.bionic
 
-import cc.moecraft.logger.HyLogger
-import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.config.JamConfig.Biochronometer
 import o.lartifa.jam.common.exception.ParseFailException
@@ -10,6 +8,7 @@ import o.lartifa.jam.engine.proto.Parser
 import o.lartifa.jam.llm.memory.NoonMemorySettings
 import o.lartifa.jam.model.tasks.{ChangeRespFrequency, GoASleep}
 import o.lartifa.jam.pool.JamContext
+import zio.ZIO
 
 import java.time.LocalTime
 import scala.util.{Failure, Try}
@@ -22,7 +21,6 @@ import scala.util.{Failure, Try}
  */
 object BiochronometerParser extends Parser {
   private def config: Biochronometer = JamConfig.config.biochronometer
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(BiochronometerParser.getClass)
 
   /**
    * 解析
@@ -57,21 +55,21 @@ object BiochronometerParser extends Parser {
   private def parseNoonMemory(sleepHour: Int): Unit = {
     val noon = NoonMemorySettings.load()
     if (!noon.enabled) {
-      logger.log(s"${AnsiColor.YELLOW}中午记忆整理已关闭")
+      JamContext.runZIO(ZIO.logInfo("中午记忆整理已关闭"))
       return
     }
     if (sleepHour >= 0 && noon.hour == sleepHour) {
-      logger.warning(
+      JamContext.runZIO(ZIO.logWarning(
         s"中午记忆整理小时 ${noon.hour} 与就寝时间相同，已跳过注册；请改 llm_chat.memory.noon.hour",
-      )
+      ))
       return
     }
     JamContext.cronTaskPool.get().getActiveTasks("记忆整理").left
       .getOrElse(throw ParseFailException("记忆整理任务尚未初始化"))
       .setUp(s"0 0 ${noon.hour} * * ? ")
-    logger.log(
-      s"${AnsiColor.GREEN}中午记忆整理设置为每日${noon.hour}时（近窗 ${noon.windowHours} 小时）",
-    )
+    JamContext.runZIO(ZIO.logInfo(
+      s"中午记忆整理设置为每日${noon.hour}时（近窗 ${noon.windowHours} 小时）",
+    ))
   }
 
   /**
@@ -83,7 +81,7 @@ object BiochronometerParser extends Parser {
     JamContext.cronTaskPool.get().getActiveTasks("起床").left
       .getOrElse(throw ParseFailException("起床任务尚未初始化"))
       .setUp(s"0 0 $wakeUpTime * * ? ")
-    logger.log(s"${AnsiColor.GREEN}起床时间设置为每日${wakeUpTime}时")
+    JamContext.runZIO(ZIO.logInfo(s"起床时间设置为每日${wakeUpTime}时"))
     wakeUpTime
   }
 
@@ -96,7 +94,7 @@ object BiochronometerParser extends Parser {
     JamContext.cronTaskPool.get().getActiveTasks("睡眠").left
       .getOrElse(throw ParseFailException("睡眠任务尚未初始化"))
       .setUp(s"0 0 $goASleepTime * * ? ")
-    logger.log(s"${AnsiColor.GREEN}睡眠时间设置为每日${goASleepTime}时")
+    JamContext.runZIO(ZIO.logInfo(s"睡眠时间设置为每日${goASleepTime}时"))
     goASleepTime
   }
 
@@ -107,7 +105,11 @@ object BiochronometerParser extends Parser {
     val activeTimes = config.activeTimes
     need(activeTimes.lengthIs > 0, "'活跃时间模式'设置有误，如需设置为不使用，请填写为 [\"None\"]（包括所有符号）")
     if (activeTimes.lengthIs == 1 && activeTimes.head == "None") return
-    activeTimes.foreach(pair => logger.log(s"${AnsiColor.GREEN}活跃时间段添加：${parseActiveTime(pair).recover(throw _).get}时"))
+    activeTimes.foreach { pair =>
+      JamContext.runZIO(ZIO.logInfo(
+        s"活跃时间段添加：${parseActiveTime(pair).recover(throw _).get}时",
+      ))
+    }
   }
 
   /**

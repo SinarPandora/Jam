@@ -1,6 +1,5 @@
 package o.lartifa.jam.cool.qq.listener
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.PluginConfig
 import o.lartifa.jam.common.util.{MasterUtil, TriBoolValue}
 import o.lartifa.jam.cool.qq.listener.BanList.isAllowed
@@ -24,8 +23,6 @@ import scala.annotation.tailrec
  * 2020/9/18 18:39
  */
 object QMessageListener {
-
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QMessageListener.getClass)
 
   private val messageRecorder: MessagePool = JamContext.messagePool
   private var preHandleTasks: List[PreHandleTask] = PreHandleTaskInitializer.tasks

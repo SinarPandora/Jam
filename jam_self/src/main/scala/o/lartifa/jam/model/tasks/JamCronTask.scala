@@ -1,13 +1,12 @@
 package o.lartifa.jam.model.tasks
 
-import cc.moecraft.logger.LogLevel
 import cn.hutool.core.date.StopWatch
 import cn.hutool.core.lang.UUID
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.JamContext
-import zio.{Clock, Duration, Fiber, Task, UIO, ZIO}
+import zio.{Clock, Duration, Fiber, LogLevel, Task, UIO, ZIO}
 
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -47,14 +46,14 @@ abstract class JamCronTask(val name: String, val chatInfo: ChatInfo = ChatInfo.N
             if (cause.isInterrupted) {
               MasterUtil.notifyAndLog(
                 s"%s，任务执行被打断：定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id",
-                LogLevel.ERROR,
+                LogLevel.Error,
                 err,
               )
             } else {
               val msg = err.map(_.getMessage).getOrElse(cause.prettyPrint)
               MasterUtil.notifyAndLog(
                 s"任务执行出错：错误信息：$msg，定时任务名称：$name，聊天信息：$chatInfo，唯一 ID：$id",
-                LogLevel.ERROR,
+                LogLevel.Error,
                 err,
               )
             }

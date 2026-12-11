@@ -1,9 +1,9 @@
 package o.lartifa.jam.common.util
 
-import cc.moecraft.logger.{HyLogger, LogLevel}
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.onebot.protocol.api.BotApi
 import o.lartifa.jam.pool.JamContext
+import zio.{Cause, LogLevel, ZIO}
 
 /**
  * 监护人工具
@@ -12,7 +12,6 @@ import o.lartifa.jam.pool.JamContext
  * 2020/1/23 14:31
  */
 object MasterUtil {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(MasterUtil.getClass)
   protected lazy val httpApi: BotApi = JamContext.apiClient
 
   /**
@@ -35,16 +34,11 @@ object MasterUtil {
    * @param logLevel log 等级
    * @param error    错误内容
    */
-  def notifyAndLog(message: String, logLevel: LogLevel = LogLevel.LOG, error: Option[Throwable] = None): Unit = {
+  def notifyAndLog(message: String, logLevel: LogLevel = LogLevel.Info, error: Option[Throwable] = None): Unit = {
     JamConfig.config.forMaster.masterList.foreach(qid =>
       httpApi.sendPrivateMsg(qid, message.format(JamConfig.config.forMaster.name))
     )
-    if (logLevel == LogLevel.ERROR) {
-      error match {
-        case Some(e) => logger.error(message, e)
-        case None => logger.error(message)
-      }
-    } else logger.log(logLevel, message)
+    JamContext.runZIO(logEffect(message, logLevel, error))
   }
 
   /**
@@ -57,6 +51,14 @@ object MasterUtil {
     JamConfig.config.forMaster.masterList.foreach(qid =>
       httpApi.sendPrivateMsg(qid, message.format(JamConfig.config.forMaster.name))
     )
-    logger.error(message, e)
+    JamContext.runZIO(ZIO.logErrorCause(message, Cause.fail(e)))
   }
+
+  private def logEffect(message: String, logLevel: LogLevel, error: Option[Throwable]): ZIO[Any, Nothing, Unit] =
+    (logLevel, error) match {
+      case (LogLevel.Error, Some(e)) => ZIO.logErrorCause(message, Cause.fail(e))
+      case (LogLevel.Error, None)    => ZIO.logError(message)
+      case (LogLevel.Warning, _)     => ZIO.logWarning(message)
+      case _                         => ZIO.logInfo(message)
+    }
 }
