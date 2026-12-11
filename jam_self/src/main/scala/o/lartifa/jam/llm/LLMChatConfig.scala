@@ -7,7 +7,7 @@ import o.lartifa.jam.common.util.BetterConfig.*
 import o.lartifa.jam.llm.gate.{GateSettings, NameShutMuteLogic}
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.llm.memory.preference.PreferenceSettings
-import o.lartifa.jam.llm.memory.social.SocialSettings
+import o.lartifa.jam.llm.memory.social.{SocialSettings, SocialSettingsLoader}
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 import o.lartifa.jam.pool.JamContext
 import zio.ZIO
@@ -603,6 +603,9 @@ object LLMChatConfig extends Reloadable {
       freshestClusterSlackMinutes =
         math.max(0, n.getIntOrElse("freshest_cluster_slack_minutes", d.freshestClusterSlackMinutes)),
       nearIdleHours = math.max(0, n.getIntOrElse("near_idle_hours", d.nearIdleHours)),
+      deepRecallMinScore =
+        math.max(0.0, math.min(1.0, n.getDoubleOrElse("deep_recall_min_score", d.deepRecallMinScore))),
+      deepRecallMaxCards = math.max(0, n.getIntOrElse("deep_recall_max_cards", d.deepRecallMaxCards)),
       maxPromptChars = math.max(0, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
       recapMaxPromptChars =
         math.max(0, n.getIntOrElse("recap_max_prompt_chars", d.recapMaxPromptChars)),
@@ -610,7 +613,7 @@ object LLMChatConfig extends Reloadable {
       recapMaxTokens = math.max(16, n.getIntOrElse("recap_max_tokens", d.recapMaxTokens)),
       recapMaxChars = math.max(16, n.getIntOrElse("recap_max_chars", d.recapMaxChars)),
       drainTimeoutMs = math.max(0L, n.getLongOrElse("drain_timeout_ms", d.drainTimeoutMs)),
-      social = readSocialSettings(n),
+      social = SocialSettingsLoader.fromTopicCardConf(n),
       preference = readPreferenceSettings(n),
       netSense = readNetSenseSettings(n),
     )
@@ -660,33 +663,6 @@ object LLMChatConfig extends Reloadable {
       decayIdleDays = math.max(1, n.getIntOrElse("decay_idle_days", d.decayIdleDays)),
       suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
       maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
-    )
-  }
-
-  private def readSocialSettings(topicCardConf: Config): SocialSettings = {
-    val d = SocialSettings()
-    val n = sub(topicCardConf, "social")
-    SocialSettings(
-      enabled = n.getBooleanOrElse("enabled", d.enabled),
-      maxPromptChars = math.max(40, n.getIntOrElse("max_prompt_chars", d.maxPromptChars)),
-      maxMentionedPeople = math.max(0, n.getIntOrElse("max_mentioned_people", d.maxMentionedPeople)),
-      maxRelations = math.max(0, n.getIntOrElse("max_relations", d.maxRelations)),
-      relationMinEvidence = math.max(1, n.getIntOrElse("relation_min_evidence", d.relationMinEvidence)),
-      maxFamiliarityStep = math.max(0, n.getIntOrElse("max_familiarity_step", d.maxFamiliarityStep)),
-      maxAffinityStep = math.max(0, n.getIntOrElse("max_affinity_step", d.maxAffinityStep)),
-      suppressTtlDays = math.max(1, n.getIntOrElse("suppress_ttl_days", d.suppressTtlDays)),
-      aliasMatchTopN = math.max(1, n.getIntOrElse("alias_match_top_n", d.aliasMatchTopN)),
-      topicFallbackCards = math.max(0, n.getIntOrElse("topic_fallback_cards", d.topicFallbackCards)),
-      consolidateMinFacts = math.max(2, n.getIntOrElse("consolidate_min_facts", d.consolidateMinFacts)),
-      impressionIdleDays = math.max(1, n.getIntOrElse("impression_idle_days", d.impressionIdleDays)),
-      preferenceIdleDays = math.max(1, n.getIntOrElse("preference_idle_days", d.preferenceIdleDays)),
-      addressIdleDays = math.max(1, n.getIntOrElse("address_idle_days", d.addressIdleDays)),
-      relationIdleDays = math.max(1, n.getIntOrElse("relation_idle_days", d.relationIdleDays)),
-      strongRelationIdleDays =
-        math.max(1, n.getIntOrElse("strong_relation_idle_days", d.strongRelationIdleDays)),
-      maxFactsPerBucket = math.max(1, n.getIntOrElse("max_facts_per_bucket", d.maxFactsPerBucket)),
-      maxAliasesPerPerson =
-        math.max(1, n.getIntOrElse("max_aliases_per_person", d.maxAliasesPerPerson)),
     )
   }
 

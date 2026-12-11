@@ -40,7 +40,7 @@ private[social] trait SocialMemoryNightly {
         expired <- pool.expireOldSuppressions(now)
         expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).orLogDefault("过期待认领人物清理失败", 0)
         _ <- ZIO.logDebug(
-          s"社交${label}整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
+          s"社交${label}整理：闲置处理事实 $retiredFacts 条（短期真删/长期降冷）、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，热层超限降冷 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
         )
       } yield ()
     }.catchAll { err =>

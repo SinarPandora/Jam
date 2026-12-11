@@ -105,7 +105,8 @@ private[command] object LLMMasterSocialCommands {
                     facts
                       .map { f =>
                         val scope = SocialKinds.scopeLabel(f.scope)
-                        s"- [${scope}/${f.kind}/${f.source}] ${f.content}"
+                        val tier = SocialKinds.normalizeTier(f.memoryTier)
+                        s"- [${scope}/${f.kind}/${f.source}/$tier] ${f.content}"
                       }
                       .mkString("\n")
                 val relLines =

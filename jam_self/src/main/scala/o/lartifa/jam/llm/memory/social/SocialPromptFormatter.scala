@@ -117,9 +117,14 @@ object SocialPromptFormatter {
     val aliasNote =
       if (extras.isEmpty) ""
       else s"也叫：${extras.mkString("/")}；"
-    val factBits =
-      facts
-        .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster || f.content.trim.nonEmpty)
+    val usable =
+      facts.filter(f =>
+        f.content.trim.nonEmpty &&
+          (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster || f.content.trim.nonEmpty),
+      )
+    val (coldFacts, hotFacts) = usable.partition(f => SocialKinds.isCold(f.memoryTier))
+    val hotBits =
+      hotFacts
         .sortBy { f =>
           val isMaster = if (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster) 0 else 1
           val ts = Option(f.lastConfirmedAt)
@@ -130,10 +135,21 @@ object SocialPromptFormatter {
         .take(3)
         .map(_.content.trim)
         .filter(_.nonEmpty)
-    val factText =
-      if (factBits.isEmpty) ""
-      else "；" + factBits.mkString("；")
-    s"$name（$aliasNote$tone）$factText"
+    val coldBits =
+      coldFacts
+        .sortBy { f =>
+          val ts = Option(f.lastConfirmedAt)
+          val sec = ts.map(-_.toEpochSecond(java.time.ZoneOffset.UTC)).getOrElse(0L)
+          (-math.max(1, f.confirmCount), sec, -f.id)
+        }
+        .take(2)
+        .map(_.content.trim)
+        .filter(_.nonEmpty)
+    val hotText = if (hotBits.isEmpty) "" else "；" + hotBits.mkString("；")
+    val coldText =
+      if (coldBits.isEmpty) ""
+      else s"；过往记得：${coldBits.mkString("；")}"
+    s"$name（$aliasNote$tone）$hotText$coldText"
   }
 
   def describeTone(familiarity: Int, affinity: Int, stance: String): String = {

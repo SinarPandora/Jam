@@ -32,8 +32,8 @@ import zio.blocks.sql.*
  * B 区社交记忆持久层：跨群人物卡、印象条目与两两关系。
  */
 class SocialMemoryPool(
-  transactor: TransactorZIO = BlocksSql.sharedTransactor,
-) {
+  protected val transactor: TransactorZIO = BlocksSql.sharedTransactor,
+) extends SocialMemoryColdOps {
 
   def getProfile(qqId: Long): Task[Option[SocialProfileRecord]] =
     if (qqId <= 0) ZIO.succeed(None)
@@ -104,7 +104,7 @@ class SocialMemoryPool(
     }
 
   /** 写库去重 / 抑制用：返回该人全部活跃事实，不做会话过滤。 */
-  private def listActiveFactsRaw(qqId: Long): Task[List[SocialProfileFactRecord]] =
+  protected def listActiveFactsRaw(qqId: Long): Task[List[SocialProfileFactRecord]] =
     if (qqId <= 0) ZIO.succeed(Nil)
     else {
       val status = SocialKinds.StatusActive
@@ -112,7 +112,8 @@ class SocialMemoryPool(
         .connect {
           sql"""
             SELECT id, qq_id, kind, content, source, status, suppress_until,
-                   last_confirmed_at, updated_at, scope, source_chat
+                   last_confirmed_at, updated_at, scope, source_chat,
+                   memory_tier, confirm_count
             FROM social_profile_facts
             WHERE qq_id = $qqId AND status = $status
             ORDER BY id ASC
@@ -141,7 +142,8 @@ class SocialMemoryPool(
       .connect {
         sql"""
           SELECT id, qq_id, kind, content, source, status, suppress_until,
-                 last_confirmed_at, updated_at, scope, source_chat
+                 last_confirmed_at, updated_at, scope, source_chat,
+                 memory_tier, confirm_count
           FROM social_profile_facts
           WHERE qq_id = $qqId
             AND status = $status
@@ -560,6 +562,7 @@ class SocialMemoryPool(
       val source = if (fromMaster) SocialKinds.SourceMaster else SocialKinds.SourceAuto
       val scope = SocialKinds.ScopeGlobal
       val sourceChat = ""
+      val tierHot = SocialKinds.TierHot
       for {
         masterLocked <- if (fromMaster) ZIO.succeed(false) else hasMasterLockedName(qqId)
         oldOpt <- getProfile(qqId)
@@ -598,10 +601,12 @@ class SocialMemoryPool(
                   sql"""
                     INSERT INTO social_profile_facts (
                       qq_id, kind, content, source, status, suppress_until,
-                      last_confirmed_at, updated_at, scope, source_chat
+                      last_confirmed_at, updated_at, scope, source_chat,
+                      memory_tier, confirm_count
                     ) VALUES (
                       $qqId, $kind, $content, $source, $status, $until,
-                      $now, $now, $scope, $sourceChat
+                      $now, $now, $scope, $sourceChat,
+                      $tierHot, 1
                     )
                   """.update
                 }
@@ -824,6 +829,8 @@ class SocialMemoryPool(
                   val sourceChat =
                     if (scope == SocialKinds.ScopeGlobal) ""
                     else Option(draft.sourceChat).map(_.trim).filter(_.nonEmpty).getOrElse(old.sourceChat)
+                  val nextConfirm = math.max(0, old.confirmCount) + 1
+                  val tierHot = SocialKinds.TierHot
                   transactor
                     .connect {
                       sql"""
@@ -836,7 +843,9 @@ class SocialMemoryPool(
                             last_confirmed_at = $now,
                             updated_at = $now,
                             scope = $scope,
-                            source_chat = $sourceChat
+                            source_chat = $sourceChat,
+                            memory_tier = $tierHot,
+                            confirm_count = $nextConfirm
                         WHERE id = $id
                       """.update
                     }
@@ -849,15 +858,18 @@ class SocialMemoryPool(
                   val sourceChat =
                     if (scope == SocialKinds.ScopeGlobal) ""
                     else Option(draft.sourceChat).map(_.trim).getOrElse("")
+                  val tierHot = SocialKinds.TierHot
                   transactor
                     .connect {
                       sql"""
                         INSERT INTO social_profile_facts (
                           qq_id, kind, content, source, status, suppress_until,
-                          last_confirmed_at, updated_at, scope, source_chat
+                          last_confirmed_at, updated_at, scope, source_chat,
+                          memory_tier, confirm_count
                         ) VALUES (
                           $qqId, $kind, $content, $source, $status, NULL,
-                          $now, $now, $scope, $sourceChat
+                          $now, $now, $scope, $sourceChat,
+                          $tierHot, 1
                         )
                       """.update
                     }
@@ -926,6 +938,7 @@ class SocialMemoryPool(
       val statusSuppressed = SocialKinds.StatusSuppressed
       val scope = SocialKinds.ScopeGlobal
       val sourceChat = ""
+      val tierHot = SocialKinds.TierHot
       for {
         _ <- ensureProfile(qqId, text, now)
         _ <- getProfile(qqId).flatMap {
@@ -959,10 +972,12 @@ class SocialMemoryPool(
             sql"""
               INSERT INTO social_profile_facts (
                 qq_id, kind, content, source, status, suppress_until,
-                last_confirmed_at, updated_at, scope, source_chat
+                last_confirmed_at, updated_at, scope, source_chat,
+                memory_tier, confirm_count
               ) VALUES (
                 $qqId, $kind, $lockContent, $source, $statusActive, NULL,
-                $now, $now, $scope, $sourceChat
+                $now, $now, $scope, $sourceChat,
+                $tierHot, 1
               )
             """.update
           }
@@ -1037,15 +1052,18 @@ class SocialMemoryPool(
             val content = key.take(200)
             val scope = SocialKinds.ScopeGlobal
             val sourceChat = ""
+            val tierHot = SocialKinds.TierHot
             transactor
               .connect {
                 sql"""
                   INSERT INTO social_profile_facts (
                     qq_id, kind, content, source, status, suppress_until,
-                    last_confirmed_at, updated_at, scope, source_chat
+                    last_confirmed_at, updated_at, scope, source_chat,
+                    memory_tier, confirm_count
                   ) VALUES (
                     $qqId, $kind, $content, $source, $status, $until,
-                    $now, $now, $scope, $sourceChat
+                    $now, $now, $scope, $sourceChat,
+                    $tierHot, 1
                   )
                 """.update
               }
@@ -1175,13 +1193,16 @@ class SocialMemoryPool(
         .as(ids.size)
     }
 
-  /** 读取单人全部活跃事实（不含内部称呼锁定标记），供夜间按桶整理使用。 */
+  /** 读取单人热层活跃事实（不含内部称呼锁定与冷档案），供夜间按桶整理使用。 */
   def listActiveFactsForConsolidation(qqId: Long): Task[List[SocialProfileFactRecord]] =
-    listActiveFactsRaw(qqId).map(_.filterNot(SocialFactConsolidator.isInternalLock))
+    listActiveFactsRaw(qqId).map(
+      _.filterNot(SocialFactConsolidator.isInternalLock).filter(f => SocialKinds.isHot(f.memoryTier)),
+    )
 
   /**
    * 仅替换指定 (scope, sourceChat) 桶里已确认待替换的 auto 条目；
    * 绝对不碰 master、其他桶、或并发新插入的行。
+   * 写回时继承被替换组内最高 confirm_count，memory_tier 保持 hot（冷档案不参与压缩）。
    */
   def replaceBucketAutoFacts(
     qqId: Long,
@@ -1198,7 +1219,15 @@ class SocialMemoryPool(
       val bucketChat = if (bucketScope == SocialKinds.ScopeGlobal) "" else bucket.sourceChat
       val activeStatus = SocialKinds.StatusActive
       val keptConfirmedAt = confirmedAt.getOrElse(now)
+      val tierHot = SocialKinds.TierHot
+      val idSet = expectedReplacedIds.distinct.toSet
       for {
+        before <- listActiveFactsRaw(qqId)
+        inheritedConfirm =
+          before
+            .filter(f => idSet.contains(f.id))
+            .map(f => math.max(1, f.confirmCount))
+            .foldLeft(1)(math.max)
         _ <- ZIO.foreachDiscard(expectedReplacedIds.distinct) { id =>
           transactor
             .connect {
@@ -1222,10 +1251,12 @@ class SocialMemoryPool(
                 sql"""
                   INSERT INTO social_profile_facts (
                     qq_id, kind, content, source, status, suppress_until,
-                    last_confirmed_at, updated_at, scope, source_chat
+                    last_confirmed_at, updated_at, scope, source_chat,
+                    memory_tier, confirm_count
                   ) VALUES (
                     $qqId, $kind, $content, $autoSource, $activeStatus, NULL,
-                    $keptConfirmedAt, $now, $bucketScope, $bucketChat
+                    $keptConfirmedAt, $now, $bucketScope, $bucketChat,
+                    $tierHot, $inheritedConfirm
                   )
                 """.update
               }
@@ -1267,46 +1298,6 @@ class SocialMemoryPool(
   }
 
   /**
-   * 夜间按 kind 闲置天数自动遗忘过期 auto 事实（不动 master、不写 suppressed）。
-   */
-  def retireStaleAutoFacts(
-    settings: SocialSettings,
-    now: LocalDateTime = LocalDateTime.now(),
-  ): Task[Int] = {
-    val autoSource = SocialKinds.SourceAuto
-    val activeStatus = SocialKinds.StatusActive
-    val impKind = SocialKinds.Impression
-    val prefKind = SocialKinds.Preference
-    val addrKind = SocialKinds.Address
-    val impCutoff = now.minus(math.max(1, settings.impressionIdleDays).toLong, ChronoUnit.DAYS)
-    val prefCutoff = now.minus(math.max(1, settings.preferenceIdleDays).toLong, ChronoUnit.DAYS)
-    val addrCutoff = now.minus(math.max(1, settings.addressIdleDays).toLong, ChronoUnit.DAYS)
-    for {
-      n1 <- transactor.connect {
-        sql"""
-          DELETE FROM social_profile_facts
-          WHERE source = $autoSource AND status = $activeStatus
-            AND kind = $impKind AND last_confirmed_at <= $impCutoff
-        """.update
-      }
-      n2 <- transactor.connect {
-        sql"""
-          DELETE FROM social_profile_facts
-          WHERE source = $autoSource AND status = $activeStatus
-            AND kind = $prefKind AND last_confirmed_at <= $prefCutoff
-        """.update
-      }
-      n3 <- transactor.connect {
-        sql"""
-          DELETE FROM social_profile_facts
-          WHERE source = $autoSource AND status = $activeStatus
-            AND kind = $addrKind AND last_confirmed_at <= $addrCutoff
-        """.update
-      }
-    } yield n1 + n2 + n3
-  }
-
-  /**
    * 夜间清理长期未再出现的 auto 关系边（强印证>=3 放宽保留更久，master 永不删）。
    */
   def retireStaleRelations(
@@ -1331,60 +1322,6 @@ class SocialMemoryPool(
       }
     } yield n1 + n2
   }
-
-  /**
-   * 每个 (qqId, 作用域桶) 最多保留 maxPerBucket 条活跃 auto 事实，超出的按最久未确认淘汰。
-   */
-  def trimFactsOverBucketCap(qqId: Long, maxPerBucket: Int): Task[Int] = {
-    val cap = math.max(1, maxPerBucket)
-    if (qqId <= 0) ZIO.succeed(0)
-    else
-      listActiveFactsRaw(qqId).flatMap { raw =>
-        val autos =
-          raw.filter(f =>
-            SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto &&
-            !SocialFactConsolidator.isInternalLock(f),
-          )
-        val dropIds =
-          autos
-            .groupBy(f => SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat))
-            .values
-            .flatMap { bucketFacts =>
-              if (bucketFacts.size <= cap) Nil
-              else
-                bucketFacts
-                  .sortBy { f =>
-                    (
-                      -f.lastConfirmedAt.toEpochSecond(java.time.ZoneOffset.UTC),
-                      -f.lastConfirmedAt.getNano,
-                      -f.id,
-                    )
-                  }
-                  .drop(cap)
-                  .map(_.id)
-            }
-            .toList
-        ZIO
-          .foreachDiscard(dropIds) { id =>
-            transactor
-              .connect {
-                sql"""
-                  DELETE FROM social_profile_facts
-                  WHERE id = $id AND qq_id = $qqId
-                """.update
-              }
-              .unit
-          }
-          .as(dropIds.size)
-      }
-  }
-
-  def trimAllFactsOverBucketCap(maxPerBucket: Int): Task[Int] =
-    listRecentProfilesForAliasMatch(5000).flatMap { profiles =>
-      ZIO.foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
-        trimFactsOverBucketCap(qqId, maxPerBucket).map(acc + _)
-      }
-    }
 
   def collapseAllNearDuplicateAutoFacts(): Task[Int] =
     listRecentProfilesForAliasMatch(5000).flatMap { profiles =>

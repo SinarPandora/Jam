@@ -44,7 +44,7 @@ object LLMMasterCommands {
     ListTopics,
     DeleteTopic,
     ClearTopics,
-  ) ++ LLMMasterSocialCommands.commands ++ List(
+  ) ++ LLMMasterSocialCommands.commands ++ LLMMasterColdArchiveCommands.commands ++ List(
     ShowPreferences,
     AddPreference,
     ForgetPreference,

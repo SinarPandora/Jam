@@ -57,7 +57,28 @@ private[social] trait SocialMemorySeat {
         nameIds = (seatIds ++ historySpeakerIds ++ Option(selfId).filter(_ > 0)).distinct
         profiles <- pool.getProfiles(nameIds)
         suppressByQQ <- pool.listActiveSuppressionTerms(seatIds ++ Option(selfId).filter(_ > 0))
-        facts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
+        allFacts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
+        queryTexts =
+          Option(currentText).toList ++ history.take(2).map(r => Option(r.message).getOrElse(""))
+        coldByQQ =
+          allFacts.map { case (qq, list) =>
+            qq -> list.filter(f => SocialKinds.isCold(f.memoryTier))
+          }
+        wokenCold = SocialColdMatcher.matchColdFacts(coldByQQ, queryTexts, s.coldWakeupMaxPerPerson)
+        _ <-
+          if (wokenCold.isEmpty) ZIO.unit
+          else
+            pool
+              .reinforceColdFacts(wokenCold.values.flatten.map(_.id), s)
+              .catchAll(err => ZIO.logDebug(s"冷档案强化失败：${err.getMessage}"))
+              .forkDaemon
+              .unit
+        facts =
+          allFacts.map { case (qq, list) =>
+            val hot = list.filter(f => SocialKinds.isHot(f.memoryTier))
+            val woken = wokenCold.getOrElse(qq, Nil)
+            qq -> (hot ++ woken)
+          }
         relations <-
           pool.listRelationsAmong(
             resolved.speakerId :: resolved.relatedIds,
