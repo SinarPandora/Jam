@@ -437,4 +437,47 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
     )
     followupPicked should contain allOf (201L, 202L)
   }
+
+  it should "ignore historical quoted photo slots when replyScoped is true" in {
+    val histQuoteSlot = ChatCurrentImages.PhotoSlot(
+      index = 3,
+      speaker = "马雅茹",
+      url = Some("https://x/hist-quote.jpg"),
+      fileSize = None,
+      messageId = 501L,
+      senderId = -1L,
+      isCurrent = false,
+      isQuoted = true,
+      isCurrentQuote = false,
+    )
+    val curQuoteSlot = ChatCurrentImages.PhotoSlot(
+      index = 4,
+      speaker = "达芬奇",
+      url = Some("https://x/cur-quote.jpg"),
+      fileSize = None,
+      messageId = 502L,
+      senderId = -1L,
+      isCurrent = false,
+      isQuoted = true,
+      isCurrentQuote = true,
+    )
+
+    ChatFallbackService.selectVisionSlots(
+      visionOn = true,
+      replyScoped = true,
+      currentSenderId = 1001L,
+      currentPlainText = "[引用]你：来打你啦\n@艾尔菲斯 打回去",
+      slots = List(histQuoteSlot),
+      historyNewestFirst = Nil,
+    ) shouldBe Nil
+
+    ChatFallbackService.selectVisionSlots(
+      visionOn = true,
+      replyScoped = true,
+      currentSenderId = 1001L,
+      currentPlainText = "[引用]达芬奇：[图片]\n看看",
+      slots = List(histQuoteSlot, curQuoteSlot),
+      historyNewestFirst = Nil,
+    ) shouldBe List(curQuoteSlot)
+  }
 }

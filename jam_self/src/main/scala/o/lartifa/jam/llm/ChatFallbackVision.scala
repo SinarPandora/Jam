@@ -169,9 +169,9 @@ object ChatFallbackVision {
     if (!visionOn || slots.isEmpty) Nil
     else {
       val currentSlots = slots.filter(_.isCurrent).toList
-      val quotedSlots = slots.filter(_.isQuoted).toList
+      val currentQuotedSlots = slots.filter(_.isCurrentQuote).toList
       if (replyScoped) {
-        currentSlots ++ quotedSlots
+        currentSlots ++ currentQuotedSlots
       } else {
         val slotsByMsgId =
           slots.filter(s => !s.isCurrent && !s.isQuoted && s.messageId > 0L).groupBy(_.messageId)
