@@ -171,7 +171,80 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
 
     sent.asScala.toList shouldBe List("看穿你们啦")
     recordedIds.asScala.toList shouldBe List(("看穿你们啦", 778899L))
-    capturedUsers.asScala.headOption.getOrElse("") should include("[引用]艾尔菲斯：断两个月了那还能补上吗")
+    capturedUsers.asScala.headOption.getOrElse("") should include("[引用]你：断两个月了那还能补上吗")
     capturedUsers.asScala.headOption.getOrElse("") should not include "看穿敷衍过去"
+  }
+
+  it should "label current-turn quotes of bot messages as [引用]你 while keeping @艾尔菲斯" in {
+    val capturedUsers = new java.util.concurrent.CopyOnWriteArrayList[String]()
+    val out = new OutboundGateway {
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 2002L
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean): Long = 2001L
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String): Unit = ()
+      def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
+    }
+    val cfg = baseConfig
+    val groupId = 9289L
+    val now = java.time.LocalDateTime.now()
+    val botPrev = o.lartifa.jam.database.MessageRecord(
+      id = 20L,
+      message = "喵君喵君，达芬奇亲叫我来打你啦",
+      messageId = 1681396377L,
+      messageType = "group",
+      postType = "message",
+      senderId = 9L,
+      selfId = 9L,
+      groupId = groupId,
+      timestamp = now.minusMinutes(10),
+    )
+    val client = new OpenAiChatClient(() => cfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = ZIO.succeed {
+        capturedUsers.add(user)
+        "这就去揍达芬奇亲"
+      }
+    }
+    val service = new ChatFallbackService(
+      client = client,
+      cfg = () => cfg,
+      debouncer = new ChatDebouncer(),
+      memoryEngine = () => noopMemory,
+      replyGate = () => alwaysOpenGate,
+      replyJudge = (_, _, _, _, _) => ZIO.succeed(Verdict.Skip),
+      sessionAllowed = _ => true,
+      thinkEnabled = () => false,
+      characterName = () => "艾尔菲斯",
+      recentHistory = (_, _) => ZIO.succeed(Seq(botPrev)),
+      lookupMessageById = id => ZIO.succeed(if (id == 1681396377L) Some(botPrev) else None),
+      lookupSenderName = (_, _) => ZIO.succeed(None),
+      recordReplyPlaceholder = (_, _) => ZIO.succeed(true),
+      recordBotReplyWithId = Some((_, _, _) => ZIO.succeed(true)),
+    )
+
+    TestSupport.runZio {
+      service.maybeReply(
+        TestSupport.makeGroupMsg(
+          5010L,
+          "[CQ:reply,id=1681396377][CQ:at,qq=9] 打回去",
+          11L,
+          groupId,
+          out,
+          nickname = Some("喵君"),
+        ),
+      ) *> TestSupport.awaitUntil(capturedUsers.size() >= 1, timeoutMs = 8000L)
+    }
+
+    val userPrompt = capturedUsers.asScala.headOption.getOrElse("")
+    userPrompt should include("[引用]你：喵君喵君，达芬奇亲叫我来打你啦")
+    userPrompt should include("@艾尔菲斯 打回去")
+    userPrompt should not include "[引用]艾尔菲斯："
   }
 }
