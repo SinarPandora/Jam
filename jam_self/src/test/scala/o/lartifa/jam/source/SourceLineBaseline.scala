@@ -11,13 +11,12 @@ object SourceLineBaseline {
 
   val lines: Map[String, Int] = Map(
     "jam_self/src/main/scala/o/lartifa/jam/engine/ssdl/parser/CommandParser.scala" -> 682,
-    "jam_self/src/main/scala/o/lartifa/jam/llm/ChatCurrentImages.scala" -> 547,
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 726,
+    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala" -> 725,
     "jam_self/src/main/scala/o/lartifa/jam/llm/ReplyBubbles.scala" -> 534,
     "jam_self/src/main/scala/o/lartifa/jam/pool/BotPreferencePool.scala" -> 581,
     "jam_self/src/main/scala/o/lartifa/jam/pool/SocialMemoryPool.scala" -> 1605,
     "jam_self/src/test/scala/o/lartifa/jam/llm/ReplyDecisionModuleSpec.scala" -> 552,
-    "jam_self/src/test/scala/o/lartifa/jam/llm/memory/social/TopicCardSocialIntegrationSpec.scala" -> 1218,
+    "jam_self/src/test/scala/o/lartifa/jam/llm/memory/social/TopicCardSocialIntegrationSpec.scala" -> 1210,
     "jam_self/src/test/scala/o/lartifa/jam/pool/SocialMemoryPoolSpec.scala" -> 815,
   )
 }
