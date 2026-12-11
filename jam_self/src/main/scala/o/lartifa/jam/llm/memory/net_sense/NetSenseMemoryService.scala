@@ -151,8 +151,13 @@ class NetSenseMemoryService(
         if (chats.isEmpty) ZIO.succeed(logDebug("网感夜间：无开闲聊会话"))
         else
           ZIO.foreachDiscard(chats) { chat =>
-            maintainChat(chat).catchAll { err =>
-              ZIO.succeed(logDebug(s"网感夜间整理失败 ${chat.serialize}：${err.getMessage}"))
+            maintainChat(chat).catchAllCause { cause =>
+              val msg =
+                cause.failureOption
+                  .orElse(cause.dieOption.collect { case t: Throwable => t })
+                  .map(_.getMessage)
+                  .getOrElse(cause.prettyPrint.take(200))
+              ZIO.succeed(logDebug(s"网感夜间整理失败 ${chat.serialize}：$msg"))
             }
           }
       prune *> maintain
@@ -222,9 +227,14 @@ class NetSenseMemoryService(
             .parseDraftsStrict(raw, s.nightlyConfidence)
             .getOrElse(ruleFallback(windowMsgs, cards, s))
         }
-        .catchAll { err =>
+        .catchAllCause { cause =>
+          val msg =
+            cause.failureOption
+              .orElse(cause.dieOption.collect { case t: Throwable => t })
+              .map(_.getMessage)
+              .getOrElse(cause.prettyPrint.take(200))
           ZIO
-            .succeed(logDebug(s"网感夜间原文提炼失败，改用规则：${err.getMessage}"))
+            .succeed(logDebug(s"网感夜间原文提炼失败，改用规则：$msg"))
             .as(ruleFallback(windowMsgs, cards, s))
         }
     }
@@ -267,9 +277,14 @@ class NetSenseMemoryService(
               .map(_.copy(confidence = s.nightlyConfidence)),
           )
       }
-      .catchAll { err =>
+      .catchAllCause { cause =>
+        val msg =
+          cause.failureOption
+            .orElse(cause.dieOption.collect { case t: Throwable => t })
+            .map(_.getMessage)
+            .getOrElse(cause.prettyPrint.take(200))
         ZIO
-          .succeed(logDebug(s"网感夜间模型提炼失败，改用规则：${err.getMessage}"))
+          .succeed(logDebug(s"网感夜间模型提炼失败，改用规则：$msg"))
           .as(
             NetSenseNightlyExtractor
               .extractRules(cards, s.nightlyMinRepeat)
