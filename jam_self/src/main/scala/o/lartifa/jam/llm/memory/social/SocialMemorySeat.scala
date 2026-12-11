@@ -65,14 +65,6 @@ private[social] trait SocialMemorySeat {
             qq -> list.filter(f => SocialKinds.isCold(f.memoryTier))
           }
         wokenCold = SocialColdMatcher.matchColdFacts(coldByQQ, queryTexts, s.coldWakeupMaxPerPerson)
-        _ <-
-          if (wokenCold.isEmpty) ZIO.unit
-          else
-            pool
-              .reinforceColdFacts(wokenCold.values.flatten.map(_.id), s)
-              .catchAll(err => ZIO.logDebug(s"冷档案强化失败：${err.getMessage}"))
-              .forkDaemon
-              .unit
         facts =
           allFacts.map { case (qq, list) =>
             val hot = list.filter(f => SocialKinds.isHot(f.memoryTier))
@@ -205,6 +197,19 @@ private[social] trait SocialMemorySeat {
           rosterHint = rosterHint,
         )
         body = SocialPromptFormatter.format(seat, s)
+        renderedColdIds =
+          wokenCold.values.flatten
+            .filter(f => body.contains(f.content.trim))
+            .map(_.id)
+            .toList
+        _ <-
+          if (renderedColdIds.isEmpty) ZIO.unit
+          else
+            pool
+              .reinforceColdFacts(renderedColdIds, s)
+              .catchAll(err => ZIO.logDebug(s"冷档案强化失败：${err.getMessage}"))
+              .forkDaemon
+              .unit
       } yield SocialSeatPrompt(
         body = Option(body).map(_.trim).filter(_.nonEmpty),
         preferredNamesByQQ = preferredNames,

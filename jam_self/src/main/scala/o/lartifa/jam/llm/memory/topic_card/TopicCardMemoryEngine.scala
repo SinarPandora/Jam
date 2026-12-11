@@ -371,7 +371,10 @@ final class TopicCardMemoryEngine(
           if (emb.isEmpty) fallbackLatest
           else {
             val lit = PgVectorLiteral.fromFloats(emb)
-            val maxDistance = 1.0 - s.minSemanticScore
+            val deepFloor =
+              if (s.deepRecallMinScore > 0.0 && s.deepRecallMinScore < 1.0) s.deepRecallMinScore
+              else s.minSemanticScore
+            val maxDistance = 1.0 - math.min(s.minSemanticScore, deepFloor)
             pool
               .recallByVector(chat, lit, math.max(1, s.recallTopK) * 3, maxDistance)
               .map { hits =>

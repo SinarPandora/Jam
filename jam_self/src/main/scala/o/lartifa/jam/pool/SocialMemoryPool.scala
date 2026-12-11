@@ -1125,12 +1125,10 @@ class SocialMemoryPool(
         }
       }
 
-      // 2) 同 (kind, scope, sourceChat) 桶内去重与短包含折叠
+      // 2) 同 (kind, scope, sourceChat, memoryTier) 桶内去重与短包含折叠（冷热不混删）
       val remaining = usable.filterNot(f => dropIds.contains(f.id))
       val byBucket =
-        remaining.groupBy { f =>
-          (SocialKinds.normalizeKind(f.kind), SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat))
-        }
+        remaining.groupBy(f => (SocialKinds.normalizeKind(f.kind), SocialFactConsolidator.normalizeBucket(f.scope, f.sourceChat), SocialKinds.normalizeTier(f.memoryTier)))
       byBucket.values.foreach { bucketFacts =>
         val (masters, autos) =
           bucketFacts.partition(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster)

@@ -64,4 +64,15 @@ class SocialColdMatcherSpec extends AnyFlatSpec with Matchers {
     val cold = Map(1L -> List(coldFact(1, "养了13岁孟加拉混血猫 mushroom").copy(qqId = 1L)))
     SocialColdMatcher.matchColdFacts(cold, Seq("今天天气真好"), maxPerPerson = 2) shouldBe empty
   }
+
+  it should "中文只提到部分专名（如孟加拉猫/浦东）也能唤醒" in {
+    val cold = Map(
+      1L -> List(
+        coldFact(1, "养了13岁孟加拉混血猫 mushroom").copy(qqId = 1L),
+        coldFact(2, "住在上海浦东新区").copy(qqId = 1L),
+      ),
+    )
+    SocialColdMatcher.matchColdFacts(cold, Seq("你那只孟加拉猫还好吗"), maxPerPerson = 2).getOrElse(1L, Nil).map(_.id) shouldBe List(1L)
+    SocialColdMatcher.matchColdFacts(cold, Seq("上海浦东今天堵车吗"), maxPerPerson = 2).getOrElse(1L, Nil).map(_.id) shouldBe List(2L)
+  }
 }

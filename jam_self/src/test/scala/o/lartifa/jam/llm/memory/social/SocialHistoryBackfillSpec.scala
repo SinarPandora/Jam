@@ -212,4 +212,61 @@ class SocialHistoryBackfillSpec extends AnyFlatSpec with Matchers {
     second.skippedDuplicate shouldBe 1
     TestSupport.runZio(pool.listActiveFactsFor(qq)).count(_.content.contains("mushroom")) shouldBe 1
   }
+
+  it should "分批扫完超过 8 张的旧卡并跳过被抑制词" in withEnv { (pool, tx, now) =>
+    val qq = 8801L
+    TestSupport.runZio(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(qqId = qq, preferredName = Some("阿明")))),
+        SocialSettings(),
+        now,
+      ),
+    )
+    TestSupport.runZio(pool.suppressByKeyword(qq, "前任", ttlDays = 30, now = now))
+    (1 to 10).foreach { idx =>
+      val ts = now.minusDays(30 + idx.toLong)
+      TestSupport.runZio(
+        tx.connect {
+          sql"""
+            INSERT INTO chat_topic_cards (
+              chat_type, chat_id, title, summary, participants, message_count,
+              first_msg_id, last_msg_id, started_at, last_active_at, updated_at
+            ) VALUES (
+              'group', 2, ${s"话题$idx"}, ${s"阿明聊到编号$idx"},
+              '阿明', 2, $idx, $idx, $ts, $ts, $ts
+            )
+          """.update
+        },
+      )
+    }
+    var calls = 0
+    val client =
+      new OpenAiChatClient(() => testCfg) {
+        override def complete(
+          system: String,
+          user: String,
+          maxTokensOverride: Option[Int] = None,
+          webSearch: Boolean = false,
+          images: List[String] = Nil,
+          imageDetail: String = "low",
+          reflect: Boolean = false,
+          deepThink: Boolean = false,
+        ): Task[String] = {
+          calls += 1
+          if (user.contains("话题9"))
+            ZIO.succeed(
+              """{"facts":[{"qq_id":8801,"kind":"preference","content":"养了柯基叫土豆"},{"qq_id":8801,"kind":"preference","content":"讨厌提旧前任"}]}""",
+            )
+          else ZIO.succeed("""{"facts":[]}""")
+        }
+      }
+    val backfill = new SocialHistoryBackfill(pool = pool, chatClient = client, transactor = tx, cfg = () => testCfg, now = () => now)
+    val res = TestSupport.runZio(backfill.run(onlyQQ = Some(qq), cardLimit = 50, batchSize = 8))
+    calls shouldBe 2
+    res.writtenFacts shouldBe 1
+    res.skippedDuplicate shouldBe 1
+    val saved = TestSupport.runZio(pool.listActiveFactsFor(qq)).map(_.content)
+    saved should contain("养了柯基叫土豆")
+    saved.exists(_.contains("前任")) shouldBe false
+  }
 }

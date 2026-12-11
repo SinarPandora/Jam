@@ -5,7 +5,7 @@ import o.lartifa.jam.llm.memory.FencedJson
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, PersonMemoryMerge, ReplyBubbles}
 import o.lartifa.jam.pool.SocialMemoryPool
 import org.json4s.jackson.JsonMethods.parse
-import org.json4s.{DefaultFormats, JArray, JString, JValue}
+import org.json4s.{JArray, JString, JValue}
 import zio.blocks.sql.zio.TransactorZIO
 import _root_.zio.{Task, ZIO}
 
@@ -23,7 +23,6 @@ final class SocialHistoryBackfill(
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   now: () => LocalDateTime = () => LocalDateTime.now(),
 ) {
-  private implicit val formats: DefaultFormats.type = DefaultFormats
 
   final case class Result(
     scannedCards: Int,
@@ -45,8 +44,9 @@ final class SocialHistoryBackfill(
 
   def run(
     onlyQQ: Option[Long] = None,
-    cardLimit: Int = 400,
+    cardLimit: Int = 5000,
     hotWithinDays: Int = 21,
+    batchSize: Int = 8,
   ): Task[Result] =
     if (cfg().resolvedReflectApiKey.isBlank) ZIO.succeed(Result(0, 0, 0))
     else {
@@ -60,17 +60,22 @@ final class SocialHistoryBackfill(
         if (usable.isEmpty) ZIO.succeed(Result(0, 0, 0))
         else
           listRecentCards(math.max(1, cardLimit)).flatMap { cards =>
-            val matched = cards.filter(c => cardMatchesAny(c, usable))
-            val grouped = groupCardsByPerson(matched, usable)
-            ZIO.foldLeft(grouped.toList)(Result(matched.size, 0, 0)) { case (acc, (qq, personCards)) =>
-              backfillPerson(qq, usable.find(_.qqId == qq), personCards, tNow, hotWithinDays)
-                .map(r =>
-                  acc.copy(
-                    writtenFacts = acc.writtenFacts + r.writtenFacts,
-                    skippedDuplicate = acc.skippedDuplicate + r.skippedDuplicate,
-                  ),
-                )
-                .catchAll(err => ZIO.logDebug(s"回扫 qq=$qq 失败：${err.getMessage}").as(acc))
+            val grouped = groupCardsByPerson(cards, usable)
+            val matchedCount = grouped.values.flatten.map(_.id).toSet.size
+            ZIO.foldLeft(grouped.toList)(Result(matchedCount, 0, 0)) { case (acc, (qq, personCards)) =>
+              backfillPerson(
+                qqId = qq,
+                profile = usable.find(_.qqId == qq),
+                cards = personCards,
+                tNow = tNow,
+                hotWithinDays = hotWithinDays,
+                batchSize = math.max(1, batchSize),
+              ).map(r =>
+                acc.copy(
+                  writtenFacts = acc.writtenFacts + r.writtenFacts,
+                  skippedDuplicate = acc.skippedDuplicate + r.skippedDuplicate,
+                ),
+              ).catchAll(err => ZIO.logDebug(s"回扫 qq=$qq 失败：${err.getMessage}").as(acc))
             }
           }
       }
@@ -82,6 +87,7 @@ final class SocialHistoryBackfill(
     cards: List[ChatTopicCardRecord],
     tNow: LocalDateTime,
     hotWithinDays: Int,
+    batchSize: Int,
   ): Task[Result] =
     if (qqId <= 0 || cards.isEmpty) ZIO.succeed(Result(0, 0, 0))
     else {
@@ -90,59 +96,67 @@ final class SocialHistoryBackfill(
           .flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty))
           .getOrElse(s"用户$qqId")
       val aliases = profile.map(p => SocialAliasCodec.decode(p.aliases)).getOrElse(Nil)
-      val cardLines =
-        cards
-          .take(8)
-          .zipWithIndex
-          .map { case (c, i) =>
-            s"${i + 1}. [${c.lastActiveAt}] ${c.title}｜${c.summary}｜参与：${c.participants}"
-          }
-          .mkString("\n")
-      val user =
-        s"""人物列表（只能给这些人写事实）：
-           |- $qqId $name${if (aliases.isEmpty) "" else s"（外号：${aliases.mkString("/")}）"}
-           |
-           |历史话题卡：
-           |$cardLines
-           |
-           |请输出长期事实 JSON。""".stripMargin
+      val hotCutoff = tNow.minus(math.max(1, hotWithinDays).toLong, ChronoUnit.DAYS)
       for {
-        raw <- chatClient.complete(SystemPrompt, user, maxTokensOverride = Some(1024), reflect = true)
-        drafts = parseFacts(raw, Set(qqId))
-        existing <- pool.listActiveFactsFor(qqId)
-        hotCutoff = tNow.minus(math.max(1, hotWithinDays).toLong, ChronoUnit.DAYS)
-        newestCardAt =
-          cards
-            .map(_.lastActiveAt)
-            .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
-            .lastOption
-            .getOrElse(tNow)
-        tier =
-          if (!newestCardAt.isBefore(hotCutoff)) SocialKinds.TierHot
-          else SocialKinds.TierCold
-        written <- ZIO.foldLeft(drafts)((0, 0)) { case ((ok, skip), draft) =>
-          val norm = SocialFactConsolidator.normalizeForDedupe(draft.content)
-          val dup =
-            existing.exists(f =>
-              SocialKinds.normalizeKind(f.kind) == draft.kind &&
-                SocialFactConsolidator.normalizeForDedupe(f.content) == norm,
-            )
-          if (dup || PersonMemoryMerge.isBotGlobalMisattribution(draft.content))
-            ZIO.succeed((ok, skip + 1))
-          else
-            pool
-              .insertFactWithTier(
-                qqId = qqId,
-                kind = draft.kind,
-                content = draft.content,
-                scope = SocialKinds.ScopeGlobal,
-                sourceChat = "",
-                memoryTier = tier,
-                now = tNow,
-              )
-              .as((ok + 1, skip))
+        initialFacts <- pool.listActiveFactsFor(qqId)
+        suppressedMap <- pool.listActiveSuppressionTerms(List(qqId), tNow)
+        suppressed = suppressedMap.getOrElse(qqId, Nil).map(_.trim.toLowerCase).filter(_.nonEmpty)
+        initialSeen = initialFacts.map(f => SocialFactConsolidator.normalizeForDedupe(f.content)).toSet
+        batches = cards.grouped(batchSize).toList
+        outcome <- ZIO.foldLeft(batches)((0, 0, initialSeen)) { case ((okAcc, skipAcc, seenSet), batch) =>
+          val cardLines =
+            batch.zipWithIndex
+              .map { case (c, i) =>
+                s"${i + 1}. [${c.lastActiveAt}] ${c.title}｜${c.summary}｜参与：${c.participants}"
+              }
+              .mkString("\n")
+          val user =
+            s"""人物列表（只能给这些人写事实）：
+               |- $qqId $name${if (aliases.isEmpty) "" else s"（外号：${aliases.mkString("/")}）"}
+               |
+               |历史话题卡：
+               |$cardLines
+               |
+               |请输出长期事实 JSON。""".stripMargin
+          val newestBatchAt =
+            batch
+              .map(_.lastActiveAt)
+              .sortBy(ts => (ts.toEpochSecond(java.time.ZoneOffset.UTC), ts.getNano))
+              .lastOption
+              .getOrElse(tNow)
+          val tier =
+            if (!newestBatchAt.isBefore(hotCutoff)) SocialKinds.TierHot
+            else SocialKinds.TierCold
+          chatClient
+            .complete(SystemPrompt, user, maxTokensOverride = Some(1024), reflect = true)
+            .flatMap { raw =>
+              val drafts = parseFacts(raw, Set(qqId))
+              ZIO.foldLeft(drafts)((okAcc, skipAcc, seenSet)) { case ((ok, skip, seen), draft) =>
+                val norm = SocialFactConsolidator.normalizeForDedupe(draft.content)
+                val lower = draft.content.toLowerCase
+                val blockedBySuppress = suppressed.exists(term => lower.contains(term))
+                val invalid =
+                  norm.isEmpty ||
+                    seen.contains(norm) ||
+                    blockedBySuppress ||
+                    PersonMemoryMerge.isBotGlobalMisattribution(draft.content)
+                if (invalid) ZIO.succeed((ok, skip + 1, seen))
+                else
+                  pool
+                    .insertFactWithTier(
+                      qqId = qqId,
+                      kind = draft.kind,
+                      content = draft.content,
+                      scope = SocialKinds.ScopeGlobal,
+                      sourceChat = "",
+                      memoryTier = tier,
+                      now = tNow,
+                    )
+                    .as((ok + 1, skip, seen + norm))
+              }
+            }
         }
-      } yield Result(cards.size, written._1, written._2)
+      } yield Result(cards.size, outcome._1, outcome._2)
     }
 
   private def parseFacts(raw: String, allowed: Set[Long]): List[SocialFactDraft] = {
@@ -195,34 +209,33 @@ final class SocialHistoryBackfill(
       .map(_.toList)
   }
 
-  private def cardMatchesAny(card: ChatTopicCardRecord, profiles: Seq[SocialProfileRecord]): Boolean = {
-    val blob =
-      s"${Option(card.title).getOrElse("")}\n${Option(card.summary).getOrElse("")}\n${Option(card.participants).getOrElse("")}"
-        .toLowerCase
-    profiles.exists { p =>
-      val names =
-        (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases) ++ List(p.qqId.toString))
-          .map(_.trim)
-          .filter(_.nonEmpty)
-      names.exists(n => blob.contains(n.toLowerCase))
-    }
-  }
-
   private def groupCardsByPerson(
     cards: List[ChatTopicCardRecord],
     profiles: Seq[SocialProfileRecord],
   ): Map[Long, List[ChatTopicCardRecord]] = {
     val out = scala.collection.mutable.HashMap.empty[Long, List[ChatTopicCardRecord]]
     cards.foreach { c =>
-      val blob =
-        s"${Option(c.title).getOrElse("")}\n${Option(c.summary).getOrElse("")}\n${Option(c.participants).getOrElse("")}"
-          .toLowerCase
+      val participantTokens =
+        Option(c.participants)
+          .getOrElse("")
+          .split(Array('、', '/', ',', '，', '|', '\n'))
+          .iterator
+          .map(_.trim.toLowerCase)
+          .filter(_.nonEmpty)
+          .toSet
+      val textBlob = s"${Option(c.title).getOrElse("")}\n${Option(c.summary).getOrElse("")}".toLowerCase
       profiles.foreach { p =>
         val names =
-          (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases) ++ List(p.qqId.toString))
-            .map(_.trim)
+          (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
+            .map(_.trim.toLowerCase)
             .filter(_.nonEmpty)
-        if (names.exists(n => blob.contains(n.toLowerCase))) {
+            .distinct
+        val qqStr = p.qqId.toString
+        val matched =
+          participantTokens.contains(qqStr) ||
+            names.exists(n => participantTokens.contains(n)) ||
+            names.exists(n => n.length >= 2 && textBlob.contains(n))
+        if (matched) {
           val prev = out.getOrElse(p.qqId, Nil)
           out.update(p.qqId, c :: prev)
         }
