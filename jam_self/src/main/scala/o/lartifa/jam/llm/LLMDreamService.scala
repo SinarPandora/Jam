@@ -82,8 +82,13 @@ class LLMDreamService(
               MasterUtil.notifyMaster(s"%s，我刚才梦见：\n$dream")
             }.unit
         }
-        .catchAll { err =>
-          ZIO.succeed(debug(s"梦境生成失败：${err.getMessage}"))
+        .catchAllCause { cause =>
+          val msg =
+            cause.failureOption
+              .orElse(cause.dieOption.collect { case t: Throwable => t })
+              .map(_.getMessage)
+              .getOrElse(cause.prettyPrint.take(200))
+          ZIO.succeed(debug(s"梦境生成失败：$msg"))
         }
     }
   }

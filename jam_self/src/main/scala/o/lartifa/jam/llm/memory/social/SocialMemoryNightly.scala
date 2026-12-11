@@ -79,7 +79,8 @@ private[social] trait SocialMemoryNightly {
             val prompt =
               SocialFactConsolidator.buildGlobalPrompt(globalPart.autoFacts, globalPart.masterFacts)
             chatClient
-              .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
+              // 思考占用 completion 额度；768 易把 content 挤空，跟 reflect 默认留足余量
+              .complete(prompt.system, prompt.user, maxTokensOverride = Some(2048), reflect = true)
               .flatMap { raw =>
                 SocialFactConsolidator.parseAndValidateGlobal(
                   qqId = qqId,
@@ -141,7 +142,7 @@ private[social] trait SocialMemoryNightly {
                     globalReadOnly = globalReadOnly,
                   )
                 chatClient
-                  .complete(prompt.system, prompt.user, maxTokensOverride = Some(768), reflect = true)
+                  .complete(prompt.system, prompt.user, maxTokensOverride = Some(2048), reflect = true)
                   .flatMap { raw =>
                     SocialFactConsolidator.parseAndValidateChat(
                       qqId = qqId,

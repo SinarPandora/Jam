@@ -40,8 +40,13 @@ class GoASleep(name: String) extends JamCronTask(name) {
       ZIO.foreachParDiscard(JamPluginLoader.loadedComponents.afterSleepTasks) { task =>
         ZIO.attempt(task.apply())
       } *>
-      LLMDreamService.shared.runNightly().catchAll { err =>
-        ZIO.logWarning(s"夜间做梦整理失败：${err.getMessage}")
+      LLMDreamService.shared.runNightly().catchAllCause { cause =>
+        val msg =
+          cause.failureOption
+            .orElse(cause.dieOption.collect { case t: Throwable => t })
+            .map(_.getMessage)
+            .getOrElse(cause.prettyPrint.take(200))
+        ZIO.logWarning(s"夜间做梦整理失败：$msg")
       }
   }
 }

@@ -207,9 +207,10 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
       .flatMap { raw =>
         val usage = extractUsage(raw)
         // Info：生产默认可见，便于核对 DeepSeek 前缀缓存命中
+        // extractContent 必须包在 attempt 里：裸抛会变成 Die，catchAll 接不住
         ZIO
-          .logInfo(s"LLM usage kind=$kind hit=${usage.cacheHit} miss=${usage.cacheMiss} out=${usage.completion}")
-          .as(extractContent(raw))
+          .logInfo(s"LLM usage kind=$kind hit=${usage.cacheHit} miss=${usage.cacheMiss} out=${usage.completion}") *>
+          ZIO.attempt(extractContent(raw))
       }
   }
 
@@ -347,18 +348,37 @@ class OpenAiChatClient(cfg: () => LLMChatConfig = () => LLMChatConfig.config) {
   /**
    * 只取 message.content；reasoning_content 等推理字段一律不要。
    * 正文里若夹着思考标记，调用方再用 [[ReplyBubbles.stripThinking]] 剥掉。
+   * 开思考时若 max_tokens 被推理占满，content 常为空字符串——错误里带上 finish_reason 便于排查。
    */
-  def extractContent(rawJson: String): String =
-    parse(rawJson) \ "choices" match {
+  def extractContent(rawJson: String): String = {
+    val root = parse(rawJson)
+    root \ "choices" match {
       case JArray(choices) if choices.nonEmpty =>
-        choices.head \ "message" \ "content" match {
+        val head = choices.head
+        val finish =
+          head \ "finish_reason" match {
+            case JString(s) => s
+            case _          => ""
+          }
+        val hasReasoning =
+          head \ "message" \ "reasoning_content" match {
+            case JString(s) if s.trim.nonEmpty => true
+            case _                             => false
+          }
+        head \ "message" \ "content" match {
           case JString(text) if text.trim.nonEmpty => text.trim
           case other =>
-            throw new IllegalStateException(s"LLM 响应缺少 message.content: $other")
+            val hint =
+              if (hasReasoning)
+                s"；有 reasoning_content（finish_reason=$finish，多半是思考占满了 max_tokens）"
+              else if (finish.nonEmpty) s"；finish_reason=$finish"
+              else ""
+            throw new IllegalStateException(s"LLM 响应缺少 message.content: $other$hint")
         }
       case other =>
         throw new IllegalStateException(s"LLM 响应缺少 choices: $other / ${rawJson.take(300)}")
     }
+  }
 
   /** 解析 DeepSeek / OpenAI 兼容的 usage（含前缀缓存命中）。缺字段当 0。 */
   def extractUsage(rawJson: String): OpenAiChatClient.Usage = {

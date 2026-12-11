@@ -62,6 +62,25 @@ class OpenAiChatClientSpec extends AnyFlatSpec with Matchers {
     }.getMessage should include("choices")
   }
 
+  it should "fail on empty content and mention reasoning_content when thinking filled the budget" in {
+    val raw =
+      """{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"","reasoning_content":"先想一想……"}}]}"""
+    val msg = intercept[IllegalStateException] {
+      client.extractContent(raw)
+    }.getMessage
+    msg should include("message.content")
+    msg should include("reasoning_content")
+    msg should include("finish_reason=length")
+  }
+
+  it should "fail on empty content with finish_reason even without reasoning_content" in {
+    val raw =
+      """{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"   "}}]}"""
+    intercept[IllegalStateException] {
+      client.extractContent(raw)
+    }.getMessage should include("finish_reason=stop")
+  }
+
   "OpenAiChatClient.extractUsage" should "read DeepSeek cache hit/miss fields" in {
     val raw =
       """{"usage":{"prompt_tokens":100,"prompt_cache_hit_tokens":80,"prompt_cache_miss_tokens":20,"completion_tokens":5},"choices":[{"message":{"content":"ok"}}]}"""
