@@ -66,4 +66,17 @@ class TopicCardReflectorSpec extends AnyFlatSpec with Matchers {
     val action = TopicCardReflector.fallbackAction(batch, Nil, System.currentTimeMillis())
     action.get shouldBe a[TopicCardAction.CreateCard]
   }
+
+  "TopicCardReflector.buildPrompt" should "label bot lines as 你(机器人) and instruct not putting 你 in participants" in {
+    val now = System.currentTimeMillis()
+    val batch = List(
+      IncomingLine(10L, 42L, "习子", "我今天早点睡", now),
+      IncomingLine(10L, 9L, "你", "好呀，晚安", now + 1000L, isBot = true),
+    )
+    val prompt = TopicCardReflector.buildPrompt(batch, Nil)
+    prompt.system should include("你(机器人)")
+    prompt.system should include("不要写「你」")
+    prompt.user should include("习子：我今天早点睡")
+    prompt.user should include("你(机器人)：好呀，晚安")
+  }
 }

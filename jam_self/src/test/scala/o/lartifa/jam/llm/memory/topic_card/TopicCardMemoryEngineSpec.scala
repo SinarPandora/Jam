@@ -74,13 +74,6 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
       visionMaxSide = 0,
       visionMaxCount = 0,
       visionDetail = "low",
-
-
-
-
-
-
-
       autoDream = false,
       dreamContextSize = 12,
       topicCard = topic,
@@ -459,5 +452,46 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
       bits.isRecap shouldBe true
       bits.eventMemory should include("昨天午饭")
     }
+  }
+
+  it should "resolve preferredName from socialPool in observeIncoming when social is enabled" in {
+    val now = LocalDateTime.of(2026, 12, 8, 17, 0)
+    val captured = new AtomicReference[String]("")
+    val stubSocialPool = new o.lartifa.jam.pool.SocialMemoryPool(null) {
+      override def getProfile(qqId: Long): Task[Option[o.lartifa.jam.database.SocialProfileRecord]] =
+        ZIO.succeed(
+          if (qqId == 42L)
+            Some(o.lartifa.jam.database.SocialProfileRecord(qqId = 42L, preferredName = "习子", lastSeenAt = now, updatedAt = now))
+          else None,
+        )
+    }
+    val topic = quietTopic(batchSize = 1).copy(social = SocialSettings(enabled = true))
+    val cfg = baseCfg(topic = topic)
+    val stubClient = new OpenAiChatClient(() => cfg) {
+      override def complete(s: String, u: String, m: Option[Int], w: Boolean, i: List[String], d: String, r: Boolean, dt: Boolean): Task[String] =
+        ZIO.succeed { captured.set(u); "[]" }
+    }
+    val buffer = TestSupport.runZio(TopicCardBuffer.make(new ChatDebouncer()))
+    val engine = new TopicCardMemoryEngine(
+      pool = new ChatTopicCardPool(null) {
+        override def listRecentForMerge(chat: ChatInfo, since: LocalDateTime, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+          ZIO.succeed(Nil)
+        override def listLatest(c: ChatInfo, l: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+      },
+      chatClient = stubClient,
+      buffer = buffer,
+      social = new SocialMemoryService(pool = stubSocialPool, chatClient = stubClient, cfg = () => cfg) {
+        override def touchIncoming(event: o.lartifa.jam.onebot.domain.ChatMessage): Task[Unit] = ZIO.unit
+        override def observeBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = ZIO.unit
+      },
+      preference = new PreferenceMemoryService(chatClient = stubClient, cfg = () => cfg),
+      netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(chatClient = stubClient, cfg = () => cfg),
+      socialPool = stubSocialPool,
+      cfg = () => cfg,
+    )
+    val msg = groupMsg(10L, "下班了好累", 42L, 88L).copy(sender = SenderInfo(42L, nickname = Some("神父今天填坑了吗")))
+    TestSupport.runZio(engine.observeIncoming(msg, "下班了好累"))
+    captured.get() should include("习子：下班了好累")
+    captured.get() should not include "神父今天填坑了吗"
   }
 }

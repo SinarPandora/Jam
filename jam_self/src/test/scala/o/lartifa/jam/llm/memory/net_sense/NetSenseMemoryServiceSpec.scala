@@ -102,6 +102,8 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
     reflectUserCalls: AtomicReference[List[String]] = new AtomicReference(Nil),
     reflectKey: String = "",
     chats: List[ChatInfo] = Nil,
+    preferredNames: Map[Long, String] = Map.empty,
+    quotedById: Map[Long, MessageRecord] = Map.empty,
   )(body: (NetSensePool, NetSenseMemoryService, AtomicReference[LLMChatConfig]) => A): A = {
     Class.forName("org.h2.Driver")
     val hikari = new HikariConfig()
@@ -171,6 +173,9 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
         nowMs = () => fixedNowMs,
         recentMessages = (_, _) => ZIO.succeed(recentMsgs.get()),
         activeChats = () => chats,
+        preferredNamesLookup = _ => ZIO.succeed(preferredNames),
+        lookupMessageById = id => ZIO.succeed(quotedById.get(id)),
+        characterName = () => "艾尔菲斯",
       )
       body(pool, svc, cfgRef)
     } finally ds.close()
@@ -324,6 +329,29 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
       prompt should not include "不该出现"
       val row = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
       row.meaning should include("近窗")
+    }
+  }
+
+  it should "resolve preferred names and expand quotes and mentions when extracting from conversation" in {
+    val botPrev = msgRecord(1L, 100L, "艾尔菲斯", "今天谁值班", fixedNow.minusMinutes(20))
+    val recent = Seq(
+      msgRecord(2L, 42L, "Sinar", "[CQ:reply,id=1]呼叫[CQ:at,qq=7]极速暗器上线了", fixedNow.minusMinutes(10)),
+    )
+    val callsRef = new AtomicReference[List[String]](Nil)
+    val chat = ChatInfo(MessageType.GROUP, 99L)
+    withService(
+      recentMsgs = new AtomicReference(recent),
+      reflectReply = new AtomicReference("[]"),
+      reflectUserCalls = callsRef,
+      reflectKey = "sk-reflect",
+      chats = List(chat),
+      preferredNames = Map(42L -> "喵君", 7L -> "花匠"),
+      quotedById = Map(1L -> botPrev),
+    ) { (_, svc, _) =>
+      TestSupport.runZio(svc.runNightlyMaintenance())
+      val prompt = callsRef.get().mkString("\n")
+      prompt should include("喵君：[引用]你：今天谁值班呼叫 @花匠极速暗器上线了")
+      prompt should not include "Sinar"
     }
   }
 }

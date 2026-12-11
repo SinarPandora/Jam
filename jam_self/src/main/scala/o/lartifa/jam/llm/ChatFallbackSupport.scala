@@ -3,6 +3,7 @@ package o.lartifa.jam.llm
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.pool.{JamContext, MessagePool, SocialMemoryPool}
 import zio.{Task, ZIO}
 
@@ -169,6 +170,67 @@ object ChatFallbackSupport {
     (id: Long) =>
       if (selfId > 0 && id == selfId) selfName.orElse(preferred.get(id)).orElse(fromHist.get(id))
       else preferred.get(id).orElse(fromHist.get(id))
+  }
+
+  /**
+   * 批量补齐引用记录、查首选称呼，并展开记录列表中的 `[CQ:reply]` 与 `[CQ:at]`（引用机器人标成 `你`）。
+   */
+  def expandHistoryWithPreferred(
+    records: Seq[MessageRecord],
+    selfId: Long,
+    characterName: String,
+    extraNameIds: Iterable[Long] = Nil,
+    extraTexts: Iterable[String] = Nil,
+    preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] = ids => preferredNamesByQQ(ids),
+    lookupMessageById: Long => Task[Option[MessageRecord]] = defaultLookupMessage,
+  ): Task[(Seq[MessageRecord], Map[Long, String], Long => Option[String], Map[Long, MessageRecord])] = {
+    val histById = records.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+    val replyIds =
+      (records.iterator.map(r => Option(r.message).getOrElse("")) ++ extraTexts.iterator)
+        .flatMap(ReplyExpand.extractIds)
+        .toList
+        .distinct
+    val missingIds = replyIds.filterNot(histById.contains)
+    ZIO
+      .foreach(missingIds)(id => lookupMessageById(id).orLogDefault("按消息编号查引用记录失败", None).map(id -> _))
+      .flatMap { fetched =>
+        val quotedById = histById ++ fetched.iterator.collect { case (id, Some(rec)) => id -> rec }.toMap
+        val nameIds =
+          extraNameIds.toList :::
+            records.iterator
+              .flatMap(r => r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse("")))
+              .toList :::
+            quotedById.values.iterator
+              .flatMap(q => q.senderId :: ReplyExpand.extractAtQQIds(Option(q.message).getOrElse("")))
+              .toList :::
+            extraTexts.iterator.flatMap(ReplyExpand.extractAtQQIds).toList
+        preferredNamesLookup(nameIds)
+          .orLogDefault("批量查首选称呼失败", Map.empty)
+          .map { preferred =>
+            val nameOf =
+              senderNameResolver(records ++ quotedById.values.toSeq, selfId, characterName, preferred)
+            val expanded = records.map { r =>
+              val raw = Option(r.message).getOrElse("")
+              val out = ReplyExpand.expandForChat(
+                raw,
+                id =>
+                  quotedById.get(id).map { q =>
+                    val who =
+                      if (selfId > 0L && q.senderId == selfId) "你"
+                      else
+                        nameOf(q.senderId)
+                          .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
+                          .getOrElse(s"用户${q.senderId}")
+                    val inner = ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf)
+                    ReplyExpand.formatQuote(who, inner)
+                  },
+                nameOf,
+              )
+              r.copy(message = out)
+            }
+            (expanded, preferred, nameOf, quotedById)
+          }
+      }
   }
 
 

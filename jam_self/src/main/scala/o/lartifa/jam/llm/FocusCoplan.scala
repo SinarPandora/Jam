@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.JamContext
@@ -65,25 +67,61 @@ object FocusCoplan {
     }
   }
 
-  def gatherMemberContext(members: List[ChatInfo], perChatLimit: Int): Task[String] = {
+  def gatherMemberContext(
+    members: List[ChatInfo],
+    perChatLimit: Int,
+    botSelfId: Long = 0L,
+    preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
+      ids => ChatFallbackService.preferredNamesByQQ(ids),
+    lookupMessageById: Long => Task[Option[MessageRecord]] =
+      ChatFallbackSupport.defaultLookupMessage,
+    memberHistoryLookup: (ChatInfo, Int) => Task[Seq[MessageRecord]] =
+      (member, limit) => JamContext.messagePool.lastsForChat(member, limit, 1),
+    characterName: () => String = () => scala.util.Try(JamConfig.config.name).getOrElse(""),
+  ): Task[String] = {
     if (members.isEmpty || perChatLimit <= 0) ZIO.succeed("")
-    else
+    else {
+      val fetchLimit = math.min(80, perChatLimit * 2 + 4)
       ZIO
-        .foreach(members) { member =>
-          JamContext.messagePool
-            .lastsForChat(member, math.min(80, perChatLimit * 2 + 4), 1)
-            .map { rows =>
-              val lines = ChatPromptBuilder
-                .forPrompt(rows)
-                .take(perChatLimit)
-                .reverseIterator
-                .map(r => ChatPromptBuilder.formatRecord(r, r.selfId))
-                .mkString("\n")
-              if (lines.isEmpty) None
-              else Some(s"[${member.serialize}]\n$lines")
-            }
+        .foreach(members)(member => memberHistoryLookup(member, fetchLimit).map(member -> _))
+        .flatMap { fetched =>
+          val perMember = fetched.map { case (member, rows) =>
+            member -> ChatPromptBuilder.forPrompt(rows).take(perChatLimit).reverse
+          }
+          val allRows = perMember.flatMap(_._2)
+          if (allRows.isEmpty) ZIO.succeed("")
+          else {
+            val effectiveSelfId =
+              if (botSelfId > 0L) botSelfId
+              else allRows.iterator.map(_.selfId).find(_ > 0L).getOrElse(0L)
+            ChatFallbackSupport
+              .expandHistoryWithPreferred(
+                records = allRows,
+                selfId = effectiveSelfId,
+                characterName = characterName(),
+                preferredNamesLookup = preferredNamesLookup,
+                lookupMessageById = lookupMessageById,
+              )
+              .map { case (expandedAll, preferred, _, _) =>
+                var offset = 0
+                perMember
+                  .flatMap { case (member, rows) =>
+                    val slice = expandedAll.slice(offset, offset + rows.size)
+                    offset += rows.size
+                    val lines = slice.iterator
+                      .map { r =>
+                        val rowSelfId = if (effectiveSelfId > 0L) effectiveSelfId else r.selfId
+                        ChatPromptBuilder.formatRecord(r, rowSelfId, redactImages = true, preferredNamesByQQ = preferred)
+                      }
+                      .mkString("\n")
+                    if (lines.isEmpty) None
+                    else Some(s"[${member.serialize}]\n$lines")
+                  }
+                  .mkString("\n\n")
+              }
+          }
         }
-        .map(_.flatten.mkString("\n\n"))
+    }
   }
 
   def deliver(

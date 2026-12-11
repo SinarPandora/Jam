@@ -1,5 +1,6 @@
 package o.lartifa.jam.llm.memory.social
 
+import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -120,5 +121,22 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     SocialReflector.DefaultSystem should include("必须保留具体名字")
     SocialReflector.DefaultSystem should include("mushroom")
     SocialReflector.DefaultSystem should include("禁止抽干成")
+  }
+
+  "SocialReflector.buildFastPrompt" should "include known preferredName and aliases when profile is provided" in {
+    val now = java.time.LocalDateTime.of(2026, 12, 5, 12, 0)
+    val profile = o.lartifa.jam.database.SocialProfileRecord(
+      qqId = 101L,
+      preferredName = "习子",
+      aliases = SocialAliasCodec.encode(List("神父今天填坑了吗", "阿习")),
+      lastSeenAt = now,
+      updatedAt = now,
+    )
+    val line = IncomingLine(1L, 101L, "神父今天填坑了吗", "以后直接叫我老习就行", 1L)
+    val prompt = SocialReflector.buildFastPrompt(line, Some(profile))
+    prompt.user should include("当前说话人：习子(101)")
+    prompt.user should include("首选称呼「习子」")
+    prompt.user should include("神父今天填坑了吗")
+    prompt.user should include("阿习")
   }
 }

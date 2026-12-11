@@ -33,6 +33,7 @@ object TopicCardReflector {
       |- 与已有卡片同一话题用 update，并给出合并后的新摘要
       |- 新话题用 create
       |- 纯无意义水话返回 []
+      |- 发言行里的「你(机器人)」是机器人本人，participants 只填实际参与聊天的群友称呼，不要写「你」
       |- 只记客观发生了什么、谁表达了什么观点；严禁把群友调侃改写成机器人自身设定""".stripMargin.trim
 
   def buildPrompt(
@@ -49,7 +50,9 @@ object TopicCardReflector {
               .toLocalTime
               .toString
               .take(5)
-            val who = Option(l.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${l.senderId}")
+            val who =
+              if (l.isBot) "你(机器人)"
+              else Option(l.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${l.senderId}")
             s"$when $who：${l.text}"
           }
           .mkString("\n")

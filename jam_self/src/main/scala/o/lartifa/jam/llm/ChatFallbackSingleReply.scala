@@ -48,7 +48,15 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
     val rawTrigger = turnText.getOrElse(Option(event.message).getOrElse(""))
     for {
       triggerText <- expandReplies(event, rawTrigger)
-      ctx <- FocusCoplan.gatherMemberContext(members, math.max(c.focusContextSize, 1))
+      preferred <- preferredNamesLookup(List(event.senderId))
+      ctx <- FocusCoplan.gatherMemberContext(
+        members,
+        math.max(c.focusContextSize, 1),
+        botSelfId = event.selfId,
+        preferredNamesLookup = preferredNamesLookup,
+        lookupMessageById = lookupMessageById,
+        characterName = characterName,
+      )
       shownTrigger =
         if (visionEnabled()) ChatCurrentImages.redactCqImages(triggerText)
         else triggerText
@@ -58,7 +66,7 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
         memberContext = ctx,
         trigger = chat,
         triggerText = shownTrigger,
-        triggerSpeaker = ChatPromptBuilder.speakerOf(event),
+        triggerSpeaker = ChatPromptBuilder.speakerOf(event, event.selfId, preferred.getOrElse(event.senderId, "")),
       )
       images =
         if (visionEnabled())

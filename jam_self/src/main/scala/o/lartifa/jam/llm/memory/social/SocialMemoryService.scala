@@ -96,29 +96,34 @@ class SocialMemoryService(
     if (!settings.enabled || !SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
     else if (cfg().resolvedReflectApiKey.isBlank) ZIO.unit
     else {
-      val prompt = SocialReflector.buildFastPrompt(line)
-      chatClient
-        .complete(prompt.system, prompt.user, reflect = true)
-        .flatMap { raw =>
-          SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(line.senderId)) match {
-            case None => ZIO.logDebug("社交快车道解析失败，跳过")
-            case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
-            case Some(delta) =>
-              val selfId = math.max(0L, botSelfId())
-              val guarded =
-                SocialScopeGuard.enforce(
-                  delta,
-                  chat,
-                  presentSpeakers = Set(line.senderId).filter(_ != selfId),
-                  botSelfId = selfId,
-                  botName = botName(),
-                  masterPresent = masterIds().contains(line.senderId),
-                )
-              pool.applyDelta(guarded, settings, now, botSelfId = selfId, botName = botName())
-          }
-        }
-        .catchAll { err =>
-          ZIO.logDebug(s"社交快车道失败：${err.getMessage}")
+      pool
+        .getProfile(line.senderId)
+        .orLogDefault("社交快车道读取人物档案失败", None)
+        .flatMap { knownProfile =>
+          val prompt = SocialReflector.buildFastPrompt(line, knownProfile)
+          chatClient
+            .complete(prompt.system, prompt.user, reflect = true)
+            .flatMap { raw =>
+              SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(line.senderId)) match {
+                case None => ZIO.logDebug("社交快车道解析失败，跳过")
+                case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
+                case Some(delta) =>
+                  val selfId = math.max(0L, botSelfId())
+                  val guarded =
+                    SocialScopeGuard.enforce(
+                      delta,
+                      chat,
+                      presentSpeakers = Set(line.senderId).filter(_ != selfId),
+                      botSelfId = selfId,
+                      botName = botName(),
+                      masterPresent = masterIds().contains(line.senderId),
+                    )
+                  pool.applyDelta(guarded, settings, now, botSelfId = selfId, botName = botName())
+              }
+            }
+            .catchAll { err =>
+              ZIO.logDebug(s"社交快车道失败：${err.getMessage}")
+            }
         }
     }
   }

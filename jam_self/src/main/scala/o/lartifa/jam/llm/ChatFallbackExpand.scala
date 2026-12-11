@@ -149,6 +149,53 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
       }
   }
 
+  protected def expandCandidateTriggerLine(
+    triggerEvent: ChatMessage,
+    histById: Map[Long, MessageRecord],
+    nameOf: Long => Option[String],
+    preferred: Map[Long, String],
+  ): Task[TopicLineGrouper.LineMessage] = {
+    val raw = Option(triggerEvent.message).getOrElse("")
+    val replyIds = ReplyExpand.extractIds(raw)
+    val missingIds = replyIds.filterNot(histById.contains)
+    ZIO
+      .foreach(missingIds)(id => lookupMessageById(id).orLogDefault("触发句引用补全失败", None).map(id -> _))
+      .map { fetched =>
+        val lookup = histById ++ fetched.iterator.collect { case (id, Some(rec)) => id -> rec }.toMap
+        val quotesBot =
+          triggerEvent.selfId > 0L &&
+            replyIds.exists(id => lookup.get(id).exists(_.senderId == triggerEvent.selfId))
+        val expanded = ReplyExpand.expandForChat(
+          raw,
+          id =>
+            lookup.get(id).map { q =>
+              val who =
+                if (triggerEvent.selfId > 0L && q.senderId == triggerEvent.selfId) "你"
+                else
+                  nameOf(q.senderId)
+                    .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
+                    .getOrElse(s"用户${q.senderId}")
+              ReplyExpand.formatQuote(who, ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf))
+            },
+          nameOf,
+        )
+        TopicLineGrouper.LineMessage(
+          messageId = triggerEvent.messageId,
+          senderId = triggerEvent.senderId,
+          senderName = ChatPromptBuilder.speakerOf(
+            triggerEvent,
+            triggerEvent.selfId,
+            preferred.getOrElse(triggerEvent.senderId, ""),
+          ),
+          rawText = raw,
+          expandedText = expanded,
+          timestampMs = System.currentTimeMillis(),
+          isBot = false,
+          quotedBot = quotesBot,
+        )
+      }
+  }
+
   protected def saveBotReply(event: ChatMessage, text: String, messageId: Long): Task[Boolean] =
     recordBotReplyWithId match {
       case Some(fn) => fn(event, text, messageId)

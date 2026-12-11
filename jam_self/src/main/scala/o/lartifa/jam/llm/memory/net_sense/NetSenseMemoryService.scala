@@ -1,9 +1,17 @@
 package o.lartifa.jam.llm.memory.net_sense
 
+import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord, NetSenseTermRecord}
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
-import o.lartifa.jam.llm.{ChatPromptBuilder, LLMChatConfig, LLMChatSessionGate, OpenAiChatClient}
+import o.lartifa.jam.llm.{
+  ChatFallbackService,
+  ChatFallbackSupport,
+  ChatPromptBuilder,
+  LLMChatConfig,
+  LLMChatSessionGate,
+  OpenAiChatClient,
+}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, NetSensePool}
 import _root_.zio.{Task, ZIO}
@@ -23,6 +31,11 @@ class NetSenseMemoryService(
     (chat, limit) => JamContext.messagePool.lastsForChat(chat, limit, 1),
   activeChats: () => List[ChatInfo] =
     () => LLMChatSessionGate.snapshot.flatMap(ChatInfo.parseKey),
+  preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
+    ids => ChatFallbackService.preferredNamesByQQ(ids),
+  lookupMessageById: Long => Task[Option[MessageRecord]] =
+    ChatFallbackSupport.defaultLookupMessage,
+  characterName: () => String = () => scala.util.Try(JamConfig.config.name).getOrElse(""),
 ) {
   private def settings: NetSenseSettings = cfg().topicCard.netSense
 
@@ -239,56 +252,78 @@ class NetSenseMemoryService(
     s: NetSenseSettings,
     callKind: String,
   ): Task[List[NetSenseDraft]] = {
-    val dialogueLines = formatDialogueWindow(windowMsgs, maxLines = 80, maxTotalChars = 3600)
-    if (dialogueLines.isEmpty) ZIO.succeed(Nil)
+    val sliced = windowMsgs.takeRight(80)
+    if (sliced.isEmpty) ZIO.succeed(Nil)
     else {
-      val prompt = NetSenseNightlyExtractor.buildConversationPrompt(dialogueLines, cards)
-      val maxTok = if (callKind == "noon") Some(1024) else None
-      val call =
-        if (callKind.nonEmpty)
-          chatClient.completeAs(
-            callKind,
-            prompt.system,
-            prompt.user,
-            maxTokensOverride = maxTok,
-            reflect = true,
-            webSearch = false,
+      val effectiveSelfId = sliced.iterator.map(_.selfId).find(_ > 0L).getOrElse(0L)
+      ChatFallbackSupport
+        .expandHistoryWithPreferred(
+          records = sliced,
+          selfId = effectiveSelfId,
+          characterName = characterName(),
+          preferredNamesLookup = preferredNamesLookup,
+          lookupMessageById = lookupMessageById,
+        )
+        .flatMap { case (expanded, preferred, _, _) =>
+          val dialogueLines = formatDialogueWindow(
+            expanded.toList,
+            maxTotalChars = 3600,
+            effectiveSelfId = effectiveSelfId,
+            preferred = preferred,
           )
-        else
-          chatClient.complete(
-            prompt.system,
-            prompt.user,
-            maxTokensOverride = maxTok,
-            reflect = true,
-            webSearch = false,
-          )
-      call
-        .map { raw =>
-          NetSenseNightlyExtractor
-            .parseDraftsStrict(raw, s.nightlyConfidence)
-            .getOrElse(ruleFallback(windowMsgs, cards, s))
-        }
-        .catchAllCause { cause =>
-          val msg =
-            cause.failureOption
-              .orElse(cause.dieOption.collect { case t: Throwable => t })
-              .map(_.getMessage)
-              .getOrElse(cause.prettyPrint.take(200))
-          ZIO
-            .logDebug(s"网感原文提炼失败，改用规则：$msg")
-            .as(ruleFallback(windowMsgs, cards, s))
+          if (dialogueLines.isEmpty) ZIO.succeed(Nil)
+          else {
+            val prompt = NetSenseNightlyExtractor.buildConversationPrompt(dialogueLines, cards)
+            val maxTok = if (callKind == "noon") Some(1024) else None
+            val call =
+              if (callKind.nonEmpty)
+                chatClient.completeAs(
+                  callKind,
+                  prompt.system,
+                  prompt.user,
+                  maxTokensOverride = maxTok,
+                  reflect = true,
+                  webSearch = false,
+                )
+              else
+                chatClient.complete(
+                  prompt.system,
+                  prompt.user,
+                  maxTokensOverride = maxTok,
+                  reflect = true,
+                  webSearch = false,
+                )
+            call
+              .map { raw =>
+                NetSenseNightlyExtractor
+                  .parseDraftsStrict(raw, s.nightlyConfidence)
+                  .getOrElse(ruleFallback(windowMsgs, cards, s))
+              }
+              .catchAllCause { cause =>
+                val msg =
+                  cause.failureOption
+                    .orElse(cause.dieOption.collect { case t: Throwable => t })
+                    .map(_.getMessage)
+                    .getOrElse(cause.prettyPrint.take(200))
+                ZIO
+                  .logDebug(s"网感原文提炼失败，改用规则：$msg")
+                  .as(ruleFallback(windowMsgs, cards, s))
+              }
+          }
         }
     }
   }
 
   private def formatDialogueWindow(
     msgs: List[MessageRecord],
-    maxLines: Int,
     maxTotalChars: Int,
+    effectiveSelfId: Long,
+    preferred: Map[Long, String],
   ): List[String] = {
-    val lines = msgs.takeRight(maxLines).map { r =>
+    val lines = msgs.map { r =>
       val hhmm = r.timestamp.toLocalTime.toString.take(5)
-      val body = ChatPromptBuilder.formatRecord(r, r.selfId, redactImages = true)
+      val rowSelfId = if (r.selfId > 0L) r.selfId else effectiveSelfId
+      val body = ChatPromptBuilder.formatRecord(r, rowSelfId, redactImages = true, preferredNamesByQQ = preferred)
       s"$hhmm $body"
     }
     var used = 0

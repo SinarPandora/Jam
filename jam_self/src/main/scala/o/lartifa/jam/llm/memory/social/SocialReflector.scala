@@ -113,10 +113,22 @@ object SocialReflector {
     Prompt(DefaultSystem, user)
   }
 
-  def buildFastPrompt(line: IncomingLine): Prompt = {
-    val who = Option(line.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${line.senderId}")
+  def buildFastPrompt(line: IncomingLine, knownProfile: Option[SocialProfileRecord] = None): Prompt = {
+    val prefOpt = knownProfile.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty))
+    val who =
+      prefOpt
+        .orElse(Option(line.senderName).map(_.trim).filter(_.nonEmpty))
+        .getOrElse(s"用户${line.senderId}")
+    val profileHint = knownProfile match {
+      case Some(p) =>
+        val pref = prefOpt.getOrElse("（未定）")
+        val aliases = SocialAliasCodec.decode(p.aliases).filterNot(_ == pref).take(6)
+        val aliasPart = if (aliases.nonEmpty) s"，已知外号/名片：${aliases.mkString("、")}" else ""
+        s"\n已知档案：首选称呼「$pref」$aliasPart"
+      case None => ""
+    }
     val user =
-      s"""当前说话人：$who(${line.senderId})
+      s"""当前说话人：$who(${line.senderId})$profileHint
          |本句：${line.text}
          |
          |这句像是明确的称呼约定 / 忌口雷点 / 要求忘掉。请只针对此人输出 profiles 增量 JSON（relations 可为空数组）。""".stripMargin

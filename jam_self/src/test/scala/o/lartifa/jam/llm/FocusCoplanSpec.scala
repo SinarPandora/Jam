@@ -59,4 +59,54 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
     clockIdx should be >= 0
     jsonIdx should be > clockIdx
   }
+
+  "FocusCoplan.gatherMemberContext" should "resolve preferred names and expand bot quotes and mentions" in {
+    val now = java.time.LocalDateTime.of(2026, 12, 8, 17, 0)
+    val botPrev = o.lartifa.jam.database.MessageRecord(
+      id = 1L,
+      message = "别熬夜啦",
+      messageId = 10L,
+      senderId = 9L,
+      selfId = 9L,
+      senderName = "艾尔菲斯",
+      timestamp = now,
+    )
+    val groupRows = Seq(
+      o.lartifa.jam.database.MessageRecord(
+        id = 2L,
+        message = "[CQ:reply,id=10]马上睡了 [CQ:at,qq=22]",
+        messageId = 11L,
+        senderId = 11L,
+        selfId = 9L,
+        senderName = "神父今天填坑了吗",
+        timestamp = now.plusSeconds(10),
+      ),
+    )
+    val privRows = Seq(
+      o.lartifa.jam.database.MessageRecord(
+        id = 3L,
+        message = "晚安",
+        messageId = 12L,
+        senderId = 22L,
+        selfId = 9L,
+        senderName = "Sinar",
+        timestamp = now.plusSeconds(20),
+      ),
+    )
+    val ctx = o.lartifa.jam.testing.TestSupport.runZio {
+      FocusCoplan.gatherMemberContext(
+        members = members,
+        perChatLimit = 4,
+        botSelfId = 9L,
+        preferredNamesLookup = _ => zio.ZIO.succeed(Map(11L -> "习子", 22L -> "喵君")),
+        lookupMessageById = id => zio.ZIO.succeed(if (id == 10L) Some(botPrev) else None),
+        memberHistoryLookup = (c, _) => zio.ZIO.succeed(if (c == group) groupRows else privRows),
+        characterName = () => "艾尔菲斯",
+      )
+    }
+    ctx should include("习子：[引用]你：别熬夜啦马上睡了  @喵君")
+    ctx should include("喵君：晚安")
+    ctx should not include "神父今天填坑了吗"
+    ctx should not include "Sinar"
+  }
 }

@@ -118,36 +118,49 @@ object GroupEchoFollow {
     excludeMessageIds: Set[Long] = Set.empty,
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LLMChatConfig = () => LLMChatConfig.config,
+    preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
+      ids => ChatFallbackService.preferredNamesByQQ(ids),
+    lookupMessageById: Long => Task[Option[MessageRecord]] =
+      ChatFallbackSupport.defaultLookupMessage,
+    recentHistoryLookup: (ChatMessage, Int) => Task[Seq[MessageRecord]] =
+      (e, n) => JamContext.messagePool.lasts(e, n, 1),
+    characterName: () => String = () => scala.util.Try(JamConfig.config.name).getOrElse(""),
   ): Task[Verdict] = {
     val c = cfg()
     val system =
       Option(c.echoFollowPrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
     val drop = excludeMessageIds + event.messageId
-    JamContext.messagePool
-      .lasts(event, 8, 1)
+    recentHistoryLookup(event, 8)
       .orLogDefault("群复读读取近期消息失败", Seq.empty)
       .flatMap { history =>
         val usable =
           ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
-        val nameOf =
-          ChatFallbackService.senderNameResolver(usable, event.selfId, JamConfig.config.name)
-        val shownCurrent = ReplyExpand.expandMentions(hit.text, nameOf)
-        val lines = usable.reverseIterator
-          .map { r =>
-            val shown = r.copy(message = ReplyExpand.expandMentions(Option(r.message).getOrElse(""), nameOf))
-            ChatPromptBuilder.formatRecord(shown, event.selfId)
+        ChatFallbackSupport
+          .expandHistoryWithPreferred(
+            records = usable,
+            selfId = event.selfId,
+            characterName = characterName(),
+            extraNameIds = List(event.senderId),
+            extraTexts = List(hit.text),
+            preferredNamesLookup = preferredNamesLookup,
+            lookupMessageById = lookupMessageById,
+          )
+          .flatMap { case (expandedUsable, preferred, nameOf, _) =>
+            val shownCurrent = ReplyExpand.expandMentions(hit.text, nameOf)
+            val lines = expandedUsable.reverseIterator
+              .map(r => ChatPromptBuilder.formatRecord(r, event.selfId, preferredNamesByQQ = preferred))
+              .toList
+            val user = buildUser(
+              lines,
+              shownCurrent,
+              speaker = ChatPromptBuilder.speakerOf(event, event.selfId, preferred.getOrElse(event.senderId, "")),
+              humanCount = hit.humanSenderIds.size,
+            )
+            client
+              .completeAs("echo", system, user, maxTokensOverride = Some(8), webSearch = false)
+              .map(raw => parse(raw).getOrElse(Verdict.Skip))
+              .orLogDefault("群复读判决调用失败", Verdict.Skip)
           }
-          .toList
-        val user = buildUser(
-          lines,
-          shownCurrent,
-          speaker = ChatPromptBuilder.speakerOf(event),
-          humanCount = hit.humanSenderIds.size,
-        )
-        client
-          .completeAs("echo", system, user, maxTokensOverride = Some(8), webSearch = false)
-          .map(raw => parse(raw).getOrElse(Verdict.Skip))
-          .orLogDefault("群复读判决调用失败", Verdict.Skip)
       }
   }
 

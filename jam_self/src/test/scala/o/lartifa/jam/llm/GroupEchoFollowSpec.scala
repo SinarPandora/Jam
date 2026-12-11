@@ -3,10 +3,13 @@ package o.lartifa.jam.llm
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.onebot.domain.{GroupMessage, PrivateMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+import o.lartifa.jam.testing.TestSupport
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
+import zio.{Task, ZIO}
 
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicReference
 
 class GroupEchoFollowSpec extends AnyFlatSpec with Matchers {
 
@@ -204,5 +207,64 @@ class GroupEchoFollowSpec extends AnyFlatSpec with Matchers {
     )
     GroupEchoFollow.classify(pm, hist, "冲", cfg()) shouldBe None
     GroupEchoFollow.classify(group("冲"), hist, "冲", cfg(enabled = false)) shouldBe None
+  }
+
+  "GroupEchoFollow.decide" should "use preferred names and expand quoted bot messages in history" in {
+    val userPromptRef = new AtomicReference[String]("")
+    val c = cfg()
+    val stubClient = new OpenAiChatClient(() => c) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] =
+        ZIO.succeed {
+          userPromptRef.set(user)
+          "跟"
+        }
+    }
+    val botPrev = record(1L, "别起哄了", sender = 9L, messageId = 10L).copy(senderName = "艾尔菲斯")
+    val hist = Seq(
+      record(3L, "冲", sender = 22L, messageId = 12L).copy(senderName = "Sinar"),
+      record(2L, "[CQ:reply,id=10]冲", sender = 11L, messageId = 11L).copy(senderName = "神父今天填坑了吗"),
+    )
+    val event = GroupMessage(
+      postType = "message",
+      messageType = "group",
+      messageId = 99L,
+      senderId = 22L,
+      selfId = 9L,
+      time = 1L,
+      message = "冲",
+      rawMessage = "冲",
+      font = 0L,
+      subType = None,
+      groupId = 88L,
+      sender = SenderInfo(22L, nickname = Some("Sinar")),
+      outbound = noopOut,
+    )
+    val verdict = TestSupport.runZio {
+      GroupEchoFollow.decide(
+        event = event,
+        hit = GroupEchoFollow.Hit("冲", Set(11L, 22L)),
+        client = stubClient,
+        cfg = () => c,
+        preferredNamesLookup = _ => ZIO.succeed(Map(11L -> "习子", 22L -> "喵君")),
+        lookupMessageById = id => ZIO.succeed(if (id == 10L) Some(botPrev) else None),
+        recentHistoryLookup = (_, _) => ZIO.succeed(hist),
+        characterName = () => "艾尔菲斯",
+      )
+    }
+    verdict shouldBe GroupEchoFollow.Verdict.Follow
+    val prompt = userPromptRef.get()
+    prompt should include("习子：[引用]你：别起哄了冲")
+    prompt should include("喵君：冲")
+    prompt should not include "神父今天填坑了吗"
+    prompt should not include "Sinar"
   }
 }
