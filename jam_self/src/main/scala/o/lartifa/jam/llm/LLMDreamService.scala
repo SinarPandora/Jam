@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.util.MasterUtil
+import o.lartifa.jam.llm.memory.NoonMemorySettings
 import o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.social.SocialMemoryService
@@ -13,6 +14,7 @@ import java.time.ZonedDateTime
 
 /**
  * 夜间整理：就寝后跑社交 / 喜好 / 网感维护；推梦素材只来自话题卡侧选题，写成梦后推一次。
+ * 中午另有 [[runNoon]]：轻量维护、不推梦、不碰睡眠模式。
  */
 class LLMDreamService(
   client: OpenAiChatClient = OpenAiChatClient.shared,
@@ -21,6 +23,7 @@ class LLMDreamService(
   netSense: NetSenseMemoryService = NetSenseMemoryService.shared,
   topicPicker: DreamTopicPickService = DreamTopicPickService.shared,
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
+  noonCfg: () => NoonMemorySettings = () => NoonMemorySettings.load(),
 ) {
   private def debug(msg: String): Unit =
     try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[LLMDreamService]).debug(msg))
@@ -47,6 +50,23 @@ class LLMDreamService(
           else pickDreamMaterials(chats, c)
         _ <- if (dreamReady) pushDream(logs, c) else ZIO.unit
       } yield ()
+    }
+  }
+
+  /**
+   * 中午轻量记忆整理：社交规则折叠/裁剪/过期、喜好衰减、网感近窗提炼；不推梦、不通知主人。
+   */
+  def runNoon(): Task[Unit] = {
+    val c = cfg()
+    val noon = noonCfg()
+    if (!c.enabled) {
+      ZIO.succeed(debug("中午记忆整理跳过：闲聊未启用"))
+    } else if (!noon.enabled) {
+      ZIO.succeed(debug("中午记忆整理跳过：配置关闭"))
+    } else {
+      social.runLightMaintenance() *>
+        preference.runNightlyMaintenance() *>
+        netSense.runNoonMaintenance(noon.windowHours)
     }
   }
 

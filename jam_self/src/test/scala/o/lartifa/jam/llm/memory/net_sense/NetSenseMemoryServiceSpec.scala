@@ -300,4 +300,30 @@ class NetSenseMemoryServiceSpec extends AnyFlatSpec with Matchers {
     TestSupport.runZio(pool.findByTerm(chat, "绝绝子")) shouldBe None
     TestSupport.runZio(svc.buildPromptBits(chat, Nil, "绝绝子")) shouldBe None
   }
+
+  it should "only scan the short noon window when running noon maintenance" in {
+    val recent = Seq(
+      msgRecord(3L, 42L, "喵君", "窗外近窗梗：极速暗器", fixedNow.minusHours(2)),
+      msgRecord(2L, 7L, "花匠", "远窗外旧梗：不该出现", fixedNow.minusHours(10)),
+    )
+    val callsRef = new AtomicReference[List[String]](Nil)
+    val replyRef = new AtomicReference[String](
+      """[{"term":"极速暗器","meaning":"近窗提炼","aliases":[],"usage_hint":"","related_terms":[]}]""",
+    )
+    val chat = ChatInfo(MessageType.GROUP, 99L)
+    withService(
+      recentMsgs = new AtomicReference(recent),
+      reflectReply = replyRef,
+      reflectUserCalls = callsRef,
+      reflectKey = "sk-reflect",
+      chats = List(chat),
+    ) { (pool, svc, _) =>
+      TestSupport.runZio(svc.runNoonMaintenance(windowHours = 6))
+      val prompt = callsRef.get().mkString("\n")
+      prompt should include("极速暗器")
+      prompt should not include "不该出现"
+      val row = TestSupport.runZio(pool.findByTerm(chat, "极速暗器")).get
+      row.meaning should include("近窗")
+    }
+  }
 }

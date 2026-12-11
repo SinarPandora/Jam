@@ -7,6 +7,7 @@ import o.lartifa.jam.common.config.JamConfig.Biochronometer
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.engine.proto.Parser
+import o.lartifa.jam.llm.memory.NoonMemorySettings
 import o.lartifa.jam.model.tasks.{ChangeRespFrequency, GoASleep}
 import o.lartifa.jam.pool.JamContext
 
@@ -42,8 +43,35 @@ object BiochronometerParser extends Parser {
         MasterUtil.notifyMaster(JamConfig.config.forMaster.goodNight)
         GoASleep.goASleep()
       }
+      parseNoonMemory(sleepAt)
+    } else {
+      parseNoonMemory(sleepHour = -1)
     }
     parseActiveTimes()
+  }
+
+  /**
+   * 中午轻量记忆整理：独立 Cron，不与就寝混用。
+   * hour 与就寝整点相同则跳过注册并告警。
+   */
+  private def parseNoonMemory(sleepHour: Int): Unit = {
+    val noon = NoonMemorySettings.load()
+    if (!noon.enabled) {
+      logger.log(s"${AnsiColor.YELLOW}中午记忆整理已关闭")
+      return
+    }
+    if (sleepHour >= 0 && noon.hour == sleepHour) {
+      logger.warning(
+        s"中午记忆整理小时 ${noon.hour} 与就寝时间相同，已跳过注册；请改 llm_chat.memory.noon.hour",
+      )
+      return
+    }
+    JamContext.cronTaskPool.get().getActiveTasks("记忆整理").left
+      .getOrElse(throw ParseFailException("记忆整理任务尚未初始化"))
+      .setUp(s"0 0 ${noon.hour} * * ? ")
+    logger.log(
+      s"${AnsiColor.GREEN}中午记忆整理设置为每日${noon.hour}时（近窗 ${noon.windowHours} 小时）",
+    )
   }
 
   /**

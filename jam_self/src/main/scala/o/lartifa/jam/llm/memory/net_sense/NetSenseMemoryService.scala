@@ -132,7 +132,22 @@ class NetSenseMemoryService(
     }
   }
 
-  def runNightlyMaintenance(): Task[Unit] = {
+  def runNightlyMaintenance(): Task[Unit] =
+    runScopedMaintenance(label = "夜间", windowHours = None, callKind = "")
+
+  /** 中午近窗：只扫活跃会话、固定短窗，LLM 带 kind=noon。 */
+  def runNoonMaintenance(windowHours: Int): Task[Unit] =
+    runScopedMaintenance(
+      label = "中午",
+      windowHours = Some(math.max(1, windowHours)),
+      callKind = "noon",
+    )
+
+  private def runScopedMaintenance(
+    label: String,
+    windowHours: Option[Int],
+    callKind: String,
+  ): Task[Unit] = {
     val s = settings
     if (!s.enabled) ZIO.unit
     else {
@@ -142,36 +157,47 @@ class NetSenseMemoryService(
           .pruneStaleAndExpired(s.staleIdleDays, s.staleMaxConfidence, now)
           .flatMap { case (expired, stale) =>
             if (expired == 0 && stale == 0) ZIO.unit
-            else ZIO.succeed(logDebug(s"网感夜间清理：到期抑制 $expired 条，冷门过期 $stale 条"))
+            else ZIO.succeed(logDebug(s"网感${label}清理：到期抑制 $expired 条，冷门过期 $stale 条"))
           }
           .catchAll { err =>
-            ZIO.succeed(logDebug(s"网感夜间清理失败：${err.getMessage}"))
+            ZIO.succeed(logDebug(s"网感${label}清理失败：${err.getMessage}"))
           }
       val maintain =
-        if (chats.isEmpty) ZIO.succeed(logDebug("网感夜间：无开闲聊会话"))
+        if (chats.isEmpty) ZIO.succeed(logDebug(s"网感${label}：无开闲聊会话"))
         else
           ZIO.foreachDiscard(chats) { chat =>
-            maintainChat(chat).catchAllCause { cause =>
+            maintainChat(chat, label, windowHours, callKind).catchAllCause { cause =>
               val msg =
                 cause.failureOption
                   .orElse(cause.dieOption.collect { case t: Throwable => t })
                   .map(_.getMessage)
                   .getOrElse(cause.prettyPrint.take(200))
-              ZIO.succeed(logDebug(s"网感夜间整理失败 ${chat.serialize}：$msg"))
+              ZIO.succeed(logDebug(s"网感${label}整理失败 ${chat.serialize}：$msg"))
             }
           }
       prune *> maintain
     }
   }
 
-  private def maintainChat(chat: ChatInfo): Task[Unit] = {
+  private def maintainChat(
+    chat: ChatInfo,
+    label: String,
+    windowHours: Option[Int],
+    callKind: String,
+  ): Task[Unit] = {
     val s = settings
     for {
-      cards <- topicPool.listLatest(chat, s.nightlyCardLimit).orLogDefault("网感夜间读取话题卡失败", Nil)
-      rawMsgs <- recentMessages(chat, math.max(20, s.nightlyMessageLimit)).orLogDefault("网感夜间读取近期消息失败", Nil)
-      windowStart =
-        if (cards.nonEmpty) cards.iterator.map(_.startedAt).min.minusMinutes(5)
-        else now.minusHours(24)
+      cards0 <- topicPool.listLatest(chat, s.nightlyCardLimit).orLogDefault(s"网感${label}读取话题卡失败", Nil)
+      rawMsgs <- recentMessages(chat, math.max(20, s.nightlyMessageLimit))
+        .orLogDefault(s"网感${label}读取近期消息失败", Nil)
+      windowStart = windowHours match {
+        case Some(h) => now.minusHours(h.toLong)
+        case None if cards0.nonEmpty => cards0.iterator.map(_.startedAt).min.minusMinutes(5)
+        case None => now.minusHours(24)
+      }
+      cards =
+        if (windowHours.isEmpty) cards0
+        else cards0.filter(c => !c.lastActiveAt.isBefore(windowStart))
       windowMsgs =
         ChatPromptBuilder
           .forPrompt(rawMsgs)
@@ -183,15 +209,15 @@ class NetSenseMemoryService(
         else if (cfg().resolvedReflectApiKey.isBlank)
           ZIO.succeed(ruleFallback(windowMsgs, cards, s))
         else if (windowMsgs.nonEmpty)
-          extractFromConversation(windowMsgs, cards, s)
+          extractFromConversation(windowMsgs, cards, s, callKind)
         else
-          extractWithModel(cards, s)
+          extractWithModel(cards, s, callKind)
       _ <- ZIO.foreachDiscard(drafts) { d =>
         pool.upsert(chat, d.copy(confidence = s.nightlyConfidence), now).ignore
       }
       _ <-
         if (drafts.isEmpty) ZIO.unit
-        else ZIO.succeed(logDebug(s"网感夜间入库 ${chat.serialize}：${drafts.size} 条"))
+        else ZIO.succeed(logDebug(s"网感${label}入库 ${chat.serialize}：${drafts.size} 条"))
     } yield ()
   }
 
@@ -215,13 +241,32 @@ class NetSenseMemoryService(
     windowMsgs: List[MessageRecord],
     cards: Seq[ChatTopicCardRecord],
     s: NetSenseSettings,
+    callKind: String,
   ): Task[List[NetSenseDraft]] = {
     val dialogueLines = formatDialogueWindow(windowMsgs, maxLines = 80, maxTotalChars = 3600)
     if (dialogueLines.isEmpty) ZIO.succeed(Nil)
     else {
       val prompt = NetSenseNightlyExtractor.buildConversationPrompt(dialogueLines, cards)
-      chatClient
-        .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
+      val maxTok = if (callKind == "noon") Some(1024) else None
+      val call =
+        if (callKind.nonEmpty)
+          chatClient.completeAs(
+            callKind,
+            prompt.system,
+            prompt.user,
+            maxTokensOverride = maxTok,
+            reflect = true,
+            webSearch = false,
+          )
+        else
+          chatClient.complete(
+            prompt.system,
+            prompt.user,
+            maxTokensOverride = maxTok,
+            reflect = true,
+            webSearch = false,
+          )
+      call
         .map { raw =>
           NetSenseNightlyExtractor
             .parseDraftsStrict(raw, s.nightlyConfidence)
@@ -234,7 +279,7 @@ class NetSenseMemoryService(
               .map(_.getMessage)
               .getOrElse(cause.prettyPrint.take(200))
           ZIO
-            .succeed(logDebug(s"网感夜间原文提炼失败，改用规则：$msg"))
+            .succeed(logDebug(s"网感原文提炼失败，改用规则：$msg"))
             .as(ruleFallback(windowMsgs, cards, s))
         }
     }
@@ -264,10 +309,29 @@ class NetSenseMemoryService(
   private def extractWithModel(
     cards: Seq[ChatTopicCardRecord],
     s: NetSenseSettings,
+    callKind: String,
   ): Task[List[NetSenseDraft]] = {
     val prompt = NetSenseNightlyExtractor.buildPrompt(cards)
-    chatClient
-      .complete(prompt.system, prompt.user, reflect = true, webSearch = false)
+    val maxTok = if (callKind == "noon") Some(1024) else None
+    val call =
+      if (callKind.nonEmpty)
+        chatClient.completeAs(
+          callKind,
+          prompt.system,
+          prompt.user,
+          maxTokensOverride = maxTok,
+          reflect = true,
+          webSearch = false,
+        )
+      else
+        chatClient.complete(
+          prompt.system,
+          prompt.user,
+          maxTokensOverride = maxTok,
+          reflect = true,
+          webSearch = false,
+        )
+    call
       .map { raw =>
         NetSenseNightlyExtractor
           .parseDraftsStrict(raw, s.nightlyConfidence)
@@ -284,7 +348,7 @@ class NetSenseMemoryService(
             .map(_.getMessage)
             .getOrElse(cause.prettyPrint.take(200))
         ZIO
-          .succeed(logDebug(s"网感夜间模型提炼失败，改用规则：$msg"))
+          .succeed(logDebug(s"网感模型提炼失败，改用规则：$msg"))
           .as(
             NetSenseNightlyExtractor
               .extractRules(cards, s.nightlyMinRepeat)
