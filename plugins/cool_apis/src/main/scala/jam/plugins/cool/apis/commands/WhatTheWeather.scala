@@ -1,6 +1,5 @@
 package jam.plugins.cool.apis.commands
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.cool.qq.listener.asking.{Answerer, Result}
@@ -8,7 +7,7 @@ import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 import org.json4s.JValue
 import org.json4s.jackson.JsonMethods.{parse => jParse}
 import org.json4s.{jvalue2extractable, jvalue2monadic}
@@ -24,7 +23,6 @@ import scala.util.Try
 abstract class WhatTheWeather extends SSDLCommandParser[WhatTheWeather](SSDLCommandParser.Contains) with Command[Unit]
 
 object WhatTheWeather extends WhatTheWeather {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(WhatTheWeather.getClass)
 
   /**
    * 解析指令
@@ -64,7 +62,7 @@ object WhatTheWeather extends WhatTheWeather {
             }
           }.recover {
             case exception =>
-              logger.error("天气API调用失败", exception)
+              JamContext.runZIO(ZIO.logErrorCause("天气API调用失败", Cause.fail(exception)))
               reply("查询失败 :/")
               ZIO.succeed(Result.Complete)
           }.get
@@ -115,7 +113,7 @@ object WhatTheWeather extends WhatTheWeather {
     }
   }.recover {
     case err =>
-      logger.error("昨日天气解析失败", err)
+      JamContext.runZIO(ZIO.logErrorCause("昨日天气解析失败", Cause.fail(err)))
       reply("没有找到今天的天气 :/")
   }
 
@@ -146,7 +144,7 @@ object WhatTheWeather extends WhatTheWeather {
     }
   }.recover {
     case err =>
-      logger.error("未来几天天气解析失败", err)
+      JamContext.runZIO(ZIO.logErrorCause("未来几天天气解析失败", Cause.fail(err)))
       reply("没有找到未来几天的天气 :/")
   }
 
@@ -174,7 +172,7 @@ object WhatTheWeather extends WhatTheWeather {
     }
   }.recover {
     case err =>
-      logger.error("明日天气解析失败", err)
+      JamContext.runZIO(ZIO.logErrorCause("明日天气解析失败", Cause.fail(err)))
       reply("没有找到明天的天气 :/")
   }
 
@@ -202,7 +200,7 @@ object WhatTheWeather extends WhatTheWeather {
     }
   }.recover {
     case err =>
-      logger.error("今日天气解析失败", err)
+      JamContext.runZIO(ZIO.logErrorCause("今日天气解析失败", Cause.fail(err)))
       reply("没有找到今天的天气 :/")
   }
 }

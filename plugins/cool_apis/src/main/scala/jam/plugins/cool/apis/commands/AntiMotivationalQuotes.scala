@@ -1,14 +1,12 @@
 package jam.plugins.cool.apis.commands
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JSONConfig.formats
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.engine.ssdl.parser.{ParseEngineContext, SSDLCommandParser}
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
-import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 import org.json4s.jackson.JsonMethods.{parse => jParse}
 import org.json4s.{jvalue2extractable, jvalue2monadic}
 
@@ -21,7 +19,6 @@ import org.json4s.{jvalue2extractable, jvalue2monadic}
 abstract class AntiMotivationalQuotes extends SSDLCommandParser[AntiMotivationalQuotes](SSDLCommandParser.Contains) with Command[String]
 
 object AntiMotivationalQuotes extends AntiMotivationalQuotes {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(AntiMotivationalQuotes.getClass)
 
   /**
    * 解析指令
@@ -47,8 +44,7 @@ object AntiMotivationalQuotes extends AntiMotivationalQuotes {
       reply(amq)
       amq
     }.catchAll { anyErr =>
-      ZIO.succeed {
-        logger.error("毒鸡汤 API 调用失败", anyErr)
+      ZIO.logErrorCause("毒鸡汤 API 调用失败", Cause.fail(anyErr)).as {
         reply("我虽然不能来一场，说走就走的旅行，但我有一个说胖就胖的体质。")
         "毒鸡汤获取失败"
       }

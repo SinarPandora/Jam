@@ -32,8 +32,8 @@ object LegacyStackFreeze {
   /** 旧栈区域以外的 Slick 文件数。现在应为 0。 */
   val SlickOutsideBaseline: Int = 0
 
-  /** 产品代码里使用 HyLogger 的文件数。 */
-  val HyLoggerBaseline: Int = 6
+  /** 产品代码里使用 HyLogger 的文件数。现在应为 0。 */
+  val HyLoggerBaseline: Int = 0
 
   /**
    * 允许继续出现 `slick.` 的文件。
@@ -45,20 +45,10 @@ object LegacyStackFreeze {
   val slickOutsideBaselineFiles: Set[String] = Set.empty
 
   /**
-   * 目前使用 HyLogger 的产品代码。少了一个就从这里删掉，并改小 [[HyLoggerBaseline]]。
-   *
-   * #221 后 jam_self 业务调用已清完。仍留 3 个 jam_self 皮壳给插件另刀：
-   * LoggerFactory / JamContext.loggerFactory / CoolQQLoader.createLoggerFactory。
-   * 另 3 个在 plugins/cool_apis，本刀不动。
+   * 目前使用 HyLogger 的产品代码。空名单表示一个都不能有。
+   * #221 插件皮壳已清完；新日志只走 ZIO.log*。
    */
-  val hyLoggerBaselineFiles: Set[String] = Set(
-    "jam_self/src/main/scala/o/lartifa/jam/common/util/LoggerFactory.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/CoolQQLoader.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/pool/JamContext.scala",
-    "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/AntiMotivationalQuotes.scala",
-    "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/RainbowFart.scala",
-    "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/WhatTheWeather.scala",
-  )
+  val hyLoggerBaselineFiles: Set[String] = Set.empty
 
   def repoRoot(): Path = {
     val start = Path.of(System.getProperty("user.dir")).toAbsolutePath.normalize()
