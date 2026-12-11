@@ -1,5 +1,6 @@
 package o.lartifa.jam.cool.qq.command
 
+import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.cool.qq.command.base.MasterEverywhereCommand
 import o.lartifa.jam.llm.memory.social.SocialHistoryBackfill
 import o.lartifa.jam.onebot.domain.ChatMessage
@@ -32,7 +33,7 @@ private[command] object LLMMasterColdArchiveCommands {
             .map { r =>
               s"回扫完成：扫描 ${r.scannedCards} 张话题卡，新写入 ${r.writtenFacts} 条冷档案"
             }
-            .catchAll(_ => ZIO.succeed("回扫失败，请稍后再试"))
+            .orLogDefault("补扫冷档案失败", "回扫失败，请稍后再试")
       }
     }
   }
