@@ -3,7 +3,6 @@ package o.lartifa.jam.llm.memory.topic_card
 import o.lartifa.jam.testing.TestSupport
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.ChatTopicCardHit
 import o.lartifa.jam.llm.memory.MemoryPromptBits
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
@@ -12,8 +11,7 @@ import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LLMChatConfig, OpenA
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
-import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext}
-import org.scalatest.BeforeAndAfterAll
+import o.lartifa.jam.pool.ChatTopicCardPool
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
@@ -24,13 +22,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 import zio.blocks.sql.*
 
-class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
-
-  override def beforeAll(): Unit = {
-    if (JamContext.loggerFactory.get() == null) {
-      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
-    }
-  }
+class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
 
 
 

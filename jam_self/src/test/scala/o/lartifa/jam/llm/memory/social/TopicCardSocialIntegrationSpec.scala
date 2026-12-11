@@ -3,7 +3,6 @@ package o.lartifa.jam.llm.memory.social
 import o.lartifa.jam.testing.TestSupport
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.topic_card.{
@@ -30,7 +29,6 @@ import o.lartifa.jam.pool.{
   JamContext,
   SocialMemoryPool,
 }
-import org.scalatest.BeforeAndAfterAll
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
@@ -42,13 +40,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
-class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
-
-  override def beforeAll(): Unit = {
-    if (JamContext.loggerFactory.get() == null) {
-      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
-    }
-  }
+class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
 
 
 

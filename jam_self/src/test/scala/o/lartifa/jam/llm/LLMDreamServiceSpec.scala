@@ -2,15 +2,13 @@ package o.lartifa.jam.llm
 
 import o.lartifa.jam.testing.TestSupport
 
-import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.llm.memory.NoonMemorySettings
 import o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.social.SocialMemoryService
 import o.lartifa.jam.llm.memory.topic_card.DreamTopicPickService
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
-import org.scalatest.BeforeAndAfterAll
+import o.lartifa.jam.pool.{ChatTopicCardPool, SocialMemoryPool}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.{Task, ZIO}
@@ -18,13 +16,7 @@ import zio.{Task, ZIO}
 import java.time.ZonedDateTime
 import java.util.concurrent.atomic.AtomicInteger
 
-class LLMDreamServiceSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
-
-  override def beforeAll(): Unit = {
-    if (JamContext.loggerFactory.get() == null) {
-      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
-    }
-  }
+class LLMDreamServiceSpec extends AnyFlatSpec with Matchers {
 
   private def stubCfg(autoDream: Boolean, key: String): LLMChatConfig =
     LLMChatConfig(

@@ -3,7 +3,6 @@ package o.lartifa.jam.llm
 import o.lartifa.jam.testing.TestSupport
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import o.lartifa.jam.cool.qq.CoolQQLoader
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
@@ -16,8 +15,7 @@ import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.model.tasks.ChangeRespFrequency
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
-import o.lartifa.jam.pool.{BotPreferencePool, ChatTopicCardPool, JamContext, SocialMemoryPool}
-import org.scalatest.BeforeAndAfterAll
+import o.lartifa.jam.pool.{BotPreferencePool, ChatTopicCardPool, SocialMemoryPool}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.{Duration, Task, ZIO}
@@ -30,13 +28,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.{AtomicInteger, AtomicLong}
 import scala.jdk.CollectionConverters.*
 
-class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers with BeforeAndAfterAll {
-
-  override def beforeAll(): Unit = {
-    if (JamContext.loggerFactory.get() == null) {
-      JamContext.loggerFactory.set(CoolQQLoader.createLoggerFactory())
-    }
-  }
+class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers {
 
 
 
