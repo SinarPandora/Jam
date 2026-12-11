@@ -7,7 +7,7 @@ import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Curious, Love}
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, MessagePool}
+import o.lartifa.jam.pool.{ChatTopicCardPool, MessagePool}
 import zio.{Task, ZIO}
 
 import java.time.{LocalDateTime, ZonedDateTime}
@@ -22,10 +22,6 @@ class DreamTopicPickService(
   preference: PreferenceMemoryService = PreferenceMemoryService.shared,
   cfg: () => LLMChatConfig = () => LLMChatConfig.config,
 ) {
-  private def debug(msg: String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(classOf[DreamTopicPickService]).debug(msg))
-    catch { case _: Throwable => () }
-
   /**
    * @param chats   开着闲聊的会话（私聊会被丢掉）
    * @param sleepAt 就寝时刻；空则用配置时区的现在
@@ -46,15 +42,16 @@ class DreamTopicPickService(
     } else {
       ZIO
         .foreach(groups)(scoreGroup(_, dayStart, sleepLocal))
-        .map { perGroup =>
+        .flatMap { perGroup =>
           val picked = DreamTopicPicker.select(perGroup.flatten, maxTopics)
-          if (picked.isEmpty)
-            debug(s"推梦选题：日界 $dayStart～$sleepLocal 无喜欢/好奇话题")
-          else
-            debug(
-              s"推梦选题：日界 $dayStart～$sleepLocal 选中 ${picked.size} 条（候选群 ${groups.size}）",
-            )
-          picked
+          val log =
+            if (picked.isEmpty)
+              ZIO.logDebug(s"推梦选题：日界 $dayStart～$sleepLocal 无喜欢/好奇话题")
+            else
+              ZIO.logDebug(
+                s"推梦选题：日界 $dayStart～$sleepLocal 选中 ${picked.size} 条（候选群 ${groups.size}）",
+              )
+          log.as(picked)
         }
     }
   }
@@ -80,7 +77,7 @@ class DreamTopicPickService(
         ZIO.foreach(active.toList)(scoreCard(chat, _, dayStart, sleepAt)).map(_.flatten)
       }
       .catchAll { err =>
-        ZIO.succeed(debug(s"推梦选题读卡失败 ${chat.serialize}：${err.getMessage}")).as(Nil)
+        ZIO.logDebug(s"推梦选题读卡失败 ${chat.serialize}：${err.getMessage}").as(Nil)
       }
   }
 

@@ -60,7 +60,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
               )
             }
             .catchAllCause { cause =>
-              ZIO.succeed(logWarning(s"！ask 回复失败：${cause.prettyPrint.take(800)}"))
+              ZIO.logWarning(s"！ask 回复失败：${cause.prettyPrint.take(800)}")
             }
         }
       }
@@ -75,11 +75,11 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
     val c = cfg()
     if (!c.enabled) ZIO.unit
     else if (c.apiKey.isBlank) {
-      ZIO.succeed(logDebug("LLM 闲聊已启用但未配置 api_key，跳过"))
+      ZIO.logDebug("LLM 闲聊已启用但未配置 api_key，跳过")
     } else {
       val chat = ChatInfo(event)
       if (!sessionAllowed(chat)) {
-        ZIO.succeed(logDebug(s"会话 ${chat.serialize} 未开闲聊，跳过"))
+        ZIO.logDebug(s"会话 ${chat.serialize} 未开闲聊，跳过")
       } else {
         val raw = Option(event.message).getOrElse("")
         // 旁听先展开一次并复用；即使后续关看图跳过回复 / 门禁静默，有文字也进记忆
@@ -88,13 +88,13 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
             memoryEngine()
               .observeIncoming(event, expanded)
               .catchAll { err =>
-                ZIO.succeed(logDebug(s"记忆旁听失败：${err.getMessage}"))
+                ZIO.logDebug(s"记忆旁听失败：${err.getMessage}")
               }
               .forkDaemon
               .unit
           if (!visionEnabled() && ChatCurrentImages.containsCqImage(event.message)) {
             // 关看图时不接带图消息，避免模型对着 CQ 瞎猜；旁听仍记下文字
-            observe *> ZIO.succeed(logDebug("看图已关，跳过带图消息"))
+            observe *> ZIO.logDebug("看图已关，跳过带图消息")
           } else {
             val quotesBot =
               c.immediateOnQuoteBot &&
@@ -119,7 +119,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
                  else ZIO.succeed(false)).flatMap {
                   case true =>
                     (if (immediate && !shortHail) bursts.cancel(burstKey) else ZIO.unit) *>
-                      ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
+                      ZIO.logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
                   case false =>
                     if (immediate && !shortHail)
                       bursts.cancel(burstKey) *>
@@ -167,7 +167,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
                       else
                         debouncer.schedule(s"interject:${chat.serialize}", delay)(
                           runCycle.catchAllCause { cause =>
-                            ZIO.succeed(logWarning(s"群级插空裁判失败：${cause.prettyPrint.take(800)}"))
+                            ZIO.logWarning(s"群级插空裁判失败：${cause.prettyPrint.take(800)}")
                           },
                         )
                     } else if (c.burstMs <= 0 && !shortHail && !bursts.hasPending(burstKey))
@@ -211,7 +211,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
         }
         // Die / NoClassDefFoundError 等不会进 catchAll；缺类时旧逻辑会整段静默
         handled.catchAllCause { cause =>
-          ZIO.succeed(logWarning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}"))
+          ZIO.logWarning(s"LLM 闲聊受理失败：${cause.prettyPrint.take(800)}")
         }
       }
     }
@@ -230,13 +230,13 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
         val chat = ChatInfo(event)
         if (!sessionAllowed(chat)) ZIO.unit
         else if (!visionEnabled() && ChatCurrentImages.containsCqImage(event.message)) {
-          ZIO.succeed(logDebug("看图已关，跳过带图消息的 SXDL 改写"))
+          ZIO.logDebug("看图已关，跳过带图消息的 SXDL 改写")
         } else {
           val immediate = shouldReplyImmediately(event, c)
           (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
            else ZIO.succeed(false)).flatMap {
             case true =>
-              ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
+              ZIO.logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
             case false =>
               val now = System.currentTimeMillis()
               val delay =
@@ -255,12 +255,12 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
                    else ZIO.succeed(false))
                     .flatMap {
                       case true =>
-                        ZIO.succeed(logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复"))
+                        ZIO.logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
                       case false =>
                         runReply(event, c, sxdlReference = ref, immediateTrigger = immediate)
                     }
                     .catchAll { err =>
-                      ZIO.succeed(logWarning(s"SXDL→LLM 改写失败：${err.getMessage}"))
+                      ZIO.logWarning(s"SXDL→LLM 改写失败：${err.getMessage}")
                     }
               debouncer.schedule(chat.serialize, delay)(work)
           }

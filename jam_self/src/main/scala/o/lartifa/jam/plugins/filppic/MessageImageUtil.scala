@@ -3,10 +3,10 @@ package o.lartifa.jam.plugins.filppic
 import at.dhyan.open_imaging.GifDecoder
 import o.lartifa.jam.onebot.cq.Cq
 import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
 import com.sksamuel.scrimage.ImmutableImage
 import com.sksamuel.scrimage.nio.GifSequenceWriter
 import o.lartifa.jam.pool.JamContext
+import zio.{Cause, ZIO}
 
 import java.util.Base64
 import scala.util.{Failure, Try}
@@ -18,8 +18,6 @@ import scala.util.{Failure, Try}
  * 2020/8/29 12:51
  */
 object MessageImageUtil {
-
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(MessageImageUtil.getClass)
 
   private case class GIFData(frames: Seq[ImmutableImage], delay: Int, loop: Boolean)
 
@@ -33,7 +31,7 @@ object MessageImageUtil {
     QQImg.parseFromMessage(event).flatMap(flipImage)
       .map(bytes => Cq.ImageBase64(Base64.getEncoder.encodeToString(bytes)))
   }.recoverWith { err =>
-    logger.error(s"处理图片失败，消息原文：${event.message}", err)
+    JamContext.runZIO(ZIO.logErrorCause(s"处理图片失败，消息原文：${event.message}", Cause.fail(err)))
     Failure(err)
   }.toOption.flatten
 

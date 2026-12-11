@@ -1,15 +1,13 @@
 package o.lartifa.jam.plugins.picbot
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.EventMessageHelper.*
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.database.WebPictureRecord
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.commands.Command
 import o.lartifa.jam.onebot.cq.Cq
-import o.lartifa.jam.plugins.picbot.FetchAndSendPic.logger
 import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import scala.util.{Failure, Try}
 
@@ -51,14 +49,12 @@ case class FetchAndSendPic(amount: Int) extends Command[Unit] {
       case Some(data) =>
         Try(context.eventMessage.respond(Cq.ImageBase64(data).toString))
           .recover { e =>
-            logger.warning("由于网络原因或图片大小原因发送可能失败。如果图片可以正常显示，请忽略该错误。")
-            logger.error(e)
+            JamContext.runZIO {
+              ZIO.logWarning("由于网络原因或图片大小原因发送可能失败。如果图片可以正常显示，请忽略该错误。") *>
+                ZIO.logErrorCause("发送图片失败", Cause.fail(e))
+            }
             Failure(e)
           }
       case None => context.eventMessage.respond("咦，这张色图好像被吃掉了？")
     }
-}
-
-object FetchAndSendPic {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(FetchAndSendPic.getClass)
 }

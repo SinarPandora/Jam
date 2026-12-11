@@ -42,25 +42,21 @@ package object listener {
      *
      * @return 加载结果
      */
-    def loadBanList(): Task[Unit] = {
-      JamContext.loggerFactory.get().system.log("开始正在加载屏蔽列表……")
-      ZIO
-        .foreach(List("Private_Ban_List", "Group_Ban_List")) { key =>
-          JamContext.variablePool.getOrElseUpdate(key, "").map(_.split(",").filterNot(_ == "").map(_.toLong).toSeq)
-        }
-        .flatMap {
-          case priBan :: groupBan :: Nil =>
-            ZIO.attempt {
-              user.addAll(priBan)
-              group.addAll(groupBan)
-              JamContext.loggerFactory.get().system.log("屏蔽列表加载完成！")
-            }
-          case _ =>
-            ZIO.attempt {
-              JamContext.loggerFactory.get().system.warning("屏蔽列表加载异常！屏蔽功能可能无法正常运行")
-            }
-        }
-    }
+    def loadBanList(): Task[Unit] =
+      ZIO.logInfo("开始正在加载屏蔽列表……") *>
+        ZIO
+          .foreach(List("Private_Ban_List", "Group_Ban_List")) { key =>
+            JamContext.variablePool.getOrElseUpdate(key, "").map(_.split(",").filterNot(_ == "").map(_.toLong).toSeq)
+          }
+          .flatMap {
+            case priBan :: groupBan :: Nil =>
+              ZIO.attempt {
+                user.addAll(priBan)
+                group.addAll(groupBan)
+              } *> ZIO.logInfo("屏蔽列表加载完成！")
+            case _ =>
+              ZIO.logWarning("屏蔽列表加载异常！屏蔽功能可能无法正常运行")
+          }
 
     /**
      * 检查消息是否允许处理

@@ -1,14 +1,14 @@
 package o.lartifa.jam.pool
 
 import o.lartifa.jam.onebot.ZioRuntime
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.model.CommandExecuteContext
 import o.lartifa.jam.model.tasks.*
 import o.lartifa.jam.plugins.JamPluginLoader
 import o.lartifa.jam.plugins.picbot.FetchPictureTask
-import o.lartifa.jam.pool.CronTaskPool.{TaskDefinition, logger}
+import o.lartifa.jam.pool.CronTaskPool.TaskDefinition
+import zio.ZIO
 
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,7 +63,7 @@ class CronTaskPool {
    */
   def autoRefreshTaskDefinition(): CronTaskPool = {
     refreshing.getAndSet(true)
-    logger.log("正在刷新定时任务定义，运行中的全部任务将被取消")
+    JamContext.runZIO(ZIO.logInfo("正在刷新定时任务定义，运行中的全部任务将被取消"))
     this.cancelAll()
     this._taskDefinition = Map(
       "回复频率变更" -> TaskDefinition("回复频率变更", classOf[ChangeRespFrequency], isSingleton = false),
@@ -77,7 +77,7 @@ class CronTaskPool {
     _taskDefinition.filter(it => !runningTasks.keySet.contains(it._1) && it._2.isSingleton).foreach {
       case (name, definition) => runningTasks += name -> ListBuffer(definition.init(this))
     }
-    logger.log("定时任务定义刷新完成")
+    JamContext.runZIO(ZIO.logInfo("定时任务定义刷新完成"))
     refreshing.getAndSet(false)
     this
   }
@@ -201,8 +201,6 @@ class CronTaskPool {
 }
 
 object CronTaskPool {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(CronTaskPool.getClass)
-
   // 用于定时任务的转换操作
   implicit val cronTaskWaitingPool: ExecutionContext = ZioRuntime.executionContext
 

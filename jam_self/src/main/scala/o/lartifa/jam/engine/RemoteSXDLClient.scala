@@ -1,7 +1,6 @@
 package o.lartifa.jam.engine
 
 import better.files.File
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.BotConfig.RemoteEditing
 import o.lartifa.jam.common.config.SystemConfig
 import o.lartifa.jam.common.exception.ParseFailException
@@ -14,7 +13,7 @@ import org.eclipse.jgit.transport.{URIish, UsernamePasswordCredentialsProvider}
 import java.io.File as JFile
 import java.nio.file.Paths
 import scala.util.{Success, Try}
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 /**
  * 远程 SXDL 客户端
@@ -22,7 +21,6 @@ import zio.{Task, ZIO}
  * 2021/2/27 20:51
  */
 object RemoteSXDLClient {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(RemoteEditing.getClass)
   private val credential: UsernamePasswordCredentialsProvider = new UsernamePasswordCredentialsProvider(RemoteEditing.username, RemoteEditing.secret)
 
   /**
@@ -40,7 +38,7 @@ object RemoteSXDLClient {
         MasterUtil.notifyMaster(
           "%s，无法为本地脚本目录初始化版本控制，您可以尝试关闭远程编辑或删除 SXDL 脚本目录下的 .git 文件夹（可能需要显示隐藏文件）"
         )
-        logger.error(err)
+        JamContext.runZIO(ZIO.logErrorCause("无法为本地脚本目录初始化版本控制", Cause.fail(err)))
         throw ParseFailException("无法为本地脚本目录初始化版本控制")
       }
     }
@@ -48,7 +46,7 @@ object RemoteSXDLClient {
       MasterUtil.notifyMaster(
         "%s，现在无法从远程获取最新的脚本，为了保证 bot 正常运行，该错误会被忽略。请稍后检查 bot 所在服务器的网络状态。"
       )
-      logger.error(err)
+      JamContext.runZIO(ZIO.logErrorCause("无法从远程获取最新脚本", Cause.fail(err)))
       Success(())
     }
     ()
@@ -61,11 +59,11 @@ object RemoteSXDLClient {
    * @return 操作结果
    */
   def getLatestScripts(repo: Git): Try[Unit] = Try {
-    logger.log("正在将本地文件更改同步到与远程一致")
+    JamContext.runZIO(ZIO.logInfo("正在将本地文件更改同步到与远程一致"))
     repo.reset().setMode(ResetType.HARD).call()
-    logger.log("正在拉取远程文件")
+    JamContext.runZIO(ZIO.logInfo("正在拉取远程文件"))
     repo.pull().setCredentialsProvider(credential).call()
-    logger.log("同步完成！")
+    JamContext.runZIO(ZIO.logInfo("同步完成！"))
   }
 
   /**
@@ -76,15 +74,15 @@ object RemoteSXDLClient {
    * @return 操作结果
    */
   def initAndPushToRemote(path: JFile, remote: URIish): Try[Unit] = Try {
-    logger.log("初始化 git 目录")
+    JamContext.runZIO(ZIO.logInfo("初始化 git 目录"))
     val repo: Git = Git.init().setDirectory(path).call()
     GitUtil.createIgnoreFile(path)
     repo.add().addFilepattern(".").call()
-    logger.log("已添加全部文件，正在尝试提交到远程仓库")
+    JamContext.runZIO(ZIO.logInfo("已添加全部文件，正在尝试提交到远程仓库"))
     repo.commit().setAuthor(RemoteEditing.username, RemoteEditing.email).setMessage("初始化").call()
     repo.branchCreate().setName(RemoteEditing.branch).call()
     repo.remoteAdd().setName("origin").setUri(remote).call()
     repo.push().setCredentialsProvider(credential).call()
-    logger.log("本地脚本目录与远程仓库同步完成")
+    JamContext.runZIO(ZIO.logInfo("本地脚本目录与远程仓库同步完成"))
   }
 }

@@ -33,7 +33,7 @@ object LegacyStackFreeze {
   val SlickOutsideBaseline: Int = 0
 
   /** 产品代码里使用 HyLogger 的文件数。 */
-  val HyLoggerBaseline: Int = 50
+  val HyLoggerBaseline: Int = 6
 
   /**
    * 允许继续出现 `slick.` 的文件。
@@ -44,55 +44,17 @@ object LegacyStackFreeze {
   /** 旧栈区域以外、目前允许的 Slick 文件。空名单表示一个都不能有。 */
   val slickOutsideBaselineFiles: Set[String] = Set.empty
 
-  /** 目前使用 HyLogger 的产品代码。少了一个就从这里删掉，并改小 [[HyLoggerBaseline]]。 */
+  /**
+   * 目前使用 HyLogger 的产品代码。少了一个就从这里删掉，并改小 [[HyLoggerBaseline]]。
+   *
+   * #221 后 jam_self 业务调用已清完。仍留 3 个 jam_self 皮壳给插件另刀：
+   * LoggerFactory / JamContext.loggerFactory / CoolQQLoader.createLoggerFactory。
+   * 另 3 个在 plugins/cool_apis，本刀不动。
+   */
   val hyLoggerBaselineFiles: Set[String] = Set(
-    "jam_self/src/main/scala/o/lartifa/jam/Bootloader.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/backend/MiraiBackend.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/backend/StubOneBotBackend.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/bionic/BehaviorInitializer.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/bionic/BiochronometerParser.scala",
     "jam_self/src/main/scala/o/lartifa/jam/common/util/LoggerFactory.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/common/util/MasterUtil.scala",
     "jam_self/src/main/scala/o/lartifa/jam/cool/qq/CoolQQLoader.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/PostHandleTaskInitializer.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/PreHandleTaskInitializer.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/QEventListener.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/QMessageListener.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/SystemEventListener.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/asking/Question.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/handle/SSDLRuleRunner.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/package.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/cool/qq/listener/prehandle/FlipsRepeatedImage.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/database/Memory.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/engine/JamLoader.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/engine/RemoteSXDLClient.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/BotScheduleTicker.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/ChatCurrentImages.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/ChatFallbackService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatConfig.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMChatSessionGate.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/LLMDreamService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/PersonaFactsSync.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/net_sense/NetSenseMemoryService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/preference/PreferenceMemoryService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/social/SocialMemoryService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/topic_card/DreamTopicPickService.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/llm/memory/topic_card/TopicCardMemoryEngine.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/model/commands/IgnoreError.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/model/commands/SendMessage.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/model/tasks/JamCronTask.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/model/tasks/SimpleTask.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/onebot/OneBotInbound.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/JamPluginLoader.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/filppic/FFMpegGifFlipper.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/filppic/MessageImageUtil.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/filppic/QQImg.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/lambda/runner/ScriptRunner.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/picbot/FetchAndSendPic.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/plugins/picbot/FetchPictureTask.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/pool/CronTaskPool.scala",
     "jam_self/src/main/scala/o/lartifa/jam/pool/JamContext.scala",
-    "jam_self/src/main/scala/o/lartifa/jam/pool/StepPool.scala",
     "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/AntiMotivationalQuotes.scala",
     "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/RainbowFart.scala",
     "plugins/cool_apis/src/main/scala/jam/plugins/cool/apis/commands/WhatTheWeather.scala",

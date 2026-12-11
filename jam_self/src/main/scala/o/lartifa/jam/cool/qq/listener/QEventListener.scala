@@ -1,8 +1,5 @@
 package o.lartifa.jam.cool.qq.listener
 
-import o.lartifa.jam.onebot.ZioRuntime
-import cc.moecraft.logger.HyLogger
-import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
@@ -13,9 +10,8 @@ import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.*
 import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
-import scala.concurrent.ExecutionContext
 import scala.util.Random
 
 /**
@@ -25,8 +21,6 @@ import scala.util.Random
  * 2021/7/4 11:49
  */
 object QEventListener {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QEventListener.getClass)
-
   def handleNoticeEventZIO(event: NoticeEvent): Task[Unit] = {
     if (JamContext.initLock.get()) {
       ZIO.unit
@@ -90,17 +84,17 @@ object QEventListener {
           val run: Task[Unit] =
             JamContext.stepPool.get().goto(stepId)(context).catchAll {
               case break: Break =>
-                ZIO.succeed(logger.log(s"事件捕获被打断，退出码为：${break.exitCode}"))
+                ZIO.logInfo(s"事件捕获被打断，退出码为：${break.exitCode}")
               case exception =>
-                ZIO.succeed {
-                  logger.error(exception)
-                  MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-                }
-            }.map { _ =>
+                ZIO.logErrorCause(Cause.fail(exception)) *>
+                  ZIO.succeed(
+                    MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}"),
+                  )
+            }.flatMap { _ =>
               handleCost.stop()
               val cost = handleCost.getTotalTimeSeconds
-              if (cost < 1) logger.log(s"${AnsiColor.GREEN}事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
-              else logger.log(s"${AnsiColor.RED}事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
+              if (cost < 1) ZIO.logInfo(s"事件${event.name}处理完毕！执行步骤ID：$stepId，耗时：小于1s")
+              else ZIO.logWarning(s"事件${event.name}处理完毕！步骤ID：$stepId，耗时：${cost}s")
             }
           ZIO.logInfo(s"已捕获${event.name}事件，开始处理") *> run
         case None => ZIO.unit

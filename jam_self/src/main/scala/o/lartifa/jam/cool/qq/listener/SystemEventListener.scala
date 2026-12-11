@@ -1,9 +1,9 @@
 package o.lartifa.jam.cool.qq.listener
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.onebot.domain.{FriendAddRequest, GroupInviteRequest, MetaEvent, MetaHeartbeat, MetaLifecycle, RequestEvent}
 import o.lartifa.jam.pool.JamContext
+import zio.ZIO
 
 import scala.util.Try
 
@@ -14,8 +14,6 @@ import scala.util.Try
  * 2020/1/18 02:59
  */
 object SystemEventListener {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(SystemEventListener.getClass)
-
   /**
    * 处理热路径请求事件（好友申请 / 群邀请）
    */
@@ -32,7 +30,7 @@ object SystemEventListener {
     }
     Option(JamContext.bot.get()).foreach { bot =>
       Try(bot.refreshCache()).failed.foreach { err =>
-        logger.debug(s"请求处理后刷新缓存失败：${err.getMessage}")
+        JamContext.runZIO(ZIO.logDebug(s"请求处理后刷新缓存失败：${err.getMessage}"))
       }
     }
   }
@@ -43,10 +41,10 @@ object SystemEventListener {
   def handleMetaEvent(event: MetaEvent): Unit =
     event match {
       case _: MetaHeartbeat =>
-        logger.debug("正在刷新账号缓存")
+        JamContext.runZIO(ZIO.logDebug("正在刷新账号缓存"))
         Option(JamContext.bot.get()).foreach { bot =>
           Try(bot.refreshCache()).foreach { _ =>
-            logger.debug("缓存刷新成功")
+            JamContext.runZIO(ZIO.logDebug("缓存刷新成功"))
           }
         }
       case _: MetaLifecycle =>

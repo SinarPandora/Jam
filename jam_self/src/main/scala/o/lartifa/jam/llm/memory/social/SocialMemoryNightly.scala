@@ -16,7 +16,6 @@ private[social] trait SocialMemoryNightly {
   protected def cfg: () => LLMChatConfig
   protected def settings: SocialSettings
   protected def now: LocalDateTime
-  protected def logSocialDebug(msg: String): Unit
 
   /** 夜间全量：含 LLM 分桶压缩。 */
   def runNightlyMaintenance(): Task[Unit] =
@@ -40,14 +39,12 @@ private[social] trait SocialMemoryNightly {
         trimmed <- pool.trimAllFactsOverBucketCap(s.maxFactsPerBucket)
         expired <- pool.expireOldSuppressions(now)
         expiredPending <- pool.expireOldPending(s.pendingTtlDays, now).orLogDefault("过期待认领人物清理失败", 0)
-        _ <- ZIO.succeed(
-          logSocialDebug(
-            s"社交${label}整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
-          ),
+        _ <- ZIO.logDebug(
+          s"社交${label}整理：闲置遗忘事实 $retiredFacts 条、关系 $retiredRels 条，规则折叠 $collapsed 条，模型压缩 $consolidated 个桶，超限裁剪 $trimmed 条，清理过期抑制 $expired 条，过期未认领 $expiredPending 条",
         )
       } yield ()
     }.catchAll { err =>
-      ZIO.succeed(logSocialDebug(s"社交${label}整理失败：${err.getMessage}"))
+      ZIO.logDebug(s"社交${label}整理失败：${err.getMessage}")
     }
 
   private[social] def consolidateAllProfiles(tNow: LocalDateTime): Task[Int] =
@@ -59,7 +56,7 @@ private[social] trait SocialMemoryNightly {
           ZIO.foldLeft(profiles.map(_.qqId))(0) { (acc, qqId) =>
             consolidateProfileBuckets(qqId, tNow)
               .catchAll { err =>
-                ZIO.succeed(logSocialDebug(s"社交夜间分桶整理 qq=$qqId 失败：${err.getMessage}")).as(0)
+                ZIO.logDebug(s"社交夜间分桶整理 qq=$qqId 失败：${err.getMessage}").as(0)
               }
               .map(acc + _)
           }

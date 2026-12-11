@@ -43,11 +43,6 @@ final class TopicCardMemoryEngine(
   protected val chatLocks: ConcurrentHashMap[String, Semaphore] = new ConcurrentHashMap()
   protected val latestTopicByChat: ConcurrentHashMap[String, ActiveTopicSnapshot] = new ConcurrentHashMap()
 
-  protected def logDebug(msg: String): Unit =
-    Option(JamContext.loggerFactory.get())
-      .map(_.getLogger(classOf[TopicCardMemoryEngine]))
-      .foreach(_.debug(msg))
-
   private def settings: TopicCardSettings = cfg().topicCard
 
   override def handlesSocialMemory: Boolean = true
@@ -94,7 +89,7 @@ final class TopicCardMemoryEngine(
               )
             }
             .catchAll { err =>
-              ZIO.succeed(logDebug(s"topic_card 时间段回顾失败：${err.getMessage}")).as(MemoryPromptBits())
+              ZIO.logDebug(s"topic_card 时间段回顾失败：${err.getMessage}").as(MemoryPromptBits())
             }
         case None =>
           loadSemanticOrLatest(chat, recentLines, currentText, now, s)
@@ -212,14 +207,14 @@ final class TopicCardMemoryEngine(
     )
     val touch =
       social.touchIncoming(event).catchAll { err =>
-        ZIO.succeed(logDebug(s"社交触达失败：${err.getMessage}"))
+        ZIO.logDebug(s"社交触达失败：${err.getMessage}")
       }
     val fast =
       if (!SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
       else
         social
           .observeFastTurn(chat, line)
-          .catchAll(err => ZIO.succeed(logDebug(s"社交快车道失败：${err.getMessage}")))
+          .catchAll(err => ZIO.logDebug(s"社交快车道失败：${err.getMessage}"))
           .forkDaemon
           .unit
     val netSenseFast =
@@ -228,7 +223,7 @@ final class TopicCardMemoryEngine(
       else
         netSense
           .observeFastTurn(chat, line)
-          .catchAll(err => ZIO.succeed(logDebug(s"网感快车道失败：${err.getMessage}")))
+          .catchAll(err => ZIO.logDebug(s"网感快车道失败：${err.getMessage}"))
           .forkDaemon
           .unit
     val topic =
@@ -282,7 +277,7 @@ final class TopicCardMemoryEngine(
             open <- pool
               .listRecentForMerge(chat, since, s.maxMergeCandidates)
               .catchAll { err =>
-                ZIO.succeed(logDebug(s"topic_card 读近期卡片失败：${err.getMessage}")).as(Seq.empty)
+                ZIO.logDebug(s"topic_card 读近期卡片失败：${err.getMessage}").as(Seq.empty)
               }
             actions <- reflectActions(usable, open, t)
             _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t, armTopicSilence))
@@ -291,13 +286,13 @@ final class TopicCardMemoryEngine(
       val socialAsync =
         social
           .observeBatch(chat, usable)
-          .catchAll(err => ZIO.succeed(logDebug(s"社交慢车道失败：${err.getMessage}")))
+          .catchAll(err => ZIO.logDebug(s"社交慢车道失败：${err.getMessage}"))
           .forkDaemon
           .unit
       val prefAsync =
         preference
           .observeBatch(usable)
-          .catchAll(err => ZIO.succeed(logDebug(s"喜好慢车道失败：${err.getMessage}")))
+          .catchAll(err => ZIO.logDebug(s"喜好慢车道失败：${err.getMessage}"))
           .forkDaemon
           .unit
       topicFlush *> socialAsync *> prefAsync
@@ -314,7 +309,7 @@ final class TopicCardMemoryEngine(
       else
         for {
           fiber <- flushBatch(chat, lines, armTopicSilence = false)
-            .catchAll(err => ZIO.succeed(logDebug(s"topic_card 开口前冲刷失败：${err.getMessage}")))
+            .catchAll(err => ZIO.logDebug(s"topic_card 开口前冲刷失败：${err.getMessage}"))
             .forkDaemon
           _ <- fiber.await.timeout(Duration.fromMillis(math.max(0L, timeoutMs))).unit
         } yield ()
@@ -333,13 +328,17 @@ final class TopicCardMemoryEngine(
     def bitsFromCards(cards: Seq[ChatTopicCardRecord]): MemoryPromptBits = {
       val clustered = TopicCardRanker.keepFreshestCluster(cards, s.freshestClusterSlackMinutes)
       if (clustered.size < cards.size)
-        logDebug(
-          s"topic_card 近景裁簇：${cards.size}→${clustered.size}（slack=${s.freshestClusterSlackMinutes}m，保留：${clustered.map(_.title).mkString("、")}）",
+        JamContext.runZIO(
+          ZIO.logDebug(
+            s"topic_card 近景裁簇：${cards.size}→${clustered.size}（slack=${s.freshestClusterSlackMinutes}m，保留：${clustered.map(_.title).mkString("、")}）",
+          ),
         )
       val kept = NearIdleCut.keepCards(clustered, now, s.nearIdleHours)
       if (kept.size < clustered.size)
-        logDebug(
-          s"topic_card 近景闲置硬切：${clustered.size}→${kept.size}（near_idle_hours=${s.nearIdleHours}）",
+        JamContext.runZIO(
+          ZIO.logDebug(
+            s"topic_card 近景闲置硬切：${clustered.size}→${kept.size}（near_idle_hours=${s.nearIdleHours}）",
+          ),
         )
       MemoryPromptBits(
         eventMemory = TopicCardRanker.formatCardsForPrompt(kept, now, s.maxPromptChars),
@@ -351,7 +350,7 @@ final class TopicCardMemoryEngine(
         .listLatest(chat, s.recallTopK)
         .map(bitsFromCards)
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"topic_card 取最近卡片失败：${err.getMessage}")).as(MemoryPromptBits())
+          ZIO.logDebug(s"topic_card 取最近卡片失败：${err.getMessage}").as(MemoryPromptBits())
         }
 
     if (queryText.isEmpty || cfg().embeddingModel.isBlank || cfg().resolvedEmbeddingApiKey.isBlank)
@@ -391,7 +390,7 @@ final class TopicCardMemoryEngine(
           }
         }
         .catchAll { err =>
-          ZIO.succeed(logDebug(s"topic_card 语义召回失败：${err.getMessage}")) *> fallbackLatest
+          ZIO.logDebug(s"topic_card 语义召回失败：${err.getMessage}") *> fallbackLatest
         }
     }
   }

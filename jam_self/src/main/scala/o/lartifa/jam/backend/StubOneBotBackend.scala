@@ -1,11 +1,11 @@
 package o.lartifa.jam.backend
 
-import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.common.config.BotConfig
 import o.lartifa.jam.common.config.CoolQConfig.{postPort, postUrl}
 import o.lartifa.jam.pool.JamContext
 import org.json4s.*
 import org.json4s.jackson.JsonMethods.{compact, parse, render}
+import zio.ZIO
 import java.io.{File, FileOutputStream, OutputStreamWriter}
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
@@ -45,10 +45,9 @@ object StubOneBotBackend {
     server.start()
     serverOpt = Some(server)
 
-    val logger = Option(JamContext.loggerFactory.get()).map(_.system)
-    val msg = s"${AnsiColor.GREEN}Stub OneBot API 已启动：$host:$postPort ，日志 → ${logFile.getAbsolutePath}"
-    logger.foreach(_.log(msg))
-    if (logger.isEmpty) println(msg)
+    JamContext.runZIO(ZIO.logInfo(
+      s"Stub OneBot API 已启动：$host:$postPort ，日志 → ${logFile.getAbsolutePath}",
+    ))
 
     sys.addShutdownHook(stop())
   }

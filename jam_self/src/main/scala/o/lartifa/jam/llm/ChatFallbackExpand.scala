@@ -98,8 +98,10 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
     val hours = c.topicCard.nearIdleHours
     val kept = NearIdleCut.keepMessages(collapsedNewestFirst, selfId, LocalDateTime.now(), hours)
     if (hours > 0 && kept.size < collapsedNewestFirst.size)
-      logDebug(
-        s"对话近窗闲置硬切：${collapsedNewestFirst.size}→${kept.size}（near_idle_hours=$hours）",
+      JamContext.runZIO(
+        ZIO.logDebug(
+          s"对话近窗闲置硬切：${collapsedNewestFirst.size}→${kept.size}（near_idle_hours=$hours）",
+        ),
       )
     kept
   }

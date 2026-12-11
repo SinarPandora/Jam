@@ -45,7 +45,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
     val chatKey = chat.serialize
     decisionModule.decideImmediate(event, chat, c, turnText, excludeIds, kind).flatMap {
       case ReplyDecision.Skip(reason) =>
-        ZIO.succeed(logDebug(reason))
+        ZIO.logDebug(reason)
       case ReplyDecision.ShutMuteAck(text) =>
         sendShutMuteAck(event, chat, c, text)
       case ReplyDecision.Single(_, deep, text, _) =>
@@ -69,7 +69,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
             coordinator.deferDuringThink(chatKey, event, immediate = true).unit
         }
       case other =>
-        ZIO.succeed(logDebug(s"立刻回路径未预期判决：$other"))
+        ZIO.logDebug(s"立刻回路径未预期判决：$other")
     }
   }
 
@@ -92,30 +92,30 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
             .runWithRelease(chatKey, Some(token)) { handoff =>
               scheduleSend(chat, 0L, Some(handoff)) {
                 if (!coordinator.stillCurrent(chatKey, Some(token)))
-                  ZIO.succeed(logDebug("已有更新的回复，丢掉闭嘴短回应"))
+                  ZIO.logDebug("已有更新的回复，丢掉闭嘴短回应")
                 else
                   ZIO
                     .attempt(event.respond(text))
                     .flatMap { sentId =>
                       saveBotReply(event, text, sentId)
                         .catchAll { err =>
-                          ZIO.succeed(logDebug(s"记下闭嘴短回应失败：${err.getMessage}")).as(false)
+                          ZIO.logDebug(s"记下闭嘴短回应失败：${err.getMessage}").as(false)
                         }
                         .unit
                     } *>
                     recordReplyPlaceholder(event, "叫名闭嘴短回应")
                       .catchAll { err =>
-                        ZIO.succeed(logDebug(s"写入闭嘴短回应占位失败：${err.getMessage}")).as(false)
+                        ZIO.logDebug(s"写入闭嘴短回应占位失败：${err.getMessage}").as(false)
                       }
                       .unit *>
                     replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
                     topicShiftSilence.breakSilence(chatKey) *>
                     ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
-                    ZIO.succeed(logDebug(s"叫名闭嘴已短回应并静音：${text.take(20)}"))
+                    ZIO.logDebug(s"叫名闭嘴已短回应并静音：${text.take(20)}")
               }
             }
             .catchAllCause { cause =>
-              ZIO.succeed(logWarning(s"叫名闭嘴短回应失败：${cause.prettyPrint.take(800)}"))
+              ZIO.logWarning(s"叫名闭嘴短回应失败：${cause.prettyPrint.take(800)}")
             }
     }
   }
@@ -124,7 +124,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
   protected def scheduleRerunAfterThink(pending: PendingAfterThink): Task[Unit] =
     debouncer.schedule(s"rerun:${pending.chatKey}", 0L) {
       rerunAfterThink(pending).catchAllCause { cause =>
-        ZIO.succeed(logWarning(s"思考后重跑何时回复失败：${cause.prettyPrint.take(800)}"))
+        ZIO.logWarning(s"思考后重跑何时回复失败：${cause.prettyPrint.take(800)}")
       }
     }
 

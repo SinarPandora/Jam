@@ -10,6 +10,7 @@ import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
 import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 import o.lartifa.jam.pool.JamContext
+import zio.ZIO
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
@@ -322,15 +323,12 @@ object LLMChatConfig extends Reloadable {
     PersonaFactsSync.scheduleAfterReload()
   }
 
-  /** 配置热加载后：遗留引擎名 / 旧全局频率 / 空 embedding 打告警（logger 未就绪则跳过）。 */
+  /** 配置热加载后：遗留引擎名 / 旧全局频率 / 空 embedding 打告警（ZIO 未装好则跳过）。 */
   private def warnOnReload(cfg: LLMChatConfig, root: Config): Unit = {
-    val factory = JamContext.loggerFactory.get()
-    if (factory == null) return
-    val logger = factory.getLogger(LLMChatConfig.getClass)
+    if (!JamContext.isZioRuntimeInstalled) return
+    val warnings = scala.collection.mutable.ListBuffer.empty[String]
     _legacyEngineName.foreach { name =>
-      logger.warning(
-        s"memory.engine=$name 已退役，闲聊固定走话题卡；请删掉该配置项后发 !R",
-      )
+      warnings += s"memory.engine=$name 已退役，闲聊固定走话题卡；请删掉该配置项后发 !R"
     }
     val hasNewFreq =
       root.hasPath("llm_chat.reply.response_frequency") ||
@@ -338,13 +336,14 @@ object LLMChatConfig extends Reloadable {
         root.hasPath("llm_chat.reply.reply_frequency") ||
         root.hasPath("llm_chat.reply_frequency")
     if (root.hasPath("character.response_frequency") && !hasNewFreq) {
-      logger.warning(
-        "character.response_frequency 已迁入 llm_chat.reply.response_frequency，全局配置不再影响 SXDL 与 LLM；请迁移配置后发 !R",
-      )
+      warnings +=
+        "character.response_frequency 已迁入 llm_chat.reply.response_frequency，全局配置不再影响 SXDL 与 LLM；请迁移配置后发 !R"
     }
     if (cfg.embeddingModel.isBlank) {
-      logger.warning("embedding_model 为空：话题卡将退回按时间取最近条目")
+      warnings += "embedding_model 为空：话题卡将退回按时间取最近条目"
     }
+    if (warnings.nonEmpty)
+      JamContext.runZIO(ZIO.foreachDiscard(warnings.toList)(ZIO.logWarning(_)))
   }
 
   private[llm] def fromRoot(

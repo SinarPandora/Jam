@@ -56,9 +56,6 @@ private[llm] trait ChatFallbackBase {
   protected def effectiveFrequency: Int => Int
   protected def nextPercent: () => Int
 
-  protected def logDebug(msg: => String): Unit
-  protected def logInfo(msg: => String): Unit
-  protected def logWarning(msg: => String): Unit
   protected def bursts: SenderBurst
   protected def interjectionWindow: InterjectionWindow
   protected def sxdlFirstAt: java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]

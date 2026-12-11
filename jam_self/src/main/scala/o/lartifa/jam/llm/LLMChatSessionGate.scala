@@ -19,10 +19,10 @@ object LLMChatSessionGate {
   def load(): Task[Unit] =
     JamContext.variablePool
       .getOrElseUpdate(PersistKey, "")
-      .map { raw =>
+      .flatMap { raw =>
         allowed.clear()
         allowed.addAll(parsePersisted(raw))
-        JamContext.loggerFactory.get().system.log(s"闲聊会话白名单已加载：${allowed.size} 个")
+        ZIO.logInfo(s"闲聊会话白名单已加载：${allowed.size} 个")
       }
 
   def isAllowed(chat: ChatInfo): Boolean =

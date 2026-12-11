@@ -1,13 +1,10 @@
 package o.lartifa.jam.pool
 
-import cc.moecraft.logger.HyLogger
-import cc.moecraft.logger.format.AnsiColor
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.cool.qq.listener.base.Break
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext, Step}
-import o.lartifa.jam.pool.StepPool.logger
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import scala.collection.mutable
 
@@ -37,24 +34,21 @@ class StepPool(private val steps: Map[Long, Step], private val names: Map[String
         step
           .execute()
           .tapBoth(
-            err =>
-              ZIO.attempt {
-                cost.stop()
-                val time = if (cost.getTotalTimeSeconds < 1) "小于1" else cost.getTotalTimeSeconds.toString
-                err match {
-                  case _: Break =>
-                    logger.log(s"${AnsiColor.RED}步骤${stepId}打断了当前执行，当前耗时：${time}s")
-                  case _ =>
-                    logger.error(err)
-                    logger.log(s"${AnsiColor.RED}步骤${stepId}执行失败，当前耗时：${time}s")
-                }
-              },
-            _ =>
-              ZIO.attempt {
-                cost.stop()
-                val time = if (cost.getTotalTimeSeconds < 1) "小于1" else cost.getTotalTimeSeconds.toString
-                logger.log(s"${AnsiColor.GREEN}步骤${stepId}执行结束，总计耗时：${time}s")
-              },
+            err => {
+              cost.stop()
+              val time = if (cost.getTotalTimeSeconds < 1) "小于1" else cost.getTotalTimeSeconds.toString
+              err match {
+                case _: Break =>
+                  ZIO.logInfo(s"步骤${stepId}打断了当前执行，当前耗时：${time}s")
+                case _ =>
+                  ZIO.logErrorCause(s"步骤${stepId}执行失败，当前耗时：${time}s", Cause.fail(err))
+              }
+            },
+            _ => {
+              cost.stop()
+              val time = if (cost.getTotalTimeSeconds < 1) "小于1" else cost.getTotalTimeSeconds.toString
+              ZIO.logInfo(s"步骤${stepId}执行结束，总计耗时：${time}s")
+            },
           )
     }
   }
@@ -95,8 +89,6 @@ class StepPool(private val steps: Map[Long, Step], private val names: Map[String
 }
 
 object StepPool {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(StepPool.getClass)
-
   def apply(steps: Map[Long, (Option[String], ChatInfo, Step)]): StepPool = {
     new StepPool(
       // 步骤映射

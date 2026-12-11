@@ -1,7 +1,5 @@
 package o.lartifa.jam.cool.qq.listener.handle
 
-import o.lartifa.jam.onebot.ZioRuntime
-import cc.moecraft.logger.HyLogger
 import cn.hutool.core.date.StopWatch
 import o.lartifa.jam.common.config.JamConfig
 import o.lartifa.jam.common.util.MasterUtil
@@ -14,10 +12,9 @@ import o.lartifa.jam.model.patterns.ContentMatcher
 import o.lartifa.jam.model.{ChatInfo, CommandExecuteContext}
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.pool.{JamContext, StepPool}
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import scala.annotation.tailrec
-import scala.concurrent.ExecutionContext
 import scala.util.{Random, Try}
 
 /**
@@ -27,8 +24,6 @@ import scala.util.{Random, Try}
  * 2020/1/2 22:20
  */
 object SSDLRuleRunner {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(SSDLRuleRunner.getClass)
-
   /**
    * 搜索匹配的步骤并启动
    *
@@ -54,12 +49,12 @@ object SSDLRuleRunner {
               val runStep: Task[Unit] =
                 pool.goto(stepId)(context).catchAll {
                   case break: Break =>
-                    ZIO.succeed(logger.log(s"SSDL 执行被打断，退出码为：${break.exitCode}"))
+                    ZIO.logInfo(s"SSDL 执行被打断，退出码为：${break.exitCode}")
                   case exception =>
-                    ZIO.succeed {
-                      logger.error(exception)
-                      MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}")
-                    }
+                    ZIO.logErrorCause(Cause.fail(exception)) *>
+                      ZIO.succeed(
+                        MasterUtil.notifyMaster(s"%s，步骤${stepId}执行失败了，原因是：${exception.getMessage}"),
+                      )
                 } *> JamContext.messagePool.recordAPlaceholder(eventMessage, "已捕获并执行一次SSDL").unit
               val afterRewrite: Task[Unit] =
                 if (!softRewrite) ZIO.unit
@@ -69,11 +64,10 @@ object SSDLRuleRunner {
                     ChatFallbackService.shared.maybeRewriteFromSxdl(eventMessage, refs)
                   } else if (ChatFallbackService.isImmediateTrigger(eventMessage)) {
                     // 软命中但没收集到「回复」文案（如概率未中）：点名/@/私聊仍走 LLM 兜底，避免静默
-                    ZIO.succeed(
-                      logger.debug(s"软命中步骤$stepId 无参考且为点名触发，回落 LLM 兜底"),
-                    ) *> ChatFallbackService.shared.maybeReply(eventMessage)
+                    ZIO.logDebug(s"软命中步骤$stepId 无参考且为点名触发，回落 LLM 兜底") *>
+                      ChatFallbackService.shared.maybeReply(eventMessage)
                   } else {
-                    ZIO.succeed(logger.debug(s"软命中步骤$stepId 无参考文案，静默"))
+                    ZIO.logDebug(s"软命中步骤$stepId 无参考文案，静默")
                   }
                 }
               matchCost.stop()

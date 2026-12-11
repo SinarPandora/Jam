@@ -1,6 +1,5 @@
 package o.lartifa.jam.llm.memory.social
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
 import o.lartifa.jam.database.SocialProfileRecord
@@ -28,12 +27,6 @@ class SocialMemoryService(
   protected val botName: () => String = SocialMemoryService.defaultBotName,
   protected val masterIds: () => Set[Long] = SocialMemoryService.defaultMasterIds,
 ) extends SocialMemorySeat with SocialMemoryNightly {
-  private lazy val logger: HyLogger =
-    JamContext.loggerFactory.get().getLogger(classOf[SocialMemoryService])
-
-  protected def logSocialDebug(msg: String): Unit =
-    logger.debug(msg)
-
   private val memberCache: ConcurrentHashMap[Long, (Long, List[GroupMemberInfo])] = new ConcurrentHashMap()
 
   protected def settings: SocialSettings = cfg().topicCard.social
@@ -83,14 +76,14 @@ class SocialMemoryService(
             maxAliases = settings.maxAliasesPerPerson,
           )
           .catchAll { err =>
-            ZIO.succeed(logger.debug(s"社交触达失败：${err.getMessage}"))
+            ZIO.logDebug(s"社交触达失败：${err.getMessage}")
           }
         _ <-
           if (candidateNames.isEmpty) ZIO.unit
           else
             pool
               .claimPendingForSpeaker(chat, event.senderId, candidateNames, settings, now)
-              .catchAll(err => ZIO.succeed(logger.debug(s"待认领人物合并失败：${err.getMessage}")).as(0))
+              .catchAll(err => ZIO.logDebug(s"待认领人物合并失败：${err.getMessage}").as(0))
               .unit
       } yield ()
     }
@@ -108,7 +101,7 @@ class SocialMemoryService(
         .complete(prompt.system, prompt.user, reflect = true)
         .flatMap { raw =>
           SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(line.senderId)) match {
-            case None => ZIO.succeed(logger.debug("社交快车道解析失败，跳过"))
+            case None => ZIO.logDebug("社交快车道解析失败，跳过")
             case Some(delta) if delta.profiles.isEmpty && delta.relations.isEmpty => ZIO.unit
             case Some(delta) =>
               val selfId = math.max(0L, botSelfId())
@@ -125,7 +118,7 @@ class SocialMemoryService(
           }
         }
         .catchAll { err =>
-          ZIO.succeed(logger.debug(s"社交快车道失败：${err.getMessage}"))
+          ZIO.logDebug(s"社交快车道失败：${err.getMessage}")
         }
     }
   }
@@ -228,7 +221,7 @@ class SocialMemoryService(
           )
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)
           _ <- SocialReflector.parseDelta(raw, s, allowedQQIds = allowedQQIds) match {
-            case None => ZIO.succeed(logger.debug("社交慢车道解析失败，跳过"))
+            case None => ZIO.logDebug("社交慢车道解析失败，跳过")
             case Some(delta)
                 if delta.profiles.isEmpty && delta.relations.isEmpty && delta.pendingPeople.isEmpty =>
               ZIO.unit
@@ -269,13 +262,13 @@ class SocialMemoryService(
                 _ <- ZIO.foreachDiscard(unresolvedPending) { p =>
                   pool
                     .upsertPending(chat, p, tNow)
-                    .catchAll(err => ZIO.succeed(logger.debug(s"写入待认领人物失败：${err.getMessage}")))
+                    .catchAll(err => ZIO.logDebug(s"写入待认领人物失败：${err.getMessage}"))
                 }
               } yield ()
           }
         } yield ()
       }.catchAll { err =>
-        ZIO.succeed(logger.debug(s"社交慢车道失败：${err.getMessage}"))
+        ZIO.logDebug(s"社交慢车道失败：${err.getMessage}")
       }
     }
   }

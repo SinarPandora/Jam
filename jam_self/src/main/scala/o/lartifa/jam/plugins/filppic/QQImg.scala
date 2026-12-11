@@ -1,11 +1,11 @@
 package o.lartifa.jam.plugins.filppic
 
 import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
 import com.sksamuel.scrimage.nio.{ImageWriter, JpegWriter, PngWriter}
 import o.lartifa.jam.common.util.TimedHttp
 import o.lartifa.jam.plugins.filppic.QQImg.ImageType
 import o.lartifa.jam.pool.JamContext
+import zio.{Cause, ZIO}
 
 import java.util.NoSuchElementException
 import scala.util.matching.Regex
@@ -30,8 +30,6 @@ case class QQImg(url: String, imageType: ImageType, filename: String, bytes: Arr
 
 
 object QQImg {
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(QQImg.getClass)
-
   sealed abstract class ImageType(val exts: List[String])
 
   case object JPEG extends ImageType(List("jpg", "jpeg"))
@@ -64,7 +62,7 @@ object QQImg {
       .map { it =>
         val url = it.group("url")
         val resp = Try(TimedHttp.get(url)).recoverWith(err => {
-          logger.error("下载聊天图片失败", err)
+          JamContext.runZIO(ZIO.logErrorCause("下载聊天图片失败", Cause.fail(err)))
           Failure(err)
         }).getOrElse(return None)
         val imageType = resp.contentType.getOrElse(return None).stripPrefix("image/")
@@ -73,7 +71,7 @@ object QQImg {
           case str if PNG.exts.contains(str) => PNG
           case str if GIF.exts.contains(str) => GIF
           case other =>
-            logger.warning(s"聊天中出现了暂不支持的图片类型：$other")
+            JamContext.runZIO(ZIO.logWarning(s"聊天中出现了暂不支持的图片类型：$other"))
             return None
         }
         QQImg(it.group("url"), imageType, it.group("filename"), resp.bytes)

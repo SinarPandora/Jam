@@ -1,7 +1,6 @@
 package o.lartifa.jam
 
 import better.files.File
-import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.backend.{MiraiBackend, StubOneBotBackend}
 import o.lartifa.jam.common.config.CoolQConfig.socketPort
 import o.lartifa.jam.common.config.{DynamicConfigLoader, JamConfig, SystemConfig}
@@ -10,6 +9,7 @@ import o.lartifa.jam.engine.JamLoader
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import o.lartifa.jam.onebot.OneBotInbound
 import o.lartifa.jam.pool.JamContext
+import zio.ZIO
 
 /**
  * 唤醒果酱
@@ -41,19 +41,19 @@ object Bootloader {
     // 入站必须等 Memory/Flyway 完成：过早 listen 会在恢复期间写库超时并 sys.exit
     JamContext.initLock.set(true)
     val afterBoot = () => {
-      JamContext.loggerFactory.get().system.log(
-        if (stubBackend) s"${AnsiColor.GREEN}已连接 Stub OneBot，正在刷新数据..."
-        else s"${AnsiColor.GREEN}已连接后端，正在刷新数据..."
-      )
+      JamContext.runZIO(ZIO.logInfo(
+        if (stubBackend) "已连接 Stub OneBot，正在刷新数据..."
+        else "已连接后端，正在刷新数据..."
+      ))
       bot.refreshCache()
       JamContext.runZIO(JamLoader.init(bot, args))
       OneBotInbound.start(bot, socketPort, outbound)
       JamContext.initLock.set(false)
-      JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}数据刷新成功！开始接收消息")
+      JamContext.runZIO(ZIO.logInfo("数据刷新成功！开始接收消息"))
     }
     if (stubBackend || args.contains("--no_backend")) afterBoot()
     else MiraiBackend.startAndConnectToBackEnd(args)(afterBoot)
-    JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}${JamConfig.config.name}已恢复生命体征")
+    JamContext.runZIO(ZIO.logInfo(s"${JamConfig.config.name}已恢复生命体征"))
     // ZIO 入站是后台 fiber；旧 PicqHttpServer 会占住主线程，退役后需显式阻塞
     OneBotInbound.blockUntilStopped()
   }

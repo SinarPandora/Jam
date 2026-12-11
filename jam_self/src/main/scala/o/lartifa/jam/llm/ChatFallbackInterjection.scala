@@ -44,14 +44,14 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     (if (c.waitForThink) coordinator.deferDuringThink(chatKey, triggerEvent, immediate = false)
      else ZIO.succeed(false)).flatMap {
       case true =>
-        ZIO.succeed(logDebug("思考进行中，暂缓后续群级插空，待思考结束后重跑"))
+        ZIO.logDebug("思考进行中，暂缓后续群级插空，待思考结束后重跑")
       case false =>
         val skipIfBusy =
           if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
-            ZIO.succeed(logDebug("当前已有回复在生成或待发，保留窗口等待下轮"))
+            ZIO.logDebug("当前已有回复在生成或待发，保留窗口等待下轮")
           case false =>
             val windowSnap = interjectionWindow.snapshot(chatKey)
             decisionModule
@@ -67,7 +67,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                   }
                 mark *> (outcome.decision match {
                   case ReplyDecision.Skip(reason) =>
-                    ZIO.succeed(logDebug(reason))
+                    ZIO.logDebug(reason)
                   case ReplyDecision.EchoFollow(text) =>
                     sendEchoFollow(triggerEvent, chat, c, text)
                   case ReplyDecision.Multi(approved, turnText, deep, anchorEvent) =>
@@ -84,9 +84,9 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                              coordinator.deferDuringThink(chatKey, anchorEvent, immediate = false)
                            else ZIO.succeed(false)).flatMap {
                             case true =>
-                              ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑"))
+                              ZIO.logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑")
                             case false =>
-                              ZIO.succeed(logDebug("已有回复在生成或待发，跳过本轮多线开口"))
+                              ZIO.logDebug("已有回复在生成或待发，跳过本轮多线开口")
                           }
                         case Some(token) =>
                           forkMultiLineReply(
@@ -102,7 +102,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                           )
                       }
                   case other =>
-                    ZIO.succeed(logDebug(s"插话路径未预期判决：$other"))
+                    ZIO.logDebug(s"插话路径未预期判决：$other")
                 })
               }
         }
@@ -243,7 +243,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
             )
         }
         .catchAllCause { cause =>
-          ZIO.succeed(logWarning(s"LLM 多线闲聊失败：${cause.prettyPrint.take(800)}"))
+          ZIO.logWarning(s"LLM 多线闲聊失败：${cause.prettyPrint.take(800)}")
         }
     debouncer.schedule(workKey, 0L)(work)
   }
@@ -261,18 +261,18 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     (if (c.waitForThink) coordinator.deferDuringThink(chatKey, event, immediate = false)
      else ZIO.succeed(false)).flatMap {
       case true =>
-        ZIO.succeed(logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复"))
+        ZIO.logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
       case false =>
         val skipIfBusy =
           if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
-            ZIO.succeed(logDebug("当前已有回复在生成或待发，跳过这句"))
+            ZIO.logDebug("当前已有回复在生成或待发，跳过这句")
           case false =>
             decisionModule.decideNormal(event, chat, c, turnText, excludeIds, skipGate).flatMap {
               case ReplyDecision.Skip(reason) =>
-                ZIO.succeed(logDebug(reason))
+                ZIO.logDebug(reason)
               case ReplyDecision.EchoFollow(text) =>
                 sendEchoFollow(event, chat, c, text)
               case ReplyDecision.Single(_, deep, text, _) =>
@@ -289,9 +289,9 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                          coordinator.deferDuringThink(chatKey, event, immediate = false)
                        else ZIO.succeed(false)).flatMap {
                         case true =>
-                          ZIO.succeed(logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复"))
+                          ZIO.logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复")
                         case false =>
-                          ZIO.succeed(logDebug("已有回复在生成或待发，跳过这句"))
+                          ZIO.logDebug("已有回复在生成或待发，跳过这句")
                       }
                     case Some(token) =>
                       forkReply(
@@ -306,7 +306,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                       )
                   }
               case other =>
-                ZIO.succeed(logDebug(s"普通路径未预期判决：$other"))
+                ZIO.logDebug(s"普通路径未预期判决：$other")
             }
         }
     }
@@ -324,37 +324,37 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
       .tryBeginNormal(chatKey, c.replyInterruptMode, isDeep = false, waitForThink = c.waitForThink)
       .flatMap {
         case None =>
-          ZIO.succeed(logDebug("已有回复在生成或待发，跳过跟读"))
+          ZIO.logDebug("已有回复在生成或待发，跳过跟读")
         case Some(token) =>
           val delay = TypingDelay.millis(text, c.typingCharsPerSec, c.typingMaxMs)
           coordinator
             .runWithRelease(chatKey, Some(token)) { handoff =>
               scheduleSend(chat, delay, Some(handoff)) {
                 if (!coordinator.stillCurrent(chatKey, Some(token)))
-                  ZIO.succeed(logDebug("已有更新的回复，丢掉这次跟读"))
+                  ZIO.logDebug("已有更新的回复，丢掉这次跟读")
                 else
                   ZIO
                     .attempt(event.respond(text))
                     .flatMap { sentId =>
                       saveBotReply(event, text, sentId)
                         .catchAll { err =>
-                          ZIO.succeed(logDebug(s"记下跟读失败：${err.getMessage}")).as(false)
+                          ZIO.logDebug(s"记下跟读失败：${err.getMessage}").as(false)
                         }
                         .unit
                     } *>
                     recordReplyPlaceholder(event, "群复读跟一句")
                       .catchAll { err =>
-                        ZIO.succeed(logDebug(s"写入跟读占位失败：${err.getMessage}")).as(false)
+                        ZIO.logDebug(s"写入跟读占位失败：${err.getMessage}").as(false)
                       }
                       .unit *>
                     replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
                     topicShiftSilence.breakSilence(chatKey) *>
                     ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
-                    ZIO.succeed(logDebug(s"群复读已跟：${text.take(40)}"))
+                    ZIO.logDebug(s"群复读已跟：${text.take(40)}")
               }
             }
             .catchAllCause { cause =>
-              ZIO.succeed(logWarning(s"群复读跟发失败：${cause.prettyPrint.take(800)}"))
+              ZIO.logWarning(s"群复读跟发失败：${cause.prettyPrint.take(800)}")
             }
       }
   }
@@ -411,7 +411,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
             )
         }
         .catchAllCause { cause =>
-          ZIO.succeed(logWarning(s"LLM 闲聊兜底失败：${cause.prettyPrint.take(800)}"))
+          ZIO.logWarning(s"LLM 闲聊兜底失败：${cause.prettyPrint.take(800)}")
         }
     debouncer.schedule(workKey, 0L)(work)
   }
@@ -432,7 +432,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     else
       debouncer.schedule(s"lull:${chat.serialize}", c.lullMs) {
         runLull(event).catchAll { err =>
-          ZIO.succeed(logDebug(s"静音补话失败：${err.getMessage}"))
+          ZIO.logDebug(s"静音补话失败：${err.getMessage}")
         }
       }
 
@@ -445,7 +445,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     else
       coordinator.isBusy(chatKey).flatMap {
         case true =>
-          ZIO.succeed(logDebug("当前已有回复处理中，跳过静音补话"))
+          ZIO.logDebug("当前已有回复处理中，跳过静音补话")
         case false =>
           recentHistory(event, math.max(1, c.contextSize)).flatMap { hist =>
             expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
@@ -464,15 +464,15 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                     else ZIO.unit
                   mark *> (outcome.decision match {
                     case ReplyDecision.Skip(reason) =>
-                      ZIO.succeed(logDebug(reason))
+                      ZIO.logDebug(reason)
                     case ReplyDecision.Single(_, deep, turnText, _) =>
                       outcome.lullSnapshot match {
                         case None =>
-                          ZIO.succeed(logDebug("静音补话缺少裁判前快照，跳过"))
+                          ZIO.logDebug("静音补话缺少裁判前快照，跳过")
                         case Some((seenGen, seenHuman)) =>
                           coordinator.tryBeginLull(chatKey, seenGen, seenHuman, isDeep = deep).flatMap {
                             case None =>
-                              ZIO.succeed(logDebug("静音补话期间已有新动静，跳过"))
+                              ZIO.logDebug("静音补话期间已有新动静，跳过")
                             case Some(token) =>
                               coordinator.runWithRelease(chatKey, Some(token)) { handoff =>
                                 runReply(
@@ -490,7 +490,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                           }
                       }
                     case other =>
-                      ZIO.succeed(logDebug(s"冷场路径未预期判决：$other"))
+                      ZIO.logDebug(s"冷场路径未预期判决：$other")
                   })
                 }
             }

@@ -1,8 +1,5 @@
 package o.lartifa.jam.bionic
 
-import cc.moecraft.logger.HyLogger
-import cc.moecraft.logger.format.AnsiColor
-import o.lartifa.jam.pool.JamContext
 import zio.{Task, ZIO}
 
 /**
@@ -13,14 +10,11 @@ import zio.{Task, ZIO}
  */
 object BehaviorInitializer {
 
-  private lazy val logger: HyLogger = JamContext.loggerFactory.get().getLogger(BehaviorInitializer.getClass)
-
   /**
    * 初始化
    */
-  def init(): Task[Unit] = ZIO.attempt {
-    logger.log(s"${AnsiColor.YELLOW}正在调整生物钟")
-    BiochronometerParser.parse()
-    logger.log(s"${AnsiColor.YELLOW}生物钟调整完毕")
-  }
+  def init(): Task[Unit] =
+    ZIO.logInfo("正在调整生物钟") *>
+      ZIO.attempt(BiochronometerParser.parse()) *>
+      ZIO.logInfo("生物钟调整完毕")
 }

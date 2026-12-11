@@ -11,10 +11,6 @@ import zio.{Task, ZIO}
  */
 object PersonaFactsSync {
 
-  private def debug(msg: String): Unit =
-    try Option(JamContext.loggerFactory.get()).foreach(_.getLogger(getClass).debug(msg))
-    catch { case _: Throwable => () }
-
   /** 解析设定原文：一行一条；跳过空行、# 注释、【章节】标题行。 */
   private[llm] def parseLines(raw: String): Seq[String] =
     Option(raw).getOrElse("")
@@ -36,11 +32,11 @@ object PersonaFactsSync {
     val personaSync =
       if (cfg.embeddingModel.isBlank) {
         pool.clearAll().zipLeft(
-          ZIO.succeed(debug("persona_facts：未配置 embedding_model，已清空向量表")),
+          ZIO.logDebug("persona_facts：未配置 embedding_model，已清空向量表"),
         )
       } else if (lines.isEmpty) {
         pool.clearAll().zipLeft(
-          ZIO.succeed(debug("persona_facts：详细设定为空，已清空向量表")),
+          ZIO.logDebug("persona_facts：详细设定为空，已清空向量表"),
         )
       } else {
         val embedder = OpenAiEmbeddingClient.shared
@@ -49,15 +45,15 @@ object PersonaFactsSync {
             embedder.embed(line).map(vec => line -> PgVectorLiteral.fromFloats(vec))
           }
           _ <- pool.replaceAll(pairs)
-          _ <- ZIO.succeed(debug(s"persona_facts：已重嵌入 ${pairs.size} 条设定"))
+          _ <- ZIO.logDebug(s"persona_facts：已重嵌入 ${pairs.size} 条设定")
         } yield ()
       }
     for {
       _ <- personaSync.catchAll { err =>
-        ZIO.succeed(debug(s"persona_facts 同步失败（不影响先天喜好）：${err.getMessage}"))
+        ZIO.logDebug(s"persona_facts 同步失败（不影响先天喜好）：${err.getMessage}")
       }
       n <- preference.syncInnateFromPersona(cfg.personaFactsText)
-      _ <- ZIO.succeed(if (n > 0) debug(s"bot_preferences：已同步 $n 条先天喜好") else ())
+      _ <- if (n > 0) ZIO.logDebug(s"bot_preferences：已同步 $n 条先天喜好") else ZIO.unit
     } yield ()
   }
 
@@ -69,7 +65,7 @@ object PersonaFactsSync {
       catch { case _: Throwable => return }
     JamContext.forkDaemonZIO {
       sync(cfg).catchAll { err =>
-        ZIO.succeed(debug(s"persona_facts 同步失败：${err.getMessage}"))
+        ZIO.logDebug(s"persona_facts 同步失败：${err.getMessage}")
       }
     }
     ()

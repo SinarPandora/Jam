@@ -1,10 +1,10 @@
 package o.lartifa.jam.backend
 
-import cc.moecraft.logger.format.AnsiColor
 import o.lartifa.jam.common.config.BotConfig.{password, qID}
 import o.lartifa.jam.common.config.CoolQConfig
 import o.lartifa.jam.common.util.OSUtil
 import o.lartifa.jam.pool.JamContext
+import zio.ZIO
 
 import java.io.{BufferedReader, File, FileReader}
 import java.nio.file.Paths
@@ -25,7 +25,7 @@ object MiraiBackend extends Backend {
    * @param afterBooted 启动后任务（回调）
    */
   override def startAndConnectToBackEnd(args: Array[String])(afterBooted: () => Unit): Unit = {
-    JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}正在尝试启动并连接 Miari 后端...")
+    JamContext.runZIO(ZIO.logInfo("正在尝试启动并连接 Miari 后端..."))
     val logFile = Paths.get(CoolQConfig.Backend.Mirai.path, "backend.log").toFile
     cleanUpBackendLogfile(logFile)
     (s"""echo "login $qID $password""""
@@ -54,7 +54,7 @@ object MiraiBackend extends Backend {
    */
   private def setUpAutoShutdownBackend(): Unit = {
     sys addShutdownHook {
-      JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}检测到程序关闭，正在停止 Miari 后端...")
+      JamContext.runZIO(ZIO.logInfo("检测到程序关闭，正在停止 Miari 后端..."))
       "jcmd -l".!!.lines()
         .filter(it => it.contains("./backend.jar"))
         .map(it => it.split(" ").head)
@@ -66,7 +66,7 @@ object MiraiBackend extends Backend {
           s"kill -15 $pid".!
         }
       }
-      JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}Miari 后端成功关闭")
+      JamContext.runZIO(ZIO.logInfo("Miari 后端成功关闭"))
     }
   }
 
@@ -82,17 +82,16 @@ object MiraiBackend extends Backend {
       if (args.contains("--use_mirai3")) s"($qID) Login successful"
       else "[NETWORK] ConfigPushSvc.PushReq: Success"
 
-    val log = JamContext.loggerFactory.get().system
     breakable {
       while (true) {
         val line = reader.readLine()
         if (line == null) Thread.sleep(500)
         else if (line.contains(successMessage)) break()
-        else log.log("{}", line)
+        else JamContext.runZIO(ZIO.logInfo(line))
       }
     }
     reader.close()
 
-    JamContext.loggerFactory.get().system.log(s"${AnsiColor.GREEN}Miari 后端已启动")
+    JamContext.runZIO(ZIO.logInfo("Miari 后端已启动"))
   }
 }

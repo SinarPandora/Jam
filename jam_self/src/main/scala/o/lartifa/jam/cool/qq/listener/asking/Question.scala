@@ -1,12 +1,10 @@
 package o.lartifa.jam.cool.qq.listener.asking
 
 import o.lartifa.jam.onebot.domain.ChatMessage
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.util.MasterUtil
-import o.lartifa.jam.cool.qq.listener.asking.Question.{logger, questionTimer}
+import o.lartifa.jam.cool.qq.listener.asking.Question.questionTimer
 import o.lartifa.jam.cool.qq.listener.asking.Questioner.QuestionContext
-import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.{Executors, ScheduledExecutorService, ScheduledFuture, TimeUnit}
@@ -42,16 +40,15 @@ case class Question(hit: (ChatMessage, Answerer) => Boolean, answerer: Answerer,
   def answerBy(eventMessage: ChatMessage, answerer: Answerer): Task[Result] =
     callback(QuestionContext(answerer, eventMessage, this))
       .catchAll { err =>
-        ZIO.succeed {
-          logger.error(err)
-          MasterUtil.notifyMaster(s"%，在处理回答时出现问题，消息内容为：${eventMessage.message}")
-          Result.Complete
-        }
+        ZIO.logErrorCause(Cause.fail(err)) *>
+          ZIO.succeed {
+            MasterUtil.notifyMaster(s"%，在处理回答时出现问题，消息内容为：${eventMessage.message}")
+            Result.Complete
+          }
       }
       .ensuring(ZIO.succeed(task.foreach(_.cancel(false))))
 }
 
 object Question {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(Question.getClass)
   private val questionTimer: ScheduledExecutorService = Executors.newScheduledThreadPool(4)
 }

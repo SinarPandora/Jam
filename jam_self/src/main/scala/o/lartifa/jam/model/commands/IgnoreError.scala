@@ -1,11 +1,8 @@
 package o.lartifa.jam.model.commands
 
-import cc.moecraft.logger.HyLogger
 import o.lartifa.jam.common.exception.ExecutionException
-import o.lartifa.jam.model.commands.IgnoreError.logger
 import o.lartifa.jam.model.{CommandExecuteContext, Executable}
-import o.lartifa.jam.pool.JamContext
-import zio.{Task, ZIO}
+import zio.{Cause, Task, ZIO}
 
 /**
  * 忽略错误
@@ -18,13 +15,6 @@ case class IgnoreError(command: Executable[_]) extends Command[Any] {
   override def execute()(implicit context: CommandExecuteContext): Task[Any] =
     command.execute().catchSome {
       case e: ExecutionException =>
-        ZIO.succeed {
-          logger.error(e)
-          "出现错误"
-        }
+        ZIO.logErrorCause("指令执行出现错误（已忽略）", Cause.fail(e)).as("出现错误")
     }
-}
-
-object IgnoreError {
-  private val logger: HyLogger = JamContext.loggerFactory.get().getLogger(IgnoreError.getClass)
 }
