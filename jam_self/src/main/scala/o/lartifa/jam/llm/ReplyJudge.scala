@@ -26,9 +26,10 @@ object ReplyJudge {
 
   val DefaultPrompt: String =
     """你在决定要不要接话。把自己当成群里的真人，不是客服。
-      |只输出一个词：不回、回 或 想。
-      |不回：旁白、自言自语、别人正在互相接、你刚说过、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回；如果最近两分钟你已经连插了好几轮、对方只是起哄或反复互相甩锅逗你玩，也直接不回；明显插不上嘴或会打断别人正经连聊时，也不回。
-      |回：短接、附和、吐槽、冷场后补一句很自然。
+      |先判断最后这句话是对谁说的（对我 / 对某位具体群友 / 对大家），再决定动作。
+      |格式为「对象 | 动作」（例如：对杯子 | 不回、对大家 | 回、对我 | 想），或只输出一个词：不回、回 或 想。
+      |不回：别人在定向找某位具体群友问话、要信息或办事（例如顺着对方刚提的事追问「群号有吗」「发我一下」「你几点到」等）且没叫你；旁白、自言自语、别人正在互相接、你刚说过、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回；如果最近两分钟你已经连插了好几轮、对方只是起哄或反复互相甩锅逗你玩，也直接不回；明显插不上嘴或会打断别人正经连聊时，也不回。
+      |回：短接、附和、吐槽、冷场后补一句很自然；群友公开闲聊吐槽时只要自然也可以顺嘴接。
       |想：在问事实或立场，短接容易答歪。想不是多说话的理由。
       |不要为了接话而接话。短反应不是开口的理由。
       |沉默久了，只在话头空着或抛给你时才更该接。
@@ -36,25 +37,60 @@ object ReplyJudge {
 
   val MultiLineDefaultPrompt: String =
     """你在决定群里这些待接话的线，各自要不要接话。把自己当成群里的真人，不是客服。
-      |每条线分别输出一行，格式严格为「L编号: 动作」，动作只能是：不回、点一下、深追 或 深追(想)。
-      |- 不回：旁白、自言自语、别人在互相聊、你刚说过太多、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回；起哄或反复互相甩锅逗你玩，也直接不回；明显插不上嘴或会打断别人正经连聊时，也不回。
-      |- 点一下：顺嘴短接一句反应、吐槽或附和（十来个字以内）。
+      |对每条线，先判断最后这句话是对谁说的（对我 / 对某位具体群友 / 对大家），再决定动作。
+      |每条线分别输出一行，格式严格为「L编号: 对象 | 动作」，动作只能是：不回、点一下、深追 或 深追(想)。
+      |例如：
+      |L1: 对杯子 | 不回
+      |L2: 对大家 | 点一下
+      |L3: 对我 | 深追
+      |- 不回：别人在定向找某位具体群友问话、要信息或办事（例如顺着对方刚提的事追问「群号有吗」「发我一下」「你几点到」等）且没叫你；旁白、自言自语、你刚说过太多、硬插会打断；别人在跟其他人聊你、拿你开玩笑或第三人称提到你，并不是在叫你时，也不回；起哄或反复互相甩锅逗你玩，也直接不回；明显插不上嘴或会打断别人正经连聊时，也不回。
+      |- 点一下：顺嘴短接一句反应、吐槽或附和（十来个字以内）；群友互相吐槽、闲聊接梗时只要自然，也可以顺嘴点一下。
       |- 深追：认真顺着这条线往下聊一句有内容的话。
       |- 深追(想)：在问具体事实或立场，短接容易答歪，需要先想清楚再说。
       |全部输出「不回」完全正常，不要为了开口而凑数。每次最多只挑真正想接的那 1～3 条，其余写「不回」。
       |""".stripMargin.trim
 
+  final case class ParsedLineDecision(
+    action: LineAction,
+    target: Option[String] = None,
+  )
+
+  private val DelimitedTargetRegex = """^\s*([^|｜→]+?)\s*(?:\||｜|→|->)\s*(.+?)\s*$""".r
+  private val BracketedTargetRegex = """^\s*[\[\【\(（]\s*([^\]\】\)）]+?)\s*[\]\】\)）]\s*[:：\-]?\s*(.+?)\s*$""".r
+
   /**
-   * 整段里先认「不回 / 不接 / 不想」，再认「想 / 认真」，最后认「回 / 接」。
+   * 从「对杯子 | 不回」「[对大家] 点一下」等输出中剥离对象标签与动作正文，
+   * 避免群友昵称包含「想」「回」「不回」时污染动作判定。
+   */
+  private[llm] def splitTargetAndAction(raw: String): (Option[String], String) = {
+    val trimmed = Option(raw).map(_.trim).getOrElse("")
+    trimmed match {
+      case DelimitedTargetRegex(target, actionPart) =>
+        (Option(target.trim).filter(_.nonEmpty), actionPart.trim)
+      case BracketedTargetRegex(target, actionPart) =>
+        (Option(target.trim).filter(_.nonEmpty), actionPart.trim)
+      case other =>
+        (None, other)
+    }
+  }
+
+  /**
+   * 整段里先剥对象前缀，再先认「不回 / 不接 / 不想」，再认「想 / 认真」，最后认「回 / 接」。
    * 看不懂由调用方处理。
    */
-  def parse(raw: String): Option[Verdict] = {
-    val t = Option(raw).map(_.replaceAll("\\s+", "")).getOrElse("")
-    if (t.isEmpty) None
-    else if (t.contains("不回") || t.contains("不接") || t.contains("不想")) Some(Verdict.Skip)
-    else if (t.contains("想") || t.contains("认真")) Some(Verdict.Deep)
-    else if (t.contains("回") || t.contains("接")) Some(Verdict.Short)
-    else None
+  def parse(raw: String): Option[Verdict] =
+    parseDetailed(raw).map(_._2)
+
+  def parseDetailed(raw: String): Option[(Option[String], Verdict)] = {
+    val (targetOpt, actionRaw) = splitTargetAndAction(raw)
+    val t = actionRaw.replaceAll("\\s+", "")
+    val verdict =
+      if (t.isEmpty) None
+      else if (t.contains("不回") || t.contains("不接") || t.contains("不想")) Some(Verdict.Skip)
+      else if (t.contains("想") || t.contains("认真")) Some(Verdict.Deep)
+      else if (t.contains("回") || t.contains("接")) Some(Verdict.Short)
+      else None
+    verdict.map(v => (targetOpt, v))
   }
 
   /** 历史里自己最近占比过高时给裁判的冷却提醒。 */
@@ -122,7 +158,49 @@ object ReplyJudge {
        |
        |$turn
        |$scene$quiet$when
-       |只输出：不回、回 或 想""".stripMargin
+       |先判断对谁说，按「对象 | 动作」输出（或只输出：不回、回 或 想）""".stripMargin
+  }
+
+  private def collectNameIds(event: ChatMessage, usable: Seq[MessageRecord]): List[Long] =
+    event.senderId ::
+      usable.iterator
+        .flatMap { r =>
+          r.senderId :: ReplyExpand.extractAtQQIds(Option(r.message).getOrElse(""))
+        }
+        .toList
+
+  private def safeCharacterName(): String =
+    scala.util.Try(JamConfig.config.name).getOrElse("")
+
+  private def formatHistoryLines(
+    collapsed: Seq[MessageRecord],
+    usable: Seq[MessageRecord],
+    selfId: Long,
+    preferred: Map[Long, String],
+  ): List[String] = {
+    val nameOf =
+      ChatFallbackService.senderNameResolver(usable, selfId, safeCharacterName(), preferred)
+    val byMsgId =
+      usable.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+    collapsed.reverseIterator
+      .map { r =>
+        val expandedMsg = ReplyExpand.expand(
+          Option(r.message).getOrElse(""),
+          id =>
+            byMsgId.get(id).map { q =>
+              val qWho = ChatPromptBuilder.speakerLabel(
+                q.senderId,
+                selfId,
+                Option(q.senderName).getOrElse(""),
+                preferred.getOrElse(q.senderId, ""),
+              )
+              ReplyExpand.formatQuote(qWho, Option(q.message).getOrElse(""))
+            },
+        )
+        val shown = r.copy(message = ReplyExpand.expandMentions(expandedMsg, nameOf))
+        ChatPromptBuilder.formatRecord(shown, selfId, preferredNamesByQQ = preferred)
+      }
+      .toList
   }
 
   def decide(
@@ -131,6 +209,9 @@ object ReplyJudge {
     silenceHint: String = "",
     currentText: Option[String] = None,
     excludeMessageIds: Set[Long] = Set.empty,
+    historyOverride: Option[Seq[MessageRecord]] = None,
+    preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] = ids =>
+      ChatFallbackService.preferredNamesByQQ(ids),
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   ): Task[Verdict] = {
@@ -139,39 +220,37 @@ object ReplyJudge {
       Option(c.replyJudgePrompt).map(_.trim).filter(_.nonEmpty).getOrElse(DefaultPrompt)
     val current = currentText.map(_.trim).filter(_.nonEmpty).getOrElse(Option(event.message).getOrElse(""))
     val drop = excludeMessageIds + event.messageId
-    JamContext.messagePool
-      .lasts(event, 10, 1)
-      .orLogDefault("回复判决读取近期消息失败", Seq.empty)
-      .flatMap { history =>
-        val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
-        val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(usable, event.selfId).take(8)
+    val fetchHistory =
+      historyOverride match {
+        case Some(h) => ZIO.succeed(h)
+        case None =>
+          JamContext.messagePool
+            .lasts(event, 10, 1)
+            .orLogDefault("回复判决读取近期消息失败", Seq.empty)
+      }
+    fetchHistory.flatMap { history =>
+      val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
+      val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(usable, event.selfId).take(8)
+      preferredNamesLookup(collectNameIds(event, usable)).flatMap { preferred =>
         val nameOf =
-          ChatFallbackService.senderNameResolver(usable, event.selfId, JamConfig.config.name)
-        val byMsgId =
-          usable.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
+          ChatFallbackService.senderNameResolver(usable, event.selfId, safeCharacterName(), preferred)
         val shownCurrent = ReplyExpand.expandMentions(current, nameOf)
-        val lines = collapsed.reverseIterator
-          .map { r =>
-            val expandedMsg = ReplyExpand.expand(
-              Option(r.message).getOrElse(""),
-              id =>
-                byMsgId.get(id).map { q =>
-                  val qWho = Option(q.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${q.senderId}")
-                  ReplyExpand.formatQuote(qWho, Option(q.message).getOrElse(""))
-                },
-            )
-            val shown = r.copy(message = ReplyExpand.expandMentions(expandedMsg, nameOf))
-            ChatPromptBuilder.formatRecord(shown, event.selfId)
-          }
-          .toList
+        val lines = formatHistoryLines(collapsed, usable, event.selfId, preferred)
         val burst = if (lull) "" else burstLine(usable, event.selfId)
         val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        val user = buildUser(lines, shownCurrent, lull, combinedHint, speaker = ChatPromptBuilder.speakerOf(event))
+        val speaker = ChatPromptBuilder.speakerOf(event, event.selfId, preferred.getOrElse(event.senderId, ""))
+        val user = buildUser(lines, shownCurrent, lull, combinedHint, speaker = speaker)
         client
-          .completeAs("judge", system, user, maxTokensOverride = Some(16), webSearch = false)
-          .map(raw => parse(raw).getOrElse(Verdict.Skip))
+          .completeAs("judge", system, user, maxTokensOverride = Some(32), webSearch = false)
+          .flatMap { raw =>
+            val parsed = parseDetailed(raw)
+            val verdict = parsed.map(_._2).getOrElse(Verdict.Skip)
+            val targetDesc = parsed.flatMap(_._1).getOrElse("未标")
+            ZIO.logInfo(s"单线裁判结果：对象=$targetDesc -> $verdict").as(verdict)
+          }
           .orLogDefault("回复判决调用失败", Verdict.Skip)
       }
+    }
   }
 
   private val LineVerdictRegex = """(?i)^\s*(?:[-*•]\s*)?(L?\d+)\s*[:：\-]\s*(.+)$""".r
@@ -200,7 +279,10 @@ object ReplyJudge {
    * 3. 当只有 1 条候选线且命中旧单字格式（`回` / `想` / `不回`）时兼容回退
    * 4. 解析不到任何有效指令时返回空映射（由调用方当全不回处理）
    */
-  def parseLines(raw: String, candidateIds: List[String]): Map[String, LineAction] = {
+  def parseLines(raw: String, candidateIds: List[String]): Map[String, LineAction] =
+    parseLinesDetailed(raw, candidateIds).view.mapValues(_.action).toMap
+
+  def parseLinesDetailed(raw: String, candidateIds: List[String]): Map[String, ParsedLineDecision] = {
     val trimmed = Option(raw).map(_.trim).getOrElse("")
     if (trimmed.isEmpty || candidateIds.isEmpty) Map.empty
     else {
@@ -208,24 +290,30 @@ object ReplyJudge {
       val fromJson = parseJsonLines(trimmed, allowed)
       if (fromJson.nonEmpty) fromJson
       else {
-        val fromText = scala.collection.mutable.Map.empty[String, LineAction]
+        val fromText = scala.collection.mutable.Map.empty[String, ParsedLineDecision]
         trimmed.linesIterator.foreach { line =>
           line match {
             case LineVerdictRegex(rawId, rhs) =>
               val normId = normalizeLineId(rawId)
               if (allowed.contains(normId)) {
-                parseSingleLineAction(rhs).foreach(act => fromText.put(normId, act))
+                val (targetOpt, actionPart) = splitTargetAndAction(rhs)
+                parseSingleLineAction(actionPart).foreach { act =>
+                  fromText.put(normId, ParsedLineDecision(act, targetOpt))
+                }
               }
             case _ => ()
           }
         }
         if (fromText.nonEmpty) fromText.toMap
         else if (candidateIds.sizeIs == 1) {
-          parse(trimmed) match {
-            case Some(Verdict.Skip)  => Map(candidateIds.head -> LineAction.Skip)
-            case Some(Verdict.Deep)  => Map(candidateIds.head -> LineAction.Deep(think = true))
-            case Some(Verdict.Short) => Map(candidateIds.head -> LineAction.Deep(think = false))
-            case None                => Map.empty
+          parseDetailed(trimmed) match {
+            case Some((targetOpt, Verdict.Skip)) =>
+              Map(candidateIds.head -> ParsedLineDecision(LineAction.Skip, targetOpt))
+            case Some((targetOpt, Verdict.Deep)) =>
+              Map(candidateIds.head -> ParsedLineDecision(LineAction.Deep(think = true), targetOpt))
+            case Some((targetOpt, Verdict.Short)) =>
+              Map(candidateIds.head -> ParsedLineDecision(LineAction.Deep(think = false), targetOpt))
+            case None => Map.empty
           }
         } else Map.empty
       }
@@ -237,7 +325,7 @@ object ReplyJudge {
     if (up.startsWith("L")) up else s"L$up"
   }
 
-  private def parseJsonLines(raw: String, allowed: Set[String]): Map[String, LineAction] = {
+  private def parseJsonLines(raw: String, allowed: Set[String]): Map[String, ParsedLineDecision] = {
     val stripped =
       raw
         .replaceAll("(?s)^```(?:json)?\\s*", "")
@@ -265,6 +353,10 @@ object ReplyJudge {
             case JString(s) => Some(s)
             case _          => None
           }
+          val targetOpt = (obj \ "target") match {
+            case JString(s) => Option(s.trim).filter(_.nonEmpty)
+            case _          => None
+          }
           val thinkFlag = (obj \ "think") match {
             case JBool(b) => b
             case _        => false
@@ -272,8 +364,9 @@ object ReplyJudge {
           for {
             id <- idOpt
             actionStr <- actionStrOpt
-            action <- parseSingleLineAction(actionStr, explicitThink = thinkFlag)
-          } yield id -> action
+            (inlineTarget, cleanAction) = splitTargetAndAction(actionStr)
+            action <- parseSingleLineAction(cleanAction, explicitThink = thinkFlag)
+          } yield id -> ParsedLineDecision(action, targetOpt.orElse(inlineTarget))
         case _ => None
       }.toMap
     }
@@ -289,7 +382,7 @@ object ReplyJudge {
         s"""$legacyCustom
            |
            |【多候选线输出格式】
-           |对下面给出的每条候选线（L1、L2…），逐行输出「L编号: 动作」，动作只能是：不回、点一下、深追 或 深追(想)。全部不回也完全正常。""".stripMargin
+           |对下面给出的每条候选线（L1、L2…），先判断最后这句话是对谁说的（对我/对某人/对大家），再逐行输出「L编号: 对象 | 动作」，动作只能是：不回、点一下、深追 或 深追(想)。全部不回也完全正常。""".stripMargin
     }
   }
 
@@ -310,7 +403,7 @@ object ReplyJudge {
        |
        |待判断是否接话的未接话线：
        |$candBlock$quiet$when
-       |请逐行输出每条线的判断（格式「L编号: 动作」，可选：不回、点一下、深追、深追(想)）：""".stripMargin
+       |请逐行输出每条线的判断（格式「L编号: 对象 | 动作」，对象写对我/对某人/对大家，动作可选：不回、点一下、深追、深追(想)）：""".stripMargin
   }
 
   def decideLines(
@@ -319,6 +412,8 @@ object ReplyJudge {
     silenceHint: String = "",
     excludeMessageIds: Set[Long] = Set.empty,
     historyOverride: Option[Seq[MessageRecord]] = None,
+    preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] = ids =>
+      ChatFallbackService.preferredNamesByQQ(ids),
     client: OpenAiChatClient = OpenAiChatClient.shared,
     cfg: () => LLMChatConfig = () => LLMChatConfig.config,
   ): Task[Map[String, LineAction]] = {
@@ -335,31 +430,30 @@ object ReplyJudge {
       fetchHistory.flatMap { history =>
         val usable = ChatPromptBuilder.forPrompt(history.filterNot(record => drop.contains(record.messageId)))
         val collapsed = ChatPromptBuilder.collapseConsecutiveBotTurns(usable, event.selfId).take(6)
-        val nameOf =
-          ChatFallbackService.senderNameResolver(usable, event.selfId, JamConfig.config.name)
-        val byMsgId =
-          usable.iterator.filter(_.messageId > 0L).map(r => r.messageId -> r).toMap
-        val lines = collapsed.reverseIterator
-          .map { r =>
-            val expandedMsg = ReplyExpand.expand(
-              Option(r.message).getOrElse(""),
-              id =>
-                byMsgId.get(id).map { q =>
-                  val qWho = Option(q.senderName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${q.senderId}")
-                  ReplyExpand.formatQuote(qWho, Option(q.message).getOrElse(""))
-                },
-            )
-            val shown = r.copy(message = ReplyExpand.expandMentions(expandedMsg, nameOf))
-            ChatPromptBuilder.formatRecord(shown, event.selfId)
-          }
-          .toList
-        val burst = burstLine(usable, event.selfId)
-        val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
-        val user = buildLinesUser(lines, candidates, combinedHint)
-        client
-          .completeAs("judge_lines", system, user, maxTokensOverride = Some(64), webSearch = false)
-          .map(raw => parseLines(raw, candidates.map(_.id)))
-          .orLogDefault("多线判决调用失败", Map.empty)
+        preferredNamesLookup(collectNameIds(event, usable)).flatMap { preferred =>
+          val lines = formatHistoryLines(collapsed, usable, event.selfId, preferred)
+          val burst = burstLine(usable, event.selfId)
+          val combinedHint = Seq(silenceHint, burst).map(_.trim).filter(_.nonEmpty).mkString("\n")
+          val user = buildLinesUser(lines, candidates, combinedHint)
+          client
+            .completeAs("judge_lines", system, user, maxTokensOverride = Some(128), webSearch = false)
+            .flatMap { raw =>
+              val detailed = parseLinesDetailed(raw, candidates.map(_.id))
+              val summary =
+                if (detailed.isEmpty) "无有效解析(全不回)"
+                else
+                  candidates
+                    .flatMap(cand =>
+                      detailed.get(cand.id).map { d =>
+                        val targetDesc = d.target.getOrElse("未标")
+                        s"${cand.id}($targetDesc->${d.action})"
+                      },
+                    )
+                    .mkString("、")
+              ZIO.logInfo(s"多线裁判结果：$summary").as(detailed.view.mapValues(_.action).toMap)
+            }
+            .orLogDefault("多线判决调用失败", Map.empty)
+        }
       }
     }
   }

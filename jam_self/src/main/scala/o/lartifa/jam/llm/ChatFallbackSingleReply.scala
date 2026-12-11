@@ -285,6 +285,12 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
       stallHard =
         if (omitPersonaAndStyle) ""
         else TopicStallTracker.shared.replyHardHint(chat.serialize)
+      allowSkip =
+        event.isInstanceOf[GroupMessage] &&
+          !immediateTrigger &&
+          !omitPersonaAndStyle &&
+          sxdlReference.isEmpty &&
+          !shouldReplyImmediately(event, c)
       user = {
         val base =
           if (deepThink && !omitPersonaAndStyle) prompt.user + ChatFallbackService.DeepThinkUserHint
@@ -293,9 +299,12 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
           if (visionAttribution.isEmpty) base
           else s"$base\n\n$visionAttribution"
         val withStall = if (stallHard.isEmpty) withAttr else s"$withAttr\n\n$stallHard"
+        val withSkip =
+          if (allowSkip) s"$withStall\n\n${ReplySkipGuard.SingleLineSkipHint}"
+          else withStall
         if (omitPersonaAndStyle)
-          withStall + ChatFallbackService.AskPlainUserHint
-        else withStall
+          withSkip + ChatFallbackService.AskPlainUserHint
+        else withSkip
       }
       richReply = immediateTrigger || shouldReplyImmediately(event, c) || hasVision
       baseTokenBudget =
@@ -332,9 +341,11 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
         photoSenders = photoSenders,
         nonPhotoSpeakers = nonPhotoSpeakers,
       )
+      skippedByModel = allowSkip && ReplySkipGuard.isSkipResponse(reply)
       maxLines = if (bits.isRecap && !omitPersonaAndStyle) 12 else if (omitPersonaAndStyle) 8 else 4
       rawParts =
-        if (deepThink && !omitPersonaAndStyle)
+        if (skippedByModel) Nil
+        else if (deepThink && !omitPersonaAndStyle)
           ChatFallbackService.formatDeepThinkReply(
             reply,
             charBudget,
@@ -355,7 +366,9 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
       )
       cleaned = parts.mkString("\n")
       ownLines = ReplyEcho.recentOwn(history, event.selfId)
-      emoji <- if (omitPersonaAndStyle) ZIO.succeed(None) else pickEmoji(cleaned, c)
+      emoji <-
+        if (omitPersonaAndStyle || skippedByModel) ZIO.succeed(None)
+        else pickEmoji(cleaned, c)
       firstDelay =
         if (parts.isEmpty) 0L
         else if (pace && !immediateTrigger && !shouldReplyImmediately(event, c))
@@ -364,6 +377,8 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
           ZIO.logDebug("已有更新的回复，丢掉这句")
+        else if (skippedByModel)
+          ZIO.logInfo("单线主动插话生成主动跳过（非对Bot）")
         else if (parts.isEmpty)
           ZIO.logDebug("LLM 返回空内容，跳过发送")
         else if (ReplyEcho.tooClose(cleaned, ownLines))

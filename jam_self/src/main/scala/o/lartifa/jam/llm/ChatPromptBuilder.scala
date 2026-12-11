@@ -293,6 +293,7 @@ object ChatPromptBuilder {
     approved: List[ReplyBudgetEnforcer.ApprovedLine],
     lightMaxChars: Int,
     deepMaxChars: Int,
+    allowSkip: Boolean = false,
   ): String =
     approved match {
       case Nil => ""
@@ -306,7 +307,10 @@ object ChatPromptBuilder {
           if (single.action == ReplyBudgetEnforcer.LineAction.Light)
             s"这句只做点一下的极短反应，1 句话不超过 ${lightMaxChars} 字，不要展开。"
           else ""
-        Seq(focusNote, lightNote).filter(_.nonEmpty).mkString("\n")
+        val skipNote =
+          if (allowSkip && !line.mentionsOrQuotesBot) ReplySkipGuard.SingleLineSkipHint
+          else ""
+        Seq(focusNote, lightNote, skipNote).filter(_.nonEmpty).mkString("\n")
       case many =>
         val items = many.map { item =>
           val tag = item.action match {
@@ -317,8 +321,12 @@ object ChatPromptBuilder {
           }
           s"- [${item.line.id}]（${item.line.summaryLine}）→ $tag"
         }
+        val skipNote =
+          if (!allowSkip) ""
+          else ReplySkipGuard.multiLineSkipHint(many.filterNot(_.line.mentionsOrQuotesBot).map(_.line.id))
+        val skipSuffix = if (skipNote.isEmpty) "" else s"\n$skipNote"
         s"""按下面清单分别写要说的话（严格以「[L编号] 内容」逐行输出，不要漏掉编号，也不要把几件事混成一段总结）：
-           |${items.mkString("\n")}""".stripMargin
+           |${items.mkString("\n")}$skipSuffix""".stripMargin
     }
 
   private def optionalBlock(title: String, body: String): String = {

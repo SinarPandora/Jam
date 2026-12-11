@@ -176,4 +176,173 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
     // 多线时乱码返回空映射（由调用方当全不回）
     ReplyJudge.parseLines("嗯嗯好的", List("L1", "L2")) shouldBe Map.empty
   }
+
+  "ReplyJudge target-aware parsing" should "strip addressee prefix so speaker nicknames never pollute action" in {
+    import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
+
+    ReplyJudge.parseDetailed("对杯子 | 不回") shouldBe Some((Some("对杯子"), Verdict.Skip))
+    ReplyJudge.parseDetailed("对想想 | 回") shouldBe Some((Some("对想想"), Verdict.Short))
+    ReplyJudge.parseDetailed("对不回家的猫 | 想") shouldBe Some((Some("对不回家的猫"), Verdict.Deep))
+    ReplyJudge.parseDetailed("[对大家] 回") shouldBe Some((Some("对大家"), Verdict.Short))
+
+    val detailed = ReplyJudge.parseLinesDetailed(
+      """L1: 对杯子 | 不回
+        |L2: 对想想 | 点一下
+        |L3: 对不回家的猫 | 深追(想)
+        |L4: [对我] 深追""".stripMargin,
+      List("L1", "L2", "L3", "L4"),
+    )
+    detailed shouldBe Map(
+      "L1" -> ReplyJudge.ParsedLineDecision(LineAction.Skip, Some("对杯子")),
+      "L2" -> ReplyJudge.ParsedLineDecision(LineAction.Light, Some("对想想")),
+      "L3" -> ReplyJudge.ParsedLineDecision(LineAction.Deep(think = true), Some("对不回家的猫")),
+      "L4" -> ReplyJudge.ParsedLineDecision(LineAction.Deep(think = false), Some("对我")),
+    )
+
+    val fromJson = ReplyJudge.parseLinesDetailed(
+      """{"lines":[{"id":"L1","target":"对杯子","action":"不回"},{"id":"L2","target":"对大家","action":"点一下"}]}""",
+      List("L1", "L2"),
+    )
+    fromJson shouldBe Map(
+      "L1" -> ReplyJudge.ParsedLineDecision(LineAction.Skip, Some("对杯子")),
+      "L2" -> ReplyJudge.ParsedLineDecision(LineAction.Light, Some("对大家")),
+    )
+  }
+
+  "ReplyJudge.decideLines and decide" should "unify preferred names in history so speaker identity stays consistent" in {
+    import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
+    import o.lartifa.jam.onebot.protocol.api.OutboundGateway
+    import o.lartifa.jam.testing.TestSupport
+    import zio.{Task, ZIO}
+
+    val now = java.time.LocalDateTime.now()
+    val hist = Seq(
+      o.lartifa.jam.database.MessageRecord(
+        id = 2L,
+        message = "或者直接屏蔽那个群",
+        messageId = 202L,
+        messageType = "group",
+        postType = "message",
+        senderId = 1002L,
+        senderName = "大菜狗",
+        selfId = 9L,
+        timestamp = now.minusSeconds(5),
+      ),
+      o.lartifa.jam.database.MessageRecord(
+        id = 1L,
+        message = "我都没了还赖什么呀",
+        messageId = 201L,
+        messageType = "group",
+        postType = "message",
+        senderId = 9L,
+        senderName = "艾尔菲斯",
+        selfId = 9L,
+        timestamp = now.minusSeconds(15),
+      ),
+    )
+
+    val out = new OutboundGateway {
+      def sendGroup(groupId: Long, message: String, autoEscape: Boolean): Long = 1L
+      def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
+      def setFriendAddRequest(flag: String, approve: Boolean, remark: String): Unit = ()
+      def setGroupAddRequest(flag: String, requestType: String, approve: Boolean, reason: String): Unit = ()
+    }
+    val ev = TestSupport.makeGroupMsg(203L, "群号有吗", 1001L, 8888L, out, nickname = Some("Sinar"))
+    val dummyCfg = LLMChatConfig(
+      enabled = true,
+      baseUrl = "http://localhost",
+      apiKey = "sk-test",
+      model = "m",
+      persona = "p",
+      contextSize = 6,
+      temperature = 0.5,
+      timeoutMs = 1000,
+      maxTokens = 64,
+      debounceMs = 0,
+      replyFrequency = 100,
+      immediateOnAt = true,
+      immediateOnPrivate = true,
+      useExpression = false,
+      expressionSampleSize = 0,
+      appendEmoji = false,
+      focusGroups = Nil,
+      focusContextSize = 0,
+      focusCoplan = false,
+      embeddingModel = "",
+      useVectorExpression = false,
+      useVectorEmoji = false,
+      vectorMinScore = 0.3,
+      visionMaxBytes = 0,
+      visionMaxSide = 0,
+      visionMaxCount = 0,
+      visionDetail = "low",
+      autoDream = false,
+      dreamContextSize = 2,
+    )
+
+    val capturedMultiUser = new java.util.concurrent.atomic.AtomicReference[String]("")
+    val multiClient = new OpenAiChatClient(() => dummyCfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = {
+        capturedMultiUser.set(user)
+        ZIO.succeed("L1: 对杯子 | 不回")
+      }
+    }
+    val cand = TopicLineGrouper.CandidateLine("L1", 203L, 1001L, List("喵君"), List("喵君：群号有吗"), true, false, true, 1, 1L)
+    val preferred = Map(1002L -> "杯子", 1001L -> "喵君")
+
+    val multiRes = TestSupport.runZio {
+      ReplyJudge.decideLines(
+        event = ev,
+        candidates = List(cand),
+        historyOverride = Some(hist),
+        preferredNamesLookup = _ => ZIO.succeed(preferred),
+        client = multiClient,
+        cfg = () => dummyCfg,
+      )
+    }
+    multiRes shouldBe Map("L1" -> LineAction.Skip)
+    capturedMultiUser.get() should include("杯子：或者直接屏蔽那个群")
+    capturedMultiUser.get() should not include "大菜狗"
+
+    val capturedSingleUser = new java.util.concurrent.atomic.AtomicReference[String]("")
+    val singleClient = new OpenAiChatClient(() => dummyCfg) {
+      override def complete(
+        system: String,
+        user: String,
+        maxTokensOverride: Option[Int],
+        webSearch: Boolean,
+        images: List[String],
+        imageDetail: String,
+        reflect: Boolean,
+        deepThink: Boolean,
+      ): Task[String] = {
+        capturedSingleUser.set(user)
+        ZIO.succeed("对杯子 | 不回")
+      }
+    }
+
+    val singleRes = TestSupport.runZio {
+      ReplyJudge.decide(
+        event = ev,
+        lull = false,
+        historyOverride = Some(hist),
+        preferredNamesLookup = _ => ZIO.succeed(preferred),
+        client = singleClient,
+        cfg = () => dummyCfg,
+      )
+    }
+    singleRes shouldBe Verdict.Skip
+    capturedSingleUser.get() should include("杯子：或者直接屏蔽那个群")
+    capturedSingleUser.get() should include("喵君：群号有吗")
+    capturedSingleUser.get() should not include "大菜狗"
+  }
 }
