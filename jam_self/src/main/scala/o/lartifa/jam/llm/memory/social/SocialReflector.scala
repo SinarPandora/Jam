@@ -28,7 +28,7 @@ object SocialReflector {
       |  - affinity_delta：整数，本批机器人对ta主观喜好变化（可正可负）
       |  - stance：可选，一句话相处口吻（怎么跟ta说话）
       |  - facts：可选数组。每项 {kind, content, suppress?, private_to_chat?}
-      |    kind 只能是 address / preference / impression
+      |    kind 只能是 address / preference / impression / merit
       |    suppress=true 表示对方要求忘掉/别再提
       |    private_to_chat=true 表示这是本群闲话/主观评价/不适合外传的信息
       |  - retire_facts：可选，字符串数组。若本轮明确推翻了「已知印象」里某条已过时/记错的旧信息（如换工作、早就不这样了），写出要移出的关键词短语（只填被推翻的旧印象词，别误删无关事实）
@@ -43,6 +43,7 @@ object SocialReflector {
       |- 只写高确定性、可长期沿用的信息；一次性玩梗不要写
       |- 外号/群名片/简称只写进 add_aliases，不要写成 facts；禁止写「被群友叫X」「X是玩梗外号」这类条目——长期外号放 add_aliases，一次性玩梗整条不写
       |- facts.address 只写「怎么用这个称呼」的规则（例如某词只在叫名字时指他）；impression 只写性格、习惯、说话方式，不写称呼清单
+      |- merit 专记值得夸的真实亮点与擅长（如做出的项目/作品/画、热心帮大家解决麻烦、拿手技能、让人佩服的具体优点），必须写清具体做了什么；普通日常观点或吐槽仍写 impression，不要泛滥写 merit
       |- 记宠物、亲属称呼、重要个人背景时，必须保留具体名字、品种/关系与关键特征（例如「养了13岁孟加拉混血猫 mushroom」）；禁止抽干成「养了猫」「有家人」这类笼统话
       |- 禁止把「谁是机器人主人/管理员」写进任何人的档案
       |- 关系只能写可观察互动或群友明确介绍的关系，禁止凭空猜测现实亲属/恋爱/职业

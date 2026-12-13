@@ -115,7 +115,8 @@ final class TopicCardMemoryEngine(
       (topicBits, (socialPack, (prefBody, netSenseBody))) = packed
     } yield topicBits.copy(
       socialMemory = socialPack.body,
-      socialHeaderOverride = socialPack.body.map(_ => SocialPromptFormatter.DefaultHeader),
+      socialHeaderOverride =
+        socialPack.body.map(_ => socialPack.headerOverride.getOrElse(SocialPromptFormatter.DefaultHeader)),
       preferredNamesByQQ = socialPack.preferredNamesByQQ,
       preferenceMemory = prefBody,
       preferenceHeaderOverride = prefBody.map(_ => PreferencePromptFormatter.DefaultHeader),

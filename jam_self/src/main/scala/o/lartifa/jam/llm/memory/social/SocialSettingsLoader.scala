@@ -25,6 +25,7 @@ object SocialSettingsLoader {
       consolidateMinFacts = math.max(2, n.getIntOrElse("consolidate_min_facts", d.consolidateMinFacts)),
       impressionIdleDays = math.max(1, n.getIntOrElse("impression_idle_days", d.impressionIdleDays)),
       preferenceIdleDays = math.max(1, n.getIntOrElse("preference_idle_days", d.preferenceIdleDays)),
+      meritIdleDays = math.max(1, n.getIntOrElse("merit_idle_days", d.meritIdleDays)),
       addressIdleDays = math.max(1, n.getIntOrElse("address_idle_days", d.addressIdleDays)),
       relationIdleDays = math.max(1, n.getIntOrElse("relation_idle_days", d.relationIdleDays)),
       strongRelationIdleDays =

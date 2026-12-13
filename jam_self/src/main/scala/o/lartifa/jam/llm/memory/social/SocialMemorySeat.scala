@@ -32,6 +32,8 @@ private[social] trait SocialMemorySeat {
       val text = Option(currentText).getOrElse("")
       val rosterIntent = SocialRosterQuery.detect(text)
       val mentionQueries = SocialParticipantResolver.extractMentionQueryNames(text)
+      val praiseMode = SocialPraiseIntent.isPraiseRequest(text)
+      val selfPraise = SocialPraiseIntent.isSelfPraise(text)
       val historySpeakerIds =
         history.iterator.map(_.senderId).filter(_ > 0).toList ++
           Option(event.senderId).filter(_ > 0).toList
@@ -60,17 +62,49 @@ private[social] trait SocialMemorySeat {
         allFacts <- pool.listActiveFacts(seatIds ++ Option(selfId).filter(_ > 0), chat)
         queryTexts =
           Option(currentText).toList ++ history.take(2).map(r => Option(r.message).getOrElse(""))
-        coldByQQ =
+        normalFactsByQQ =
           allFacts.map { case (qq, list) =>
+            qq -> list.filterNot(f => SocialKinds.normalizeKind(f.kind) == SocialKinds.Merit)
+          }
+        coldByQQ =
+          normalFactsByQQ.map { case (qq, list) =>
             qq -> list.filter(f => SocialKinds.isCold(f.memoryTier))
           }
         wokenCold = SocialColdMatcher.matchColdFacts(coldByQQ, queryTexts, s.coldWakeupMaxPerPerson)
         facts =
-          allFacts.map { case (qq, list) =>
+          normalFactsByQQ.map { case (qq, list) =>
             val hot = list.filter(f => SocialKinds.isHot(f.memoryTier))
             val woken = wokenCold.getOrElse(qq, Nil)
             qq -> (hot ++ woken)
           }
+        praiseTargetIds: Set[Long] =
+          if (!praiseMode) Set.empty
+          else if (selfPraise || resolved.relatedIds.isEmpty) Set(resolved.speakerId) ++ resolved.relatedIds
+          else resolved.relatedIds.toSet
+        meritsByQQ =
+          if (!praiseMode) Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]]
+          else
+            allFacts.collect {
+              case (qq, list) if praiseTargetIds.contains(qq) =>
+                val sorted = list
+                  .filter(f =>
+                    SocialKinds.normalizeKind(f.kind) == SocialKinds.Merit &&
+                      f.content.trim.nonEmpty,
+                  )
+                  .sortBy { f =>
+                    val isMaster =
+                      if (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster) 0 else 1
+                    val tierRank = if (SocialKinds.isHot(f.memoryTier)) 0 else 1
+                    val ts = Option(f.lastConfirmedAt)
+                    val sec = ts.map(-_.toEpochSecond(java.time.ZoneOffset.UTC)).getOrElse(0L)
+                    val nano = ts.map(-_.getNano).getOrElse(0)
+                    (isMaster, tierRank, -math.max(1, f.confirmCount), sec, nano, -f.id)
+                  }
+                  .take(3)
+                qq -> sorted
+            }
+        wokenColdMerits =
+          meritsByQQ.values.flatten.filter(f => SocialKinds.isCold(f.memoryTier)).toList
         relations <-
           pool.listRelationsAmong(
             resolved.speakerId :: resolved.relatedIds,
@@ -133,12 +167,18 @@ private[social] trait SocialMemorySeat {
             }
           else None
         speakerProfile = profiles.get(resolved.speakerId)
+        fallbackTargetId =
+          if (praiseMode && resolved.relatedIds.nonEmpty && meritsByQQ.getOrElse(resolved.relatedIds.head, Nil).isEmpty)
+            resolved.relatedIds.head
+          else resolved.speakerId
+        fallbackTargetProfile = profiles.get(fallbackTargetId)
         needFallback =
-          speakerProfile.isEmpty ||
+          (praiseMode && meritsByQQ.getOrElse(fallbackTargetId, Nil).isEmpty) ||
+            speakerProfile.isEmpty ||
             facts.getOrElse(resolved.speakerId, Nil).isEmpty
         fallback <-
           if (!needFallback) ZIO.succeed(Nil)
-          else loadTopicFallback(chat, speakerProfile, resolved.speakerId, s.topicFallbackCards)
+          else loadTopicFallback(chat, fallbackTargetProfile, fallbackTargetId, s.topicFallbackCards)
         preferredNames =
           profiles.iterator
             .flatMap { case (k, v) =>
@@ -171,6 +211,7 @@ private[social] trait SocialMemorySeat {
                 .getOrElse(p.qqId, Nil)
                 .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
               suppressedAliases = blocked,
+              merits = meritsByQQ.getOrElse(p.qqId, Nil),
             )
           },
           others = resolved.relatedIds.flatMap { id =>
@@ -184,6 +225,7 @@ private[social] trait SocialMemorySeat {
                   .getOrElse(id, Nil)
                   .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
                 suppressedAliases = blocked,
+                merits = meritsByQQ.getOrElse(id, Nil),
               )
             }
           },
@@ -195,13 +237,15 @@ private[social] trait SocialMemorySeat {
           selfAliases = scrubbedSelfAliases,
           selfRelations = selfRelations,
           rosterHint = rosterHint,
+          praiseMode = praiseMode,
         )
         body = SocialPromptFormatter.format(seat, s)
         renderedColdIds =
-          wokenCold.values.flatten
+          (wokenCold.values.flatten ++ wokenColdMerits)
             .filter(f => body.contains(f.content.trim))
             .map(_.id)
             .toList
+            .distinct
         _ <-
           if (renderedColdIds.isEmpty) ZIO.unit
           else
@@ -213,6 +257,9 @@ private[social] trait SocialMemorySeat {
       } yield SocialSeatPrompt(
         body = Option(body).map(_.trim).filter(_.nonEmpty),
         preferredNamesByQQ = preferredNames,
+        headerOverride =
+          if (praiseMode && body.trim.nonEmpty) Some(SocialPromptFormatter.PraiseHeader)
+          else None,
       )
     }.catchAll { err =>
       ZIO.logDebug(s"社交座位图失败：${err.getMessage}").as(SocialSeatPrompt())

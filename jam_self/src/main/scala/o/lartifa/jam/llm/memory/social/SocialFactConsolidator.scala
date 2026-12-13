@@ -28,30 +28,30 @@ object SocialFactConsolidator {
   val GlobalSystem: String =
     """你在夜间整理机器人对某人的「全局」长期记忆条目（所有群共用）。
       |只输出一个 JSON 对象，不要 markdown，不要解释：
-      |{"facts":[{"kind":"address|preference","content":"..."}]}
+      |{"facts":[{"kind":"address|preference|merit","content":"..."}]}
       |规则：
       |- 没有新聊天；只能合并/精简现有条目，禁止编造新事实
       |- 语义重复、同一件事的不同说法、截断与扩写合并成一条完整表述
       |- 只合并能确定的等价项；真正并存的习惯分开保留
       |- 若两条自动条目互相矛盾（如旧状态已被新近况推翻，且下面按从新到旧排列），只保留较新的那条，删掉被推翻的旧条目
-      |- kind 只能是 address（称呼规则/关系）或 preference（喜好/忌口/习惯）；禁止输出 impression
-      |- 合并时必须保留人名、宠物名、称呼约定、数字与品种/关系等专名特征；禁止把「养了13岁孟加拉混血猫 mushroom」压成「养了猫」
+      |- kind 只能是 address（称呼规则/关系）、preference（喜好/忌口/习惯）或 merit（真实亮点/作品/拿手本事）；禁止输出 impression
+      |- 合并时必须保留人名、宠物名、称呼约定、作品/项目名、数字与品种/关系等专名特征；禁止把「养了13岁孟加拉混血猫 mushroom」压成「养了猫」，也不要把 merit 压成空泛褒义词
       |- 只读参考里的 master 条目不要重复输出
       |- 合并后条数应少于或明显精简于原条目""".stripMargin
 
   val ChatSystem: String =
     """你在夜间整理机器人对某人在「某一个群」内的记忆条目。
       |只输出一个 JSON 对象，不要 markdown，不要解释：
-      |{"facts":[{"kind":"address|preference|impression","content":"..."}]}
+      |{"facts":[{"kind":"address|preference|impression|merit","content":"..."}]}
       |规则：
       |- 没有新聊天；只能整理「当前群待整理条目」，禁止编造新事实
-      |- 「全局已知」只是只读对照：如果本群某条 address 或 preference 已经被全局已知完整覆盖（意思一样、只是换种说法），可以直接删掉不要输出
-      |- 个人主观评价（impression）、群内玩梗/中二设定、带本群上下文的细节：只能合并本群内部重复，绝对不能因为与全局挨边就全部删掉
+      |- 「全局已知」只是只读对照：如果本群某条 address、preference 或 merit 已经被全局已知完整覆盖（意思一样、只是换种说法），可以直接删掉不要输出
+      |- 个人主观评价（impression）、群内玩梗/中二设定、带本群上下文的细节与亮点：只能合并本群内部重复，绝对不能因为与全局挨边就全部删掉
       |- 本群内部的近义/重复条目（例如同一特点说了两三次）合并成更精炼的一条
       |- 若本群两条自动条目互相矛盾（下面按从新到旧排列），只保留较新的那条，删掉被推翻的旧条目
-      |- 合并时必须保留人名、宠物名、称呼约定、数字与品种/关系等专名特征；禁止抽干成笼统大类
+      |- 合并时必须保留人名、宠物名、称呼约定、作品/项目名、数字与品种/关系等专名特征；禁止抽干成笼统大类
       |- 不要输出「全局已知」或「本群 master」里已经写过的内容
-      |- 如果本群条目全是 address/preference 且已被全局完整覆盖，可返回 {"facts":[]}""".stripMargin
+      |- 如果本群条目全是 address/preference/merit 且已被全局完整覆盖，可返回 {"facts":[]}""".stripMargin
 
   def normalizeBucket(scope: String, sourceChat: String): BucketKey =
     if (SocialKinds.normalizeScope(scope) == SocialKinds.ScopeGlobal)

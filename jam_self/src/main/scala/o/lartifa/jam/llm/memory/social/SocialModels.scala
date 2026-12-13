@@ -24,9 +24,10 @@ final case class SocialSettings(
   groupMemberCacheTtlMs: Long = 600_000L,
   /** 夜间按桶调模型精简记忆的最低自动条数阈值 */
   consolidateMinFacts: Int = 4,
-  /** 各类型自动事实闲置过期天数（只删 auto，不动 master） */
+  /** 各类型自动事实闲置过期天数（只删 impression，其余降入 cold） */
   impressionIdleDays: Int = 7,
   preferenceIdleDays: Int = 21,
+  meritIdleDays: Int = 60,
   addressIdleDays: Int = 90,
   /** 自动关系边闲置过期天数；强印证(>=3)放宽到 strongRelationIdleDays */
   relationIdleDays: Int = 30,
@@ -123,6 +124,8 @@ final case class SocialPersonSeat(
   highlightedAliases: List[String] = Nil,
   /** 仍在抑制期内的称呼，座位图「也叫」不得再写出 */
   suppressedAliases: List[String] = Nil,
+  /** 仅在求夸 / 问评价模式亮出的个人亮点与长处（平时静默） */
+  merits: List[SocialProfileFactRecord] = Nil,
 )
 
 final case class SocialSeatContext(
@@ -140,18 +143,22 @@ final case class SocialSeatContext(
   selfRelations: List[SocialRelationRecord] = Nil,
   /** 群成员按需查询结果（只含 Bot 认识的本群成员） */
   rosterHint: Option[String] = None,
+  /** 本轮是否在求夸或问某人评价（临时亮出亮点，放开别翻旧账限制） */
+  praiseMode: Boolean = false,
 )
 
-/** 座位图正文 + 对话行可用的首选称呼（有首选名时盖过群名片）。 */
+/** 座位图正文 + 对话行可用的首选称呼（有首选名时盖过群名片）+ 可选提示头覆盖。 */
 final case class SocialSeatPrompt(
   body: Option[String] = None,
   preferredNamesByQQ: Map[Long, String] = Map.empty,
+  headerOverride: Option[String] = None,
 )
 
 object SocialKinds {
   val Address: String = "address"
   val Preference: String = "preference"
   val Impression: String = "impression"
+  val Merit: String = "merit"
   val SourceAuto: String = "auto"
   val SourceMaster: String = "master"
   val StatusActive: String = "active"
@@ -169,9 +176,10 @@ object SocialKinds {
 
   def normalizeKind(raw: String): String =
     Option(raw).map(_.trim.toLowerCase).getOrElse("") match {
-      case Address | "称呼" | "关系"     => Address
-      case Impression | "评价" | "印象" => Impression
-      case _                             => Preference
+      case Address | "称呼" | "关系"                 => Address
+      case Impression | "评价" | "印象"             => Impression
+      case Merit | "亮点" | "长处" | "优点" | "擅长" => Merit
+      case _                                         => Preference
     }
 
   def normalizeSource(raw: String): String =
