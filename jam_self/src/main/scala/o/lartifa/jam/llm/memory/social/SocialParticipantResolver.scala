@@ -99,15 +99,18 @@ object SocialParticipantResolver {
     )
   }
 
-  /** 从「认识 X 吗 / X 是谁」等句式抽出被点名的称呼（可含单字）。 */
+  /** 从「认识 X 吗 / X 是谁 / 夸夸 X」等句式抽出被点名的称呼（可含单字）。 */
   def extractMentionQueryNames(text: String): List[String] = {
     val src = Option(text).map(_.trim).getOrElse("")
     if (src.isEmpty) Nil
-    else
-      MentionFrames
-        .flatMap(_.findAllMatchIn(src).map(m => cleanMentionName(m.group(1))))
-        .flatten
-        .distinct
+    else {
+      val fromMention =
+        MentionFrames
+          .flatMap(_.findAllMatchIn(src).map(m => cleanMentionName(m.group(1))))
+          .flatten
+      val fromPraise = SocialPraiseIntent.extractPraiseTargets(src)
+      (fromMention ++ fromPraise).distinct
+    }
   }
 
   private def cleanMentionName(raw: String): Option[String] = {

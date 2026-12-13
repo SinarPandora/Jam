@@ -21,7 +21,7 @@ private[pool] trait SocialMemoryColdOps {
   protected def listRecentProfilesForAliasMatch(limit: Int): Task[List[o.lartifa.jam.database.SocialProfileRecord]]
 
   /**
-   * 闲置处理：impression 真删；preference / address 的 hot 条目降入 cold（不删）。
+   * 闲置处理：impression 真删；preference / merit / address 的 hot 条目降入 cold（不删）。
    * 返回删除条数 + 降档条数。
    */
   def retireStaleAutoFacts(
@@ -34,9 +34,11 @@ private[pool] trait SocialMemoryColdOps {
     val coldTier = SocialKinds.TierCold
     val impKind = SocialKinds.Impression
     val prefKind = SocialKinds.Preference
+    val meritKind = SocialKinds.Merit
     val addrKind = SocialKinds.Address
     val impCutoff = now.minus(math.max(1, settings.impressionIdleDays).toLong, ChronoUnit.DAYS)
     val prefCutoff = now.minus(math.max(1, settings.preferenceIdleDays).toLong, ChronoUnit.DAYS)
+    val meritCutoff = now.minus(math.max(1, settings.meritIdleDays).toLong, ChronoUnit.DAYS)
     val addrCutoff = now.minus(math.max(1, settings.addressIdleDays).toLong, ChronoUnit.DAYS)
     for {
       deleted <- transactor.connect {
@@ -55,6 +57,15 @@ private[pool] trait SocialMemoryColdOps {
             AND last_confirmed_at <= $prefCutoff
         """.update
       }
+      demotedMerit <- transactor.connect {
+        sql"""
+          UPDATE social_profile_facts
+          SET memory_tier = $coldTier, confirm_count = 0, updated_at = $now
+          WHERE source = $autoSource AND status = $activeStatus
+            AND kind = $meritKind AND memory_tier = $hotTier
+            AND last_confirmed_at <= $meritCutoff
+        """.update
+      }
       demotedAddr <- transactor.connect {
         sql"""
           UPDATE social_profile_facts
@@ -64,7 +75,7 @@ private[pool] trait SocialMemoryColdOps {
             AND last_confirmed_at <= $addrCutoff
         """.update
       }
-    } yield deleted + demotedPref + demotedAddr
+    } yield deleted + demotedPref + demotedMerit + demotedAddr
   }
 
   /**
@@ -92,7 +103,11 @@ private[pool] trait SocialMemoryColdOps {
                 bucketFacts
                   .sortBy { f =>
                     val kindRank =
-                      if (SocialKinds.normalizeKind(f.kind) == SocialKinds.Address) 0 else 1
+                      SocialKinds.normalizeKind(f.kind) match {
+                        case SocialKinds.Address => 0
+                        case SocialKinds.Merit   => 1
+                        case _                   => 2
+                      }
                     (
                       kindRank,
                       -math.max(1, f.confirmCount),

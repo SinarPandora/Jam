@@ -1523,10 +1523,9 @@ class SocialMemoryPool(
 
   private def guessKind(content: String): String = {
     val t = content.trim
-    if (
-      t.contains("称呼") || t.contains("叫") || t.contains("姐姐") || t.contains("哥哥") ||
-        t.contains("主人") || t.startsWith("称")
-    ) SocialKinds.Address
+    if (t.contains("称呼") || t.contains("叫") || t.contains("姐姐") || t.contains("哥哥") || t.contains("主人") || t.startsWith("称"))
+      SocialKinds.Address
+    else if (t.startsWith("亮点") || t.startsWith("擅长") || t.startsWith("长处")) SocialKinds.Merit
     else if (t.contains("觉得") || t.contains("印象") || t.contains("人设")) SocialKinds.Impression
     else SocialKinds.Preference
   }

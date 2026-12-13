@@ -10,20 +10,25 @@ object SocialPromptFormatter {
   val DefaultHeader: String =
     "关于在场的人与他们之间的关系（仅作静默背景参考，没聊到不要主动翻旧账）："
 
+  val PraiseHeader: String =
+    "关于在场的人与他们的闪光点（对方正在求夸或问评价；请挑下面真实记录的亮点或眼前聊天细节，按好感偏心地自然夸，没有具体抓手就俏皮嘴甜带过，绝不编造不存在的事）："
+
   def format(
     seat: SocialSeatContext,
     settings: SocialSettings,
   ): String = {
-    val maxChars = math.max(40, settings.maxPromptChars)
+    val maxChars =
+      if (seat.praiseMode) math.max(settings.maxPromptChars, 560)
+      else math.max(40, settings.maxPromptChars)
     val parts = List.newBuilder[String]
 
     seat.speaker.foreach { s =>
-      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases, s.suppressedAliases)}"
+      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases, s.suppressedAliases, s.merits)}"
     }
 
     if (seat.others.nonEmpty) {
       val lines = seat.others.map { o =>
-        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases, o.suppressedAliases)}"
+        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases, o.suppressedAliases, o.merits)}"
       }
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
@@ -92,6 +97,7 @@ object SocialPromptFormatter {
     facts: List[SocialProfileFactRecord],
     highlightedAliases: List[String] = Nil,
     suppressedAliases: List[String] = Nil,
+    merits: List[SocialProfileFactRecord] = Nil,
   ): String = {
     val name =
       Option(profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户$qqId")
@@ -145,11 +151,21 @@ object SocialPromptFormatter {
         .take(2)
         .map(_.content.trim)
         .filter(_.nonEmpty)
+    val meritBits =
+      merits.iterator
+        .map(_.content.trim)
+        .filter(_.nonEmpty)
+        .distinct
+        .take(3)
+        .toList
     val hotText = if (hotBits.isEmpty) "" else "；" + hotBits.mkString("；")
+    val meritText =
+      if (meritBits.isEmpty) ""
+      else s"；亮点/长处：${meritBits.mkString("；")}"
     val coldText =
       if (coldBits.isEmpty) ""
       else s"；过往记得：${coldBits.mkString("；")}"
-    s"$name（$aliasNote$tone）$hotText$coldText"
+    s"$name（$aliasNote$tone）$hotText$meritText$coldText"
   }
 
   def describeTone(familiarity: Int, affinity: Int, stance: String): String = {

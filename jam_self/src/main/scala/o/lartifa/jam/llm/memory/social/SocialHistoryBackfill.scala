@@ -33,12 +33,12 @@ final class SocialHistoryBackfill(
   private val SystemPrompt: String =
     """你在从历史群聊话题卡里回填机器人的长期人物档案。
       |只输出一个 JSON 对象，不要 markdown，不要解释：
-      |{"facts":[{"qq_id":123,"kind":"address|preference","content":"..."}]}
+      |{"facts":[{"qq_id":123,"kind":"address|preference|merit","content":"..."}]}
       |规则：
-      |- 只能抽取可长期保留的具体事实：宠物名/品种/年龄、亲属与称呼约定、长期职业/设备/爱好、对方明确托付记住的事
+      |- 只能抽取可长期保留的具体事实：宠物名/品种/年龄、亲属与称呼约定、长期职业/设备/爱好、对方明确托付记住的事、值得夸的具体亮点或拿手作品/技能（用 merit）
       |- 必须保留专名与数字特征（如 mushroom、13岁、孟加拉混血）；禁止抽干成「养了猫」
       |- 禁止抽取一次性吐槽、无主玩梗、临时情绪、当场玩笑
-      |- kind 只能是 address 或 preference；不要写 impression
+      |- kind 只能是 address、preference 或 merit；不要写 impression
       |- qq_id 必须来自给定人物列表；禁止编造
       |- 没有可写事实时输出 {"facts":[]}""".stripMargin
 
