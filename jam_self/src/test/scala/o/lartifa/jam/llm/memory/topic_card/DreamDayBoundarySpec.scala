@@ -18,14 +18,20 @@ class DreamDayBoundarySpec extends AnyFlatSpec with Matchers {
     DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-07", "02:00:00")
   }
 
-  it should "use today 02:00 when sleeping exactly at 02:00" in {
+  it should "use yesterday 02:00 when sleeping exactly at the day boundary" in {
     val sleep = at("2026-12-08", "02:00:00")
-    DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-08", "02:00:00")
+    DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-07", "02:00:00")
   }
 
-  it should "use today 02:00 when sleeping at 03:00 (covers pre-boundary chat)" in {
+  it should "use yesterday 02:00 when sample time is a few minutes past the boundary" in {
+    // 夜间整理先跑完，选题取样常在 02:03 左右
+    val sleep = at("2026-12-08", "02:03:50")
+    DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-07", "02:00:00")
+  }
+
+  it should "use yesterday 02:00 when sleeping later the same night" in {
     val sleep = at("2026-12-08", "03:00:00")
-    DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-08", "02:00:00")
+    DreamDayBoundary.dayStart(sleep, hour) shouldBe at("2026-12-07", "02:00:00")
   }
 
   it should "fall back to Asia/Shanghai for blank zone" in {
