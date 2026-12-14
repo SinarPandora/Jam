@@ -480,4 +480,33 @@ class ImageAttributionGuardSpec extends AnyFlatSpec with Matchers {
       historyNewestFirst = Nil,
     ) shouldBe List(curQuoteSlot)
   }
+
+  it should "select quoted image after expandForChat keeps image on quote line" in {
+    val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    val expanded = o.lartifa.jam.onebot.cq.ReplyExpand.expandForChat(
+      "[CQ:reply,id=9][CQ:at,qq=2104971390] mayaru 的学校厕所.jpg",
+      id => if (id == 9L) Some(o.lartifa.jam.onebot.cq.ReplyExpand.formatQuote("对", img)) else None,
+      id => if (id == 2104971390L) Some("对") else None,
+    )
+    val (_, slots) = ChatCurrentImages.redactExpandedAttributed(
+      message = expanded,
+      speaker = "喵君",
+      startIndex = 1,
+      messageId = 99L,
+      senderId = 1001L,
+      isCurrent = true,
+    )
+    slots should have size 1
+    slots.head.speaker shouldBe "对"
+    slots.head.isCurrentQuote shouldBe true
+
+    ChatFallbackService.selectVisionSlots(
+      visionOn = true,
+      replyScoped = true,
+      currentSenderId = 1001L,
+      currentPlainText = expanded,
+      slots = slots,
+      historyNewestFirst = Nil,
+    ) shouldBe slots
+  }
 }
