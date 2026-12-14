@@ -100,18 +100,30 @@ object SocialRosterQuery {
     profiles: Seq[SocialProfileRecord],
     members: Seq[GroupMemberInfo],
     botSelfId: Long,
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): List[KnownMember] = {
     val memberById = members.iterator.filter(_.userId > 0).map(m => m.userId -> m).toMap
     profiles.iterator
       .filter(p => p.qqId > 0 && p.qqId != botSelfId && memberById.contains(p.qqId))
       .map { p =>
         val m = memberById(p.qqId)
+        val safeAliases = SocialNameGuard.filterSafeAliases(SocialAliasCodec.decode(p.aliases), p.qqId, masterIds)
+        val safeGroupCard = SocialNameGuard.sanitizeDisplayName(
+          Option(m.card).map(_.trim).filter(_.nonEmpty).getOrElse(m.nickname),
+          p.qqId,
+          masterIds,
+        ).getOrElse("")
+        val safePref =
+          SocialNameGuard
+            .sanitizeDisplayName(p.preferredName, p.qqId, masterIds)
+            .orElse(SocialNameGuard.sanitizeDisplayName(m.displayName, p.qqId, masterIds))
+            .orElse(safeAliases.headOption)
+            .getOrElse(s"用户${p.qqId}")
         KnownMember(
           qqId = p.qqId,
-          preferredName =
-            Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(m.displayName),
-          aliases = SocialAliasCodec.decode(p.aliases),
-          groupCard = Option(m.card).map(_.trim).filter(_.nonEmpty).getOrElse(m.nickname),
+          preferredName = safePref,
+          aliases = safeAliases,
+          groupCard = safeGroupCard,
         )
       }
       .toList
@@ -125,6 +137,7 @@ object SocialRosterQuery {
   def fromChatProfiles(
     profiles: Seq[SocialProfileRecord],
     botSelfId: Long,
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): List[KnownMember] =
     profiles.iterator
       .filter(p => p.qqId > 0 && p.qqId != botSelfId)
@@ -137,11 +150,10 @@ object SocialRosterQuery {
         (-p.affinity, -p.familiarity, seen, Option(p.preferredName).map(_.trim).getOrElse(""))
       }
       .map { p =>
-        val aliases = SocialAliasCodec.decode(p.aliases)
+        val aliases = SocialNameGuard.filterSafeAliases(SocialAliasCodec.decode(p.aliases), p.qqId, masterIds)
         val preferred =
-          Option(p.preferredName)
-            .map(_.trim)
-            .filter(_.nonEmpty)
+          SocialNameGuard
+            .sanitizeDisplayName(p.preferredName, p.qqId, masterIds)
             .orElse(aliases.headOption.map(_.trim).filter(_.nonEmpty))
             .getOrElse(s"用户${p.qqId}")
         KnownMember(

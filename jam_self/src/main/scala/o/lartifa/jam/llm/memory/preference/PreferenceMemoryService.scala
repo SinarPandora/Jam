@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.preference
 
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.BotPreferenceRecord
-import o.lartifa.jam.llm.memory.social.SocialPromptFormatter
+import o.lartifa.jam.llm.memory.social.{SocialKinds, SocialNameGuard, SocialPromptFormatter}
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.pool.{BotPreferencePool, SocialMemoryPool}
@@ -116,8 +116,11 @@ class PreferenceMemoryService(
           profiles <- socialPool.getProfiles(speakerIds).orLogDefault("喜好慢车道读取人物档案失败", Map.empty)
           tones = profiles.values.toList.take(6).map { p =>
             val name =
-              Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
-            s"$name：${SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)}"
+              SocialNameGuard.sanitizeDisplayName(p.preferredName, p.qqId).getOrElse(s"用户${p.qqId}")
+            val safeStance =
+              if (SocialKinds.normalizeSource(p.stanceSource) == SocialKinds.SourceMaster) p.stance
+              else SocialNameGuard.sanitizeStance(p.stance, p.qqId)
+            s"$name：${SocialPromptFormatter.describeTone(p.familiarity, p.affinity, safeStance)}"
           }
           prompt = PreferenceReflector.buildPrompt(usable, existing, tones)
           raw <- chatClient.complete(prompt.system, prompt.user, reflect = true)

@@ -2,7 +2,6 @@ package o.lartifa.jam.pool
 
 import o.lartifa.jam.database.{
   BlocksSql,
-  SocialPendingProfileRecord,
   SocialProfileFactRecord,
   SocialProfileRecord,
   SocialRelationRecord,
@@ -14,7 +13,7 @@ import o.lartifa.jam.llm.memory.social.{
   SocialFactConsolidator,
   SocialFactDraft,
   SocialKinds,
-  SocialPendingDelta,
+  SocialNameGuard,
   SocialProfileDelta,
   SocialRelationDelta,
   SocialScopeGuard,
@@ -33,7 +32,7 @@ import zio.blocks.sql.*
  */
 class SocialMemoryPool(
   protected val transactor: TransactorZIO = BlocksSql.sharedTransactor,
-) extends SocialMemoryColdOps {
+) extends SocialMemoryColdOps with SocialPendingPool {
 
   def getProfile(qqId: Long): Task[Option[SocialProfileRecord]] =
     if (qqId <= 0) ZIO.succeed(None)
@@ -292,11 +291,14 @@ class SocialMemoryPool(
     botSelfId: Long = 0L,
     botName: String = "",
     maxAliases: Int = SocialSettings().maxAliasesPerPerson,
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): Task[Unit] = {
     if (qqId <= 0) ZIO.unit
     else {
-      val rawName = Option(observedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       val lockedBot = botSelfId > 0 && qqId == botSelfId
+      val rawName =
+        if (lockedBot) Option(observedName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+        else SocialNameGuard.sanitizeDisplayName(Option(observedName).getOrElse(""), qqId, masterIds).getOrElse("")
       val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       for {
         blocked <-
@@ -413,43 +415,40 @@ class SocialMemoryPool(
     now: LocalDateTime = LocalDateTime.now(),
     botSelfId: Long = 0L,
     botName: String = "",
-  ): Task[Unit] =
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
+  ): Task[Unit] = {
+    val safeRelations = delta.relations.filterNot(r =>
+      SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds),
+    )
     for {
       _ <- ZIO.foreachDiscard(delta.profiles)(
-        applyProfileDelta(_, settings, now, botSelfId = botSelfId, botName = botName),
+        applyProfileDelta(_, settings, now, botSelfId, botName, masterIds),
       )
-      _ <- ZIO.foreachDiscard(delta.relations)(applyRelationDelta(_, now))
+      _ <- ZIO.foreachDiscard(safeRelations)(applyRelationDelta(_, now))
     } yield ()
+  }
 
   private def applyProfileDelta(
-    d: SocialProfileDelta,
+    rawDelta: SocialProfileDelta,
     settings: SocialSettings,
     now: LocalDateTime,
     botSelfId: Long = 0L,
     botName: String = "",
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): Task[Unit] =
-    if (d.qqId <= 0) ZIO.unit
+    if (rawDelta.qqId <= 0) ZIO.unit
     else {
+      val d = SocialNameGuard.guardProfileDelta(rawDelta, botSelfId, masterIds)
       val isBotSelf = botSelfId > 0 && d.qqId == botSelfId
       val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       val (aliasesFromFacts, keptFacts) = SocialAliasFactRules.partitionFacts(d.facts)
       val addAliasesRaw = (d.addAliases ++ aliasesFromFacts).map(_.trim).filter(_.nonEmpty).distinct
-      val seedName =
-        if (isBotSelf) lockedBotName
-        else d.preferredName.getOrElse("").trim
+      val seedName = if (isBotSelf) lockedBotName else d.preferredName.getOrElse("").trim
       for {
         _ <- ensureProfile(d.qqId, seedName, now)
         masterLockedName <- if (isBotSelf) ZIO.succeed(false) else hasMasterLockedName(d.qqId)
-        _ <-
-          if (d.removeAliases.isEmpty) ZIO.unit
-          else
-            removeAliasesAndSuppress(
-              d.qqId,
-              d.removeAliases,
-              settings.suppressTtlDays,
-              now,
-              fromMaster = false,
-            )
+        _ <- if (d.removeAliases.isEmpty) ZIO.unit
+             else removeAliasesAndSuppress(d.qqId, d.removeAliases, settings.suppressTtlDays, now, fromMaster = false)
         // removeAliases 可能刚写入抑制；合并外号前再读一遍，挡住被禁串写回
         suppressTerms <- listSuppressionsFor(d.qqId, now)
         addAliases = addAliasesRaw.filterNot(SocialAliasCodec.matchesSuppression(_, suppressTerms))
@@ -536,7 +535,7 @@ class SocialMemoryPool(
         // 先按关键词移除被本轮对话推翻的旧 auto 事实（仅删 auto，不写入 suppressed）
         _ <- retireAutoFactsByKeywords(d.qqId, d.retireFacts)
         // 纯外号陈述已拆进 aliases，这里只写真正的记忆事实
-        _ <- ZIO.foreachDiscard(keptFacts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now))
+        _ <- ZIO.foreachDiscard(keptFacts)(f => upsertFact(f.copy(qqId = d.qqId), settings, now, masterIds))
       } yield ()
     }
 
@@ -782,14 +781,16 @@ class SocialMemoryPool(
     draft: SocialFactDraft,
     settings: SocialSettings,
     now: LocalDateTime,
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): Task[Unit] = {
     val qqId = draft.qqId
     val content = Option(draft.content).map(_.trim.take(200)).getOrElse("")
+    val kind = SocialKinds.normalizeKind(draft.kind)
+    val source = SocialKinds.normalizeSource(draft.source)
     if (qqId <= 0 || content.isEmpty) ZIO.unit
     else if (draft.suppress) suppressByKeyword(qqId, content, settings.suppressTtlDays, now).unit
+    else if (SocialNameGuard.isUnsafeNamingFact(kind, content, qqId, masterIds, source)) ZIO.unit
     else {
-      val kind = SocialKinds.normalizeKind(draft.kind)
-      val source = SocialKinds.normalizeSource(draft.source)
       for {
         needles <- listSuppressionsFor(qqId, now)
         blocked = needles.exists(n => n.nonEmpty && content.contains(n))
@@ -1340,194 +1341,6 @@ class SocialMemoryPool(
             AND suppress_until <= $now
         """.update
       }
-  }
-
-  /** 读取当前会话里尚未认领的人物草稿（按最近更新倒序）。 */
-  def listPending(chat: ChatInfo, limit: Int = 50): Task[List[SocialPendingProfileRecord]] = {
-    val chatType = Option(chat.chatType).map(_.trim).getOrElse("")
-    val chatId = chat.chatId
-    val n = math.max(0, limit)
-    if (chatType.isEmpty || chatId <= 0 || n == 0) ZIO.succeed(Nil)
-    else {
-      val status = SocialKinds.PendingStatusPending
-      val lim = SqlLiteral(n.toString)
-      transactor
-        .connect {
-          sql"""
-            SELECT id, chat_type, chat_id, name, aliases, facts, introducer_qq, relation_hint,
-                   status, claimed_qq, created_at, updated_at
-            FROM social_pending_profiles
-            WHERE chat_type = $chatType AND chat_id = $chatId AND status = $status
-            ORDER BY updated_at DESC, id DESC
-            LIMIT $lim
-          """.query[SocialPendingProfileRecord]
-        }
-        .map(_.toList)
-    }
-  }
-
-  /** 写入或合并同群同名待认领草稿。 */
-  def upsertPending(
-    chat: ChatInfo,
-    draft: SocialPendingDelta,
-    now: LocalDateTime = LocalDateTime.now(),
-  ): Task[Unit] = {
-    val chatType = Option(chat.chatType).map(_.trim).getOrElse("")
-    val chatId = chat.chatId
-    val name = Option(draft.name).map(_.trim.take(80)).getOrElse("")
-    if (chatType.isEmpty || chatId <= 0 || name.length < 2) ZIO.unit
-    else {
-      val draftNames = (name :: draft.aliases).map(_.trim.toLowerCase).filter(_.length >= 2).toSet
-      listPending(chat).flatMap { existing =>
-        val hit = existing.find { p =>
-          val pNames = (p.name :: SocialAliasCodec.decode(p.aliases))
-            .map(_.trim.toLowerCase)
-            .filter(_.length >= 2)
-          pNames.exists(draftNames.contains)
-        }
-        hit match {
-          case Some(old) =>
-            val id = old.id
-            val mergedAliases = SocialAliasCodec.merge(old.aliases, (name :: draft.aliases).filterNot(_ == old.name))
-            val mergedFacts = SocialAliasCodec.encode(
-              (SocialAliasCodec.decode(old.facts) ++ draft.facts).distinct.take(8),
-            )
-            val intro = if (old.introducerQQ > 0) old.introducerQQ else draft.introducerQQ
-            val rel =
-              if (old.relationHint.trim.nonEmpty) old.relationHint
-              else draft.relationHint.trim.take(200)
-            transactor
-              .connect {
-                sql"""
-                  UPDATE social_pending_profiles
-                  SET aliases = $mergedAliases,
-                      facts = $mergedFacts,
-                      introducer_qq = $intro,
-                      relation_hint = $rel,
-                      updated_at = $now
-                  WHERE id = $id
-                """.update
-              }
-              .unit
-          case None =>
-            val aliases = SocialAliasCodec.encode(draft.aliases.filterNot(_ == name))
-            val facts = SocialAliasCodec.encode(draft.facts.distinct.take(8))
-            val intro = math.max(0L, draft.introducerQQ)
-            val rel = Option(draft.relationHint).map(_.trim.take(200)).getOrElse("")
-            val status = SocialKinds.PendingStatusPending
-            transactor
-              .connect {
-                sql"""
-                  INSERT INTO social_pending_profiles (
-                    chat_type, chat_id, name, aliases, facts, introducer_qq, relation_hint,
-                    status, claimed_qq, created_at, updated_at
-                  ) VALUES (
-                    $chatType, $chatId, $name, $aliases, $facts, $intro, $rel,
-                    $status, NULL, $now, $now
-                  )
-                """.update
-              }
-              .unit
-        }
-      }
-    }
-  }
-
-  /**
-   * 发言人现身或自报家门时，精准匹配同群待认领草稿并合并进正式档案。
-   */
-  def claimPendingForSpeaker(
-    chat: ChatInfo,
-    qqId: Long,
-    candidateNames: Seq[String],
-    settings: SocialSettings,
-    now: LocalDateTime = LocalDateTime.now(),
-  ): Task[Int] = {
-    val keys = candidateNames.map(n => Option(n).map(_.trim.toLowerCase).getOrElse("")).filter(_.length >= 2).toSet
-    if (qqId <= 0 || keys.isEmpty || chat.chatId <= 0) ZIO.succeed(0)
-    else
-      listPending(chat).flatMap { pending =>
-        val hits = pending.filter { p =>
-          val pNames = (p.name :: SocialAliasCodec.decode(p.aliases))
-            .map(_.trim.toLowerCase)
-            .filter(_.length >= 2)
-          pNames.exists(keys.contains)
-        }
-        if (hits.isEmpty) ZIO.succeed(0)
-        else
-          for {
-            existingProfile <- getProfile(qqId)
-            hasPreferred = existingProfile.exists(_.preferredName.trim.nonEmpty)
-            _ <- ZIO.foreachDiscard(hits) { p =>
-              val allAliases = (p.name :: SocialAliasCodec.decode(p.aliases)).filter(_.trim.nonEmpty).distinct
-              val chatKey = SocialScopeGuard.chatKey(chat)
-              val factDrafts = SocialAliasCodec
-                .decode(p.facts)
-                .map { c =>
-                  SocialScopeGuard.forceChatScope(
-                    SocialFactDraft(qqId, guessKind(c), c, SocialKinds.SourceAuto),
-                    chatKey,
-                  )
-                }
-              val profileDelta = SocialProfileDelta(
-                qqId = qqId,
-                preferredName = if (hasPreferred) None else Option(p.name).map(_.trim).filter(_.nonEmpty),
-                addAliases = allAliases,
-                facts = factDrafts,
-              )
-              val relDelta =
-                if (p.introducerQQ > 0 && p.introducerQQ != qqId && p.relationHint.trim.nonEmpty)
-                  List(
-                    SocialScopeGuard.enforceRelation(
-                      SocialRelationDelta(p.introducerQQ, qqId, p.relationHint.trim, SocialKinds.SourceAuto),
-                      chatKey,
-                    ),
-                  )
-                else Nil
-              val id = p.id
-              val claimed = SocialKinds.PendingStatusClaimed
-              for {
-                _ <- applyDelta(SocialDelta(profiles = List(profileDelta), relations = relDelta), settings, now)
-                _ <- transactor
-                  .connect {
-                    sql"""
-                      UPDATE social_pending_profiles
-                      SET status = $claimed,
-                          claimed_qq = $qqId,
-                          updated_at = $now
-                      WHERE id = $id
-                    """.update
-                  }
-                  .unit
-              } yield ()
-            }
-          } yield hits.size
-      }
-  }
-
-  def expireOldPending(
-    ttlDays: Int,
-    now: LocalDateTime = LocalDateTime.now(),
-  ): Task[Int] = {
-    val cutoff = now.minus(math.max(1, ttlDays).toLong, ChronoUnit.DAYS)
-    val status = SocialKinds.PendingStatusPending
-    transactor
-      .connect {
-        sql"""
-          DELETE FROM social_pending_profiles
-          WHERE status = $status
-            AND updated_at <= $cutoff
-        """.update
-      }
-  }
-
-  private def guessKind(content: String): String = {
-    val t = content.trim
-    if (t.contains("称呼") || t.contains("叫") || t.contains("姐姐") || t.contains("哥哥") || t.contains("主人") || t.startsWith("称"))
-      SocialKinds.Address
-    else if (t.startsWith("亮点") || t.startsWith("擅长") || t.startsWith("长处")) SocialKinds.Merit
-    else if (t.contains("觉得") || t.contains("印象") || t.contains("人设")) SocialKinds.Impression
-    else SocialKinds.Preference
   }
 
   private def normalizeForDedupe(raw: String): String =

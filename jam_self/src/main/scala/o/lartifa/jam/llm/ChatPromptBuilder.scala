@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.llm.memory.social.SocialNameGuard
 import o.lartifa.jam.onebot.domain.ChatMessage
 
 /**
@@ -118,11 +119,12 @@ object ChatPromptBuilder {
     botSelfId: Long,
     displayName: String = "",
     preferredName: String = "",
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): String =
     if (senderId == botSelfId) "你"
     else {
-      val preferred = Option(preferredName).map(_.trim).filter(_.nonEmpty)
-      val fromDisplay = Option(displayName).map(_.trim).filter(_.nonEmpty)
+      val preferred = SocialNameGuard.sanitizeDisplayName(preferredName, senderId, masterIds)
+      val fromDisplay = SocialNameGuard.sanitizeDisplayName(displayName, senderId, masterIds)
       preferred
         .orElse(fromDisplay)
         .filterNot(_ == senderId.toString)
@@ -134,13 +136,14 @@ object ChatPromptBuilder {
     event: ChatMessage,
     botSelfId: Long = -1L,
     preferredName: String = "",
+    masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): String = {
     val self = if (botSelfId > 0) botSelfId else event.selfId
     val fromSender =
       event.sender.card.map(_.trim).filter(_.nonEmpty)
         .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
         .getOrElse("")
-    speakerLabel(event.senderId, self, fromSender, preferredName)
+    speakerLabel(event.senderId, self, fromSender, preferredName, masterIds)
   }
 
   def build(
