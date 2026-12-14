@@ -95,13 +95,14 @@ object ReplyExpand {
   }
 
   /**
-   * `[引用]…` 与紧随其后的 `@` / `[CQ:…]` 粘在同一行时，在引用块后插入换行。
+   * `[引用]…` 与紧随其后的 `@` / `[CQ:at…]` 粘在同一行时，在引用块后插入换行。
+   * 只切开 @ 与未展开的 at，避免把引用正文里的 `[CQ:image…]` 误拆到当前说话人行。
    */
   def separateQuoteBody(message: String): String = {
     val src = Option(message).getOrElse("")
     if (src.isEmpty || src.indexOf('\n') >= 0) src
     else {
-      val cut = Seq(src.indexOf('@'), src.indexOf("[CQ:")).filter(_ > 0).sorted.headOption
+      val cut = Seq(src.indexOf('@'), src.indexOf("[CQ:at")).filter(_ > 0).sorted.headOption
       cut match {
         case Some(i) => src.substring(0, i) + "\n" + src.substring(i)
         case None    => src

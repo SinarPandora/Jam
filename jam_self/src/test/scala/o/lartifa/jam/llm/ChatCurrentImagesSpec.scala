@@ -220,4 +220,44 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
       (2, Some("https://x/b.jpg")),
     )
   }
+
+  it should "attribute image kept on quote line after separateQuoteBody to quoted speaker as current quote" in {
+    val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    val expanded = o.lartifa.jam.onebot.cq.ReplyExpand.expandForChat(
+      "[CQ:reply,id=9][CQ:at,qq=2104971390] mayaru 的学校厕所.jpg",
+      id => if (id == 9L) Some(o.lartifa.jam.onebot.cq.ReplyExpand.formatQuote("对", img)) else None,
+      id => if (id == 2104971390L) Some("对") else None,
+    )
+    expanded shouldBe s"[引用]对：$img\n@对 mayaru 的学校厕所.jpg"
+    val (shown, slots) = ChatCurrentImages.redactExpandedAttributed(
+      message = expanded,
+      speaker = "喵君",
+      startIndex = 1,
+      messageId = 99L,
+      senderId = 1001L,
+      isCurrent = true,
+    )
+    shown shouldBe "[引用]对：[图片#1（对发的）]\n@对 mayaru 的学校厕所.jpg"
+    slots shouldBe List(
+      ChatCurrentImages.PhotoSlot(
+        1,
+        "对",
+        Some("https://x/a.jpg"),
+        None,
+        99L,
+        -1L,
+        isCurrent = false,
+        isQuoted = true,
+        isCurrentQuote = true,
+      ),
+    )
+    ChatFallbackService.selectVisionSlots(
+      visionOn = true,
+      replyScoped = true,
+      currentSenderId = 1001L,
+      currentPlainText = expanded,
+      slots = slots,
+      historyNewestFirst = Nil,
+    ) shouldBe slots
+  }
 }

@@ -78,6 +78,18 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
       "[引用]花匠：梦到寿司\n@真葱 评价一下"
   }
 
+  it should "keep quoted image CQ on the quote line and split before @" in {
+    val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    ReplyExpand.separateQuoteBody(s"[引用]对：$img@对 mayaru 的学校厕所.jpg") shouldBe
+      s"[引用]对：$img\n@对 mayaru 的学校厕所.jpg"
+  }
+
+  it should "split before unexpanded CQ at without cutting image CQ" in {
+    val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    ReplyExpand.separateQuoteBody(s"[引用]对：$img[CQ:at,qq=1] 看看") shouldBe
+      s"[引用]对：$img\n[CQ:at,qq=1] 看看"
+  }
+
   "ReplyExpand.expandForChat" should "expand reply, at, and separate quote" in {
     val out = ReplyExpand.expandForChat(
       "[CQ:reply,id=9][CQ:at,qq=1] 评价一下",
@@ -85,5 +97,15 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
       id => if (id == 1L) Some("真葱") else None,
     )
     out shouldBe "[引用]花匠：梦到寿司\n@真葱 评价一下"
+  }
+
+  it should "keep quoted image on quote line through expand + at + separate" in {
+    val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
+    val out = ReplyExpand.expandForChat(
+      "[CQ:reply,id=9][CQ:at,qq=2104971390] mayaru 的学校厕所.jpg",
+      id => if (id == 9L) Some(ReplyExpand.formatQuote("对", img)) else None,
+      id => if (id == 2104971390L) Some("对") else None,
+    )
+    out shouldBe s"[引用]对：$img\n@对 mayaru 的学校厕所.jpg"
   }
 }
