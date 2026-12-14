@@ -37,7 +37,7 @@ final class SocialHistoryBackfill(
       |规则：
       |- 只能抽取可长期保留的具体事实：宠物名/品种/年龄、亲属与称呼约定、长期职业/设备/爱好、对方明确托付记住的事、值得夸的具体亮点或拿手作品/技能（用 merit）
       |- 必须保留专名与数字特征（如 mushroom、13岁、孟加拉混血）；禁止抽干成「养了猫」
-      |- 禁止抽取一次性吐槽、无主玩梗、临时情绪、当场玩笑
+      |- 禁止抽取一次性吐槽、无主玩梗、临时情绪、当场玩笑（含「叫我爸爸/爹/老公/主人」这类占便宜称呼梗）
       |- kind 只能是 address、preference 或 merit；不要写 impression
       |- qq_id 必须来自给定人物列表；禁止编造
       |- 没有可写事实时输出 {"facts":[]}""".stripMargin
@@ -93,9 +93,11 @@ final class SocialHistoryBackfill(
     else {
       val name =
         profile
-          .flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty))
+          .flatMap(p => SocialNameGuard.sanitizeDisplayName(p.preferredName, qqId))
           .getOrElse(s"用户$qqId")
-      val aliases = profile.map(p => SocialAliasCodec.decode(p.aliases)).getOrElse(Nil)
+      val aliases = profile
+        .map(p => SocialNameGuard.filterSafeAliases(SocialAliasCodec.decode(p.aliases), qqId))
+        .getOrElse(Nil)
       val hotCutoff = tNow.minus(math.max(1, hotWithinDays).toLong, ChronoUnit.DAYS)
       for {
         initialFacts <- pool.listActiveFactsFor(qqId)
@@ -139,7 +141,14 @@ final class SocialHistoryBackfill(
                   norm.isEmpty ||
                     seen.contains(norm) ||
                     blockedBySuppress ||
-                    PersonMemoryMerge.isBotGlobalMisattribution(draft.content)
+                    PersonMemoryMerge.isBotGlobalMisattribution(draft.content) ||
+                    SocialNameGuard.isUnsafeNamingFact(
+                      draft.kind,
+                      draft.content,
+                      qqId,
+                      SocialNameGuard.defaultMasterIds(),
+                      draft.source,
+                    )
                 if (invalid) ZIO.succeed((ok, skip + 1, seen))
                 else
                   pool
@@ -226,7 +235,8 @@ final class SocialHistoryBackfill(
       val textBlob = s"${Option(c.title).getOrElse("")}\n${Option(c.summary).getOrElse("")}".toLowerCase
       profiles.foreach { p =>
         val names =
-          (Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
+          (SocialNameGuard.sanitizeDisplayName(p.preferredName, p.qqId).toList ++
+            SocialNameGuard.filterSafeAliases(SocialAliasCodec.decode(p.aliases), p.qqId))
             .map(_.trim.toLowerCase)
             .filter(_.nonEmpty)
             .distinct

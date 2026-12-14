@@ -2,6 +2,7 @@ package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.llm.memory.social.SocialNameGuard
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.pool.{JamContext, MessagePool, SocialMemoryPool}
@@ -114,15 +115,20 @@ object ChatFallbackSupport {
     messagePool: MessagePool = JamContext.messagePool,
   ): Task[Option[String]] =
     if (senderId <= 0L) ZIO.succeed(None)
-    else
+    else {
+      val masters = SocialNameGuard.defaultMasterIds()
       socialPool
         .getProfile(senderId)
-        .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)))
+        .map(_.flatMap(p => SocialNameGuard.sanitizeDisplayName(p.preferredName, senderId, masters)))
         .orLogDefault("读取首选称呼失败", None)
         .flatMap {
           case some @ Some(_) => ZIO.succeed(some)
-          case None           => messagePool.findLatestSenderName(chat, senderId)
+          case None =>
+            messagePool
+              .findLatestSenderName(chat, senderId)
+              .map(_.flatMap(SocialNameGuard.sanitizeDisplayName(_, senderId, masters)))
         }
+    }
 
   /** 批量取首选称呼，失败时当没有。 */
   def preferredNamesByQQ(
@@ -131,17 +137,19 @@ object ChatFallbackSupport {
   ): Task[Map[Long, String]] = {
     val ids = qqIds.iterator.filter(_ > 0).toList.distinct
     if (ids.isEmpty) ZIO.succeed(Map.empty)
-    else
+    else {
+      val masters = SocialNameGuard.defaultMasterIds()
       socialPool
         .getProfiles(ids)
         .map { profiles =>
           profiles.iterator
             .flatMap { case (k, v) =>
-              Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
+              SocialNameGuard.sanitizeDisplayName(v.preferredName, k, masters).map(k -> _)
             }
             .toMap
         }
         .orLogDefault("批量读取首选称呼失败", Map.empty)
+    }
   }
 
   /**
@@ -153,17 +161,18 @@ object ChatFallbackSupport {
     characterName: String,
     preferredNamesByQQ: Map[Long, String] = Map.empty,
   ): Long => Option[String] = {
+    val masters = SocialNameGuard.defaultMasterIds()
     val fromHist =
       history.iterator
         .flatMap { r =>
-          val who = Option(r.senderName).map(_.trim).filter(_.nonEmpty)
+          val who = SocialNameGuard.sanitizeDisplayName(r.senderName, r.senderId, masters)
           who.map(r.senderId -> _)
         }
         .toMap
     val preferred =
       preferredNamesByQQ.iterator
         .flatMap { case (id, name) =>
-          Option(name).map(_.trim).filter(_.nonEmpty).map(id -> _)
+          SocialNameGuard.sanitizeDisplayName(name, id, masters).map(id -> _)
         }
         .toMap
     val selfName = Option(characterName).map(_.trim).filter(_.nonEmpty)
@@ -219,7 +228,7 @@ object ChatFallbackSupport {
                       if (selfId > 0L && q.senderId == selfId) "你"
                       else
                         nameOf(q.senderId)
-                          .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
+                          .orElse(SocialNameGuard.sanitizeDisplayName(q.senderName, q.senderId))
                           .getOrElse(s"用户${q.senderId}")
                     val inner = ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf)
                     ReplyExpand.formatQuote(who, inner)

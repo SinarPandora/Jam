@@ -145,6 +145,8 @@ final case class SocialSeatContext(
   rosterHint: Option[String] = None,
   /** 本轮是否在求夸或问某人评价（临时亮出亮点，放开别翻旧账限制） */
   praiseMode: Boolean = false,
+  /** 仅主人本人允许保留「主人」称呼；测试可空 */
+  masterIds: Set[Long] = Set.empty,
 )
 
 /** 座位图正文 + 对话行可用的首选称呼（有首选名时盖过群名片）+ 可选提示头覆盖。 */

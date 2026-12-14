@@ -51,6 +51,7 @@ object SocialReflector {
       |- 老熟人互损玩梗（熟人/老熟人 + 玩笑口吻）不要扣好感；陌生人或眼熟者认真否定才扣
       |- 背后议论本人、主观吐槽、闲话一律把 private_to_chat 设为 true；本人亲口说的称呼/中性偏好可不标
       |- 群里有人带 @ 明确澄清撞名或纠正称呼时：给目标写 preferred_name，并把误记外号/误导名片放进 remove_aliases；区分认真纠偏与起哄玩梗（玩梗不改名）
+      |- 严禁把占便宜/辈分/恋爱亲密称呼（如「爸爸」「大爸爸」「爹」「干爹」「义父」「爷爷」「奶奶」「妈妈」「老公」「老婆」）或非机器人主人的「主人」写进 preferred_name、add_aliases、facts.address、stance 或关系；群友说「叫我爸爸/大爸爸」一律按玩梗忽略，不要写「顺着叫xx」
       |- 已知人物卡列表里若含机器人自己的 qq_id：可以记「大家怎么叫她」的外号、她与某群友的明确关系、群聊补充的自我经历；禁止把她的 preferred_name 改成别人的名字
       |- 没有增量时输出 {"profiles":[],"relations":[],"pending_people":[]}""".stripMargin.trim
 
@@ -79,10 +80,11 @@ object SocialReflector {
           .take(16)
           .map { p =>
             val name =
-              Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
+              SocialNameGuard.sanitizeDisplayName(p.preferredName, p.qqId).getOrElse(s"用户${p.qqId}")
             val aliases = SocialAliasCodec
               .decode(p.aliases)
               .filterNot(_ == name)
+              .filterNot(SocialNameGuard.isBlockedAddressName(_, p.qqId))
               .take(4)
             val aliasNote = if (aliases.isEmpty) "" else s"(外号:${aliases.mkString("/")})"
             val autoFactsNote = {
@@ -90,6 +92,7 @@ object SocialReflector {
                 activeFactsByQQ
                   .getOrElse(p.qqId, Nil)
                   .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
+                  .filterNot(f => SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, source = f.source))
                   .take(6)
                   .map(f => f.content.trim.take(40))
                   .filter(_.nonEmpty)
@@ -98,7 +101,10 @@ object SocialReflector {
             if (botSelfId > 0 && p.qqId == botSelfId)
               s"${p.qqId} $name$aliasNote 【机器人本人，禁止改 preferred_name】"
             else {
-              val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
+              val safeStance =
+                if (SocialKinds.normalizeSource(p.stanceSource) == SocialKinds.SourceMaster) p.stance
+                else SocialNameGuard.sanitizeStance(p.stance, p.qqId)
+              val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, safeStance)
               s"${p.qqId} $name$aliasNote 相处：$tone$autoFactsNote"
             }
           }
@@ -115,15 +121,19 @@ object SocialReflector {
   }
 
   def buildFastPrompt(line: IncomingLine, knownProfile: Option[SocialProfileRecord] = None): Prompt = {
-    val prefOpt = knownProfile.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty))
+    val prefOpt = knownProfile.flatMap(p => SocialNameGuard.sanitizeDisplayName(p.preferredName, line.senderId))
     val who =
       prefOpt
-        .orElse(Option(line.senderName).map(_.trim).filter(_.nonEmpty))
+        .orElse(SocialNameGuard.sanitizeDisplayName(line.senderName, line.senderId))
         .getOrElse(s"用户${line.senderId}")
     val profileHint = knownProfile match {
       case Some(p) =>
         val pref = prefOpt.getOrElse("（未定）")
-        val aliases = SocialAliasCodec.decode(p.aliases).filterNot(_ == pref).take(6)
+        val aliases = SocialAliasCodec
+          .decode(p.aliases)
+          .filterNot(_ == pref)
+          .filterNot(SocialNameGuard.isBlockedAddressName(_, line.senderId))
+          .take(6)
         val aliasPart = if (aliases.nonEmpty) s"，已知外号/名片：${aliases.mkString("、")}" else ""
         s"\n已知档案：首选称呼「$pref」$aliasPart"
       case None => ""
@@ -132,7 +142,7 @@ object SocialReflector {
       s"""当前说话人：$who(${line.senderId})$profileHint
          |本句：${line.text}
          |
-         |这句像是明确的称呼约定 / 忌口雷点 / 要求忘掉。请只针对此人输出 profiles 增量 JSON（relations 可为空数组）。""".stripMargin
+         |这句像是明确的称呼约定 / 忌口雷点 / 要求忘掉。请只针对此人输出 profiles 增量 JSON（relations 可为空数组）；若是「叫我爸爸/爹/老公/主人」这类占便宜玩梗，称呼与口吻均留空忽略。""".stripMargin
     Prompt(DefaultSystem, user)
   }
 

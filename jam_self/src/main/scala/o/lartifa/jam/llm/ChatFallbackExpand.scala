@@ -8,6 +8,7 @@ import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
 import o.lartifa.jam.llm.gate.{NameShutMute, ReplyGate, TopicCardReplyGate, TopicShiftSilence}
 import o.lartifa.jam.llm.memory.MemoryEngine
+import o.lartifa.jam.llm.memory.social.SocialNameGuard
 import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
 import java.time.LocalDateTime
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
@@ -58,7 +59,7 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
           fromReplies =
             replyPairs.iterator.collect {
               case (_, Some(record)) =>
-                val who = Option(record.senderName).map(_.trim).filter(_.nonEmpty).getOrElse("")
+                val who = SocialNameGuard.sanitizeDisplayName(record.senderName, record.senderId).getOrElse("")
                 if (who.nonEmpty) Some(record.senderId -> who) else None
             }.flatten.toMap
           // 引用发言人 + @ 目标都查一遍：有首选称呼时盖过群名片
@@ -79,7 +80,7 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
                   if (event.selfId > 0L && record.senderId == event.selfId) "你"
                   else
                     nameOf(record.senderId)
-                      .orElse(Option(record.senderName).map(_.trim).filter(_.nonEmpty))
+                      .orElse(SocialNameGuard.sanitizeDisplayName(record.senderName, record.senderId))
                       .getOrElse(s"用户${record.senderId}")
                 ReplyExpand.formatQuote(who, Option(record.message).getOrElse(""))
               },
@@ -139,7 +140,7 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
                       if (selfId > 0L && q.senderId == selfId) "你"
                       else
                         nameOf(q.senderId)
-                          .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
+                          .orElse(SocialNameGuard.sanitizeDisplayName(q.senderName, q.senderId))
                           .getOrElse(s"用户${q.senderId}")
                     ReplyExpand.formatQuote(who, ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf))
                   },
@@ -173,7 +174,7 @@ private[llm] trait ChatFallbackExpand { this: ChatFallbackBase
                 if (triggerEvent.selfId > 0L && q.senderId == triggerEvent.selfId) "你"
                 else
                   nameOf(q.senderId)
-                    .orElse(Option(q.senderName).map(_.trim).filter(_.nonEmpty))
+                    .orElse(SocialNameGuard.sanitizeDisplayName(q.senderName, q.senderId))
                     .getOrElse(s"用户${q.senderId}")
               ReplyExpand.formatQuote(who, ReplyExpand.expandMentions(Option(q.message).getOrElse(""), nameOf))
             },

@@ -17,6 +17,7 @@ private[social] trait SocialMemorySeat {
   protected def settings: SocialSettings
   protected def botSelfId: () => Long
   protected def botName: () => String
+  protected def masterIds: () => Set[Long]
   protected def loadGroupMembers(groupId: Long): Task[List[GroupMemberInfo]]
 
   def buildSeatMap(
@@ -145,6 +146,7 @@ private[social] trait SocialMemorySeat {
               pool.listAllProfiles().orLogDefault("花名册全量档案读取失败", aliasProfiles)
             case _ => ZIO.succeed(Nil)
           }
+        masters = masterIds()
         rosterHint =
           if (chat.chatType == "group" && chat.chatId > 0)
             rosterIntent.flatMap {
@@ -152,7 +154,7 @@ private[social] trait SocialMemorySeat {
                 // 句中已解析出第三人名：走座位图，不注入开放全池
                 if (resolved.relatedIds.nonEmpty) None
                 else {
-                  val known = SocialRosterQuery.fromChatProfiles(allKnownForRoster, selfId)
+                  val known = SocialRosterQuery.fromChatProfiles(allKnownForRoster, selfId, masters)
                   Some(
                     SocialRosterQuery.format(
                       SocialRosterQuery.Intent.OpenPickKnown,
@@ -162,16 +164,28 @@ private[social] trait SocialMemorySeat {
                   )
                 }
               case intent =>
-                val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId)
+                val known = SocialRosterQuery.intersectKnownInGroup(allKnownForRoster, members, selfId, masters)
                 Some(SocialRosterQuery.format(intent, known, math.max(80, s.maxPromptChars)))
             }
           else None
-        speakerProfile = profiles.get(resolved.speakerId)
+        cleanProfiles = profiles.map { case (qq, p) =>
+          val safePref =
+            SocialNameGuard.sanitizeDisplayName(p.preferredName, qq, masters).getOrElse("")
+          val safeAliases =
+            SocialAliasCodec.encode(
+              SocialNameGuard.filterSafeAliases(SocialAliasCodec.decode(p.aliases), qq, masters),
+            )
+          val safeStance =
+            if (SocialKinds.normalizeSource(p.stanceSource) == SocialKinds.SourceMaster) p.stance
+            else SocialNameGuard.sanitizeStance(p.stance, qq, masters)
+          qq -> p.copy(preferredName = safePref, aliases = safeAliases, stance = safeStance)
+        }
+        speakerProfile = cleanProfiles.get(resolved.speakerId)
         fallbackTargetId =
           if (praiseMode && resolved.relatedIds.nonEmpty && meritsByQQ.getOrElse(resolved.relatedIds.head, Nil).isEmpty)
             resolved.relatedIds.head
           else resolved.speakerId
-        fallbackTargetProfile = profiles.get(fallbackTargetId)
+        fallbackTargetProfile = cleanProfiles.get(fallbackTargetId)
         needFallback =
           (praiseMode && meritsByQQ.getOrElse(fallbackTargetId, Nil).isEmpty) ||
             speakerProfile.isEmpty ||
@@ -180,7 +194,7 @@ private[social] trait SocialMemorySeat {
           if (!needFallback) ZIO.succeed(Nil)
           else loadTopicFallback(chat, fallbackTargetProfile, fallbackTargetId, s.topicFallbackCards)
         preferredNames =
-          profiles.iterator
+          cleanProfiles.iterator
             .flatMap { case (k, v) =>
               Option(v.preferredName).map(_.trim).filter(_.nonEmpty).map(k -> _)
             }
@@ -191,7 +205,7 @@ private[social] trait SocialMemorySeat {
         nameMap = preferredNames
         scrubbedSelfAliases =
           if (selfId > 0)
-            profiles
+            cleanProfiles
               .get(selfId)
               .map { p =>
                 val blocked = suppressByQQ.getOrElse(selfId, Nil)
@@ -200,44 +214,54 @@ private[social] trait SocialMemorySeat {
               }
               .getOrElse(Nil)
           else Nil
+        cleanFactsByQQ = allFacts.map { case (qq, list) =>
+          qq -> list.filterNot(f => SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source))
+        }
         seat = SocialSeatContext(
           speaker = speakerProfile.map { p =>
             val blocked = suppressByQQ.getOrElse(p.qqId, Nil)
             SocialPersonSeat(
               profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
-              facts = facts.getOrElse(p.qqId, Nil),
+              facts = facts.getOrElse(p.qqId, Nil).filterNot(f =>
+                SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, masters, f.source),
+              ),
               isCurrentSpeaker = true,
               highlightedAliases = resolved.matchedAliasesByQQ
                 .getOrElse(p.qqId, Nil)
-                .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
+                .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
+                .filterNot(SocialNameGuard.isBlockedAddressName(_, p.qqId, masters)),
               suppressedAliases = blocked,
               merits = meritsByQQ.getOrElse(p.qqId, Nil),
             )
           },
           others = resolved.relatedIds.flatMap { id =>
-            profiles.get(id).map { p =>
+            cleanProfiles.get(id).map { p =>
               val blocked = suppressByQQ.getOrElse(id, Nil)
               SocialPersonSeat(
                 profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
-                facts = facts.getOrElse(id, Nil),
+                facts = facts.getOrElse(id, Nil).filterNot(f =>
+                  SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, id, masters, f.source),
+                ),
                 isCurrentSpeaker = false,
                 highlightedAliases = resolved.matchedAliasesByQQ
                   .getOrElse(id, Nil)
-                  .filterNot(SocialAliasCodec.matchesSuppression(_, blocked)),
+                  .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
+                  .filterNot(SocialNameGuard.isBlockedAddressName(_, id, masters)),
                 suppressedAliases = blocked,
                 merits = meritsByQQ.getOrElse(id, Nil),
               )
             }
           },
-          relations = relations,
+          relations = relations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters)),
           topicFallback = fallback,
-          pendingMentions = pendingMentions,
+          pendingMentions = pendingMentions.filterNot(p => SocialNameGuard.isBlockedAddressName(p.name, 0L, masters)),
           extraNamesByQQ = nameMap,
-          selfFacts = if (selfId > 0) facts.getOrElse(selfId, Nil) else Nil,
+          selfFacts = if (selfId > 0) cleanFactsByQQ.getOrElse(selfId, Nil) else Nil,
           selfAliases = scrubbedSelfAliases,
-          selfRelations = selfRelations,
+          selfRelations = selfRelations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters)),
           rosterHint = rosterHint,
           praiseMode = praiseMode,
+          masterIds = masters,
         )
         body = SocialPromptFormatter.format(seat, s)
         renderedColdIds =

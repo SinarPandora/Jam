@@ -251,6 +251,13 @@ object SocialFactConsolidator {
         content.nonEmpty &&
         !content.startsWith(SocialKinds.MasterNameLockPrefix) &&
         !PersonMemoryMerge.isBotGlobalMisattribution(content) &&
+        !SocialNameGuard.isUnsafeNamingFact(
+          kind,
+          content,
+          qqId,
+          SocialNameGuard.defaultMasterIds(),
+          SocialKinds.SourceAuto,
+        ) &&
         !excludeKeys.contains(key) &&
         !seen.contains(key)
       ) {

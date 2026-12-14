@@ -23,12 +23,12 @@ object SocialPromptFormatter {
     val parts = List.newBuilder[String]
 
     seat.speaker.foreach { s =>
-      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases, s.suppressedAliases, s.merits)}"
+      parts += s"当前说话人：${formatPerson(s.profile.qqId, s.profile, s.facts, s.highlightedAliases, s.suppressedAliases, s.merits, seat.masterIds)}"
     }
 
     if (seat.others.nonEmpty) {
       val lines = seat.others.map { o =>
-        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases, o.suppressedAliases, o.merits)}"
+        s"- ${formatPerson(o.profile.qqId, o.profile, o.facts, o.highlightedAliases, o.suppressedAliases, o.merits, seat.masterIds)}"
       }
       parts += ("在场/刚提到的人：\n" + lines.mkString("\n"))
     }
@@ -37,7 +37,9 @@ object SocialPromptFormatter {
       seat.extraNamesByQQ ++
         (seat.speaker.toList ++ seat.others).map { p =>
           val label =
-            Option(p.profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.profile.qqId}")
+            SocialNameGuard
+              .sanitizeDisplayName(p.profile.preferredName, p.profile.qqId, seat.masterIds)
+              .getOrElse(s"用户${p.profile.qqId}")
           p.profile.qqId -> label
         }.toMap
 
@@ -98,10 +100,16 @@ object SocialPromptFormatter {
     highlightedAliases: List[String] = Nil,
     suppressedAliases: List[String] = Nil,
     merits: List[SocialProfileFactRecord] = Nil,
+    masterIds: Set[Long] = Set.empty,
   ): String = {
     val name =
-      Option(profile.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户$qqId")
-    val tone = describeTone(profile.familiarity, profile.affinity, profile.stance)
+      SocialNameGuard
+        .sanitizeDisplayName(profile.preferredName, qqId, masterIds)
+        .getOrElse(s"用户$qqId")
+    val safeStance =
+      if (SocialKinds.normalizeSource(profile.stanceSource) == SocialKinds.SourceMaster) profile.stance
+      else SocialNameGuard.sanitizeStance(profile.stance, qqId, masterIds)
+    val tone = describeTone(profile.familiarity, profile.affinity, safeStance)
     val blocked = suppressedAliases.map(_.trim).filter(_.nonEmpty)
     val allAliases =
       SocialAliasCodec
@@ -109,11 +117,13 @@ object SocialPromptFormatter {
         .map(_.trim)
         .filter(_.nonEmpty)
         .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
+        .filterNot(SocialNameGuard.isBlockedAddressName(_, qqId, masterIds))
     val hit =
       highlightedAliases
         .map(_.trim)
         .filter(a => a.nonEmpty && !a.equalsIgnoreCase(name))
         .filterNot(SocialAliasCodec.matchesSuppression(_, blocked))
+        .filterNot(SocialNameGuard.isBlockedAddressName(_, qqId, masterIds))
     val rest =
       allAliases
         .filterNot(a => a.equalsIgnoreCase(name) || hit.exists(_.equalsIgnoreCase(a)))
@@ -126,7 +136,7 @@ object SocialPromptFormatter {
     val usable =
       facts.filter(f =>
         f.content.trim.nonEmpty &&
-          (SocialKinds.normalizeSource(f.source) == SocialKinds.SourceMaster || f.content.trim.nonEmpty),
+          !SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qqId, masterIds, f.source),
       )
     val (coldFacts, hotFacts) = usable.partition(f => SocialKinds.isCold(f.memoryTier))
     val hotBits =

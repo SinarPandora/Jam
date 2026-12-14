@@ -8,7 +8,9 @@ import o.lartifa.jam.llm.memory.net_sense.{NetSenseFastDetector, NetSenseMemoryS
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferencePromptFormatter, PreferenceStance}
 import o.lartifa.jam.llm.memory.social.{
   SocialFastDetector,
+  SocialKinds,
   SocialMemoryService,
+  SocialNameGuard,
   SocialPromptFormatter,
   SocialSeatPrompt,
 }
@@ -170,8 +172,11 @@ final class TopicCardMemoryEngine(
         socialPool.getProfile(event.senderId).map { opt =>
           opt.map { p =>
             val name =
-              Option(p.preferredName).map(_.trim).filter(_.nonEmpty).getOrElse(s"用户${p.qqId}")
-            val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, p.stance)
+              SocialNameGuard.sanitizeDisplayName(p.preferredName, p.qqId).getOrElse(s"用户${p.qqId}")
+            val safeStance =
+              if (SocialKinds.normalizeSource(p.stanceSource) == SocialKinds.SourceMaster) p.stance
+              else SocialNameGuard.sanitizeStance(p.stance, p.qqId)
+            val tone = SocialPromptFormatter.describeTone(p.familiarity, p.affinity, safeStance)
             s"当前说话的人是$name（$tone）。"
           }
         }
@@ -195,16 +200,23 @@ final class TopicCardMemoryEngine(
   override def observeIncoming(event: ChatMessage, expandedText: String): Task[Unit] = {
     val chat = ChatInfo(event)
     val key = chat.serialize
-    val fallbackWho =
+    val rawCardOrNick =
       event.sender.card.map(_.trim).filter(_.nonEmpty)
         .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
+        .getOrElse("")
+    val fallbackWho =
+      SocialNameGuard
+        .sanitizeDisplayName(rawCardOrNick, event.senderId)
         .getOrElse(s"用户${event.senderId}")
     val whoEffect =
       if (!settings.social.enabled || event.senderId <= 0L) ZIO.succeed(fallbackWho)
       else
         socialPool
           .getProfile(event.senderId)
-          .map(_.flatMap(p => Option(p.preferredName).map(_.trim).filter(_.nonEmpty)).getOrElse(fallbackWho))
+          .map(
+            _.flatMap(p => SocialNameGuard.sanitizeDisplayName(p.preferredName, event.senderId))
+              .getOrElse(fallbackWho),
+          )
           .orLogDefault("旁听读取说话人首选称呼失败", fallbackWho)
     whoEffect.flatMap { who =>
       val line = IncomingLine(

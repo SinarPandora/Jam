@@ -31,29 +31,36 @@ object SocialScopeGuard {
     botName: String = "",
     masterPresent: Boolean = false,
     otherKnownNames: Set[String] = Set.empty,
+    masterIds: Set[Long] = Set.empty,
   ): SocialDelta = {
     val key = chatKey(chat)
     val otherNamesLower =
       (otherKnownNames ++ delta.profiles
         .filterNot(p => botSelfId > 0 && p.qqId == botSelfId)
-        .flatMap(p => p.preferredName.toList))
+        .flatMap(p => SocialNameGuard.sanitizePreferredOption(p.preferredName, p.qqId, masterIds).toList))
         .map(_.trim.toLowerCase)
         .filter(_.nonEmpty)
     val profiles = delta.profiles.map { p =>
       if (botSelfId > 0 && p.qqId == botSelfId)
         enforceBotSelf(p, key, botName, masterPresent, otherNamesLower)
-      else enforceProfile(p, key, presentSpeakers)
+      else enforceProfile(p, key, presentSpeakers, masterIds)
     }
-    val relations = delta.relations.map { r =>
-      val scoped = enforceRelation(r, key)
-      val touchesBot = botSelfId > 0 && (r.userA == botSelfId || r.userB == botSelfId)
-      if (touchesBot && masterPresent)
-        scoped.copy(source = SocialKinds.SourceMaster, scope = SocialKinds.ScopeGlobal, sourceChat = "")
-      else if (touchesBot)
-        scoped.copy(scope = SocialKinds.ScopeChat, sourceChat = key)
-      else scoped
+    val relations = delta.relations.flatMap { r =>
+      if (SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds)) None
+      else {
+        val scoped = enforceRelation(r, key)
+        val touchesBot = botSelfId > 0 && (r.userA == botSelfId || r.userB == botSelfId)
+        val finalRel =
+          if (touchesBot && masterPresent)
+            scoped.copy(source = SocialKinds.SourceMaster, scope = SocialKinds.ScopeGlobal, sourceChat = "")
+          else if (touchesBot)
+            scoped.copy(scope = SocialKinds.ScopeChat, sourceChat = key)
+          else scoped
+        Some(finalRel)
+      }
     }
-    delta.copy(profiles = profiles, relations = relations)
+    val pending = delta.pendingPeople.flatMap(SocialNameGuard.sanitizePending(_, masterIds))
+    delta.copy(profiles = profiles, relations = relations, pendingPeople = pending)
   }
 
   /** Bot 自我档案：本名硬锁、不计熟度/好感、不改口吻；屏蔽与其他群友重名的外号。 */
@@ -67,13 +74,16 @@ object SocialScopeGuard {
     val lockedName = Option(botName).map(_.trim).filter(_.nonEmpty)
     val lockedLower = lockedName.map(_.toLowerCase)
     val facts =
-      d.facts.map { f =>
-        if (masterPresent)
-          classifyFact(
-            f.copy(source = SocialKinds.SourceMaster, privateToChat = false),
-            sourceChat,
+      d.facts.flatMap { f =>
+        if (SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, d.qqId, Set.empty, f.source)) None
+        else if (masterPresent)
+          Some(
+            classifyFact(
+              f.copy(source = SocialKinds.SourceMaster, privateToChat = false),
+              sourceChat,
+            ),
           )
-        else forceChatScope(f.copy(source = SocialKinds.SourceAuto), sourceChat)
+        else Some(forceChatScope(f.copy(source = SocialKinds.SourceAuto), sourceChat))
       }
     val safeAliases =
       d.addAliases
@@ -82,7 +92,8 @@ object SocialScopeGuard {
           val lower = a.toLowerCase
           a.nonEmpty &&
           !lockedLower.contains(lower) &&
-          !otherNamesLower.contains(lower)
+          !otherNamesLower.contains(lower) &&
+          !SocialNameGuard.isBlockedAddressName(a)
         }
         .distinct
     d.copy(
@@ -99,17 +110,40 @@ object SocialScopeGuard {
     d: SocialProfileDelta,
     sourceChat: String,
     presentSpeakers: Set[Long],
+    masterIds: Set[Long] = Set.empty,
   ): SocialProfileDelta = {
+    val safePreferred = SocialNameGuard.sanitizePreferredOption(d.preferredName, d.qqId, masterIds)
+    val safeAliases = SocialNameGuard.filterSafeAliases(d.addAliases, d.qqId, masterIds)
+    val safeFacts = d.facts.filterNot { f =>
+      SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, d.qqId, masterIds, f.source)
+    }
+    val droppedUnsafeName =
+      d.preferredName.exists(_.trim.nonEmpty) && safePreferred.isEmpty ||
+        safeAliases.size < d.addAliases.count(_.trim.nonEmpty) ||
+        safeFacts.size < d.facts.size
+    val safeStance =
+      d.stance
+        .map(_.trim)
+        .filter(st =>
+          st.nonEmpty && !SocialNameGuard.isUnsafeStance(st, d.qqId, masterIds, droppedUnsafeName),
+        )
     val present = presentSpeakers.contains(d.qqId)
     if (!present) {
       d.copy(
+        preferredName = safePreferred,
+        addAliases = safeAliases,
         familiarityDelta = 0,
         affinityDelta = 0,
         stance = None,
-        facts = d.facts.map(forceChatScope(_, sourceChat)),
+        facts = safeFacts.map(forceChatScope(_, sourceChat)),
       )
     } else {
-      d.copy(facts = d.facts.map(classifyFact(_, sourceChat)))
+      d.copy(
+        preferredName = safePreferred,
+        addAliases = safeAliases,
+        stance = safeStance,
+        facts = safeFacts.map(classifyFact(_, sourceChat)),
+      )
     }
   }
 

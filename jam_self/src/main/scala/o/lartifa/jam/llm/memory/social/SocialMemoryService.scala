@@ -52,15 +52,17 @@ class SocialMemoryService(
   def touchIncoming(event: ChatMessage): Task[Unit] = {
     if (!settings.enabled) ZIO.unit
     else {
-      val who =
+      val masters = masterIds()
+      val rawWho =
         event.sender.card.map(_.trim).filter(_.nonEmpty)
           .orElse(event.sender.nickname.map(_.trim).filter(_.nonEmpty))
           .getOrElse("")
+      val who = SocialNameGuard.sanitizeDisplayName(rawWho, event.senderId, masters).getOrElse("")
       val candidateNames =
         (event.sender.card.toList ++ event.sender.nickname.toList ++
           SocialParticipantResolver.extractSelfIntroNames(Option(event.message).getOrElse("")))
           .map(_.trim)
-          .filter(_.length >= 2)
+          .filter(n => n.length >= 2 && !SocialNameGuard.isBlockedAddressName(n, event.senderId, masters))
           .distinct
       val chat = ChatInfo(event)
       val selfId = math.max(0L, botSelfId())
@@ -74,6 +76,7 @@ class SocialMemoryService(
             botSelfId = selfId,
             botName = name,
             maxAliases = settings.maxAliasesPerPerson,
+            masterIds = masters,
           )
           .catchAll { err =>
             ZIO.logDebug(s"社交触达失败：${err.getMessage}")
@@ -82,7 +85,7 @@ class SocialMemoryService(
           if (candidateNames.isEmpty) ZIO.unit
           else
             pool
-              .claimPendingForSpeaker(chat, event.senderId, candidateNames, settings, now)
+              .claimPendingForSpeaker(chat, event.senderId, candidateNames, settings, now, masters)
               .catchAll(err => ZIO.logDebug(s"待认领人物合并失败：${err.getMessage}").as(0))
               .unit
       } yield ()
@@ -96,11 +99,13 @@ class SocialMemoryService(
     if (!settings.enabled || !SocialFastDetector.shouldFastLane(line.text)) ZIO.unit
     else if (cfg().resolvedReflectApiKey.isBlank) ZIO.unit
     else {
+      val masters = masterIds()
       pool
         .getProfile(line.senderId)
         .orLogDefault("社交快车道读取人物档案失败", None)
         .flatMap { knownProfile =>
-          val prompt = SocialReflector.buildFastPrompt(line, knownProfile)
+          val cleanProfile = knownProfile.map(SocialNameGuard.sanitizeProfileRecord(_, masters))
+          val prompt = SocialReflector.buildFastPrompt(line, cleanProfile)
           chatClient
             .complete(prompt.system, prompt.user, reflect = true)
             .flatMap { raw =>
@@ -116,9 +121,17 @@ class SocialMemoryService(
                       presentSpeakers = Set(line.senderId).filter(_ != selfId),
                       botSelfId = selfId,
                       botName = botName(),
-                      masterPresent = masterIds().contains(line.senderId),
+                      masterPresent = masters.contains(line.senderId),
+                      masterIds = masters,
                     )
-                  pool.applyDelta(guarded, settings, now, botSelfId = selfId, botName = botName())
+                  pool.applyDelta(
+                    guarded,
+                    settings,
+                    now,
+                    botSelfId = selfId,
+                    botName = botName(),
+                    masterIds = masters,
+                  )
               }
             }
             .catchAll { err =>
@@ -169,10 +182,14 @@ class SocialMemoryService(
             excludeIds = botIds ++ knownMap.keySet,
           )
           memberProfiles = matchedMembers.map { m =>
+            val safePref =
+              SocialNameGuard.sanitizeDisplayName(m.displayName.take(80), m.userId, masters).getOrElse("")
+            val safeAliases =
+              SocialNameGuard.filterSafeAliases(List(m.card, m.nickname), m.userId, masters)
             SocialProfileRecord(
               qqId = m.userId,
-              preferredName = m.displayName.take(80),
-              aliases = SocialAliasCodec.encode(List(m.card, m.nickname)),
+              preferredName = safePref,
+              aliases = SocialAliasCodec.encode(safeAliases),
               familiarity = 10,
               affinity = 0,
               stance = "",
@@ -205,9 +222,12 @@ class SocialMemoryService(
                 )
                 .toList
           knownForPrompt =
-            (botSelfCard ++ knownIds.flatMap(knownMap.get) ++ memberProfiles).take(16)
+            (botSelfCard ++ knownIds.flatMap(knownMap.get) ++ memberProfiles)
+              .map(SocialNameGuard.sanitizeProfileRecord(_, masters))
+              .take(16)
           otherKnownNames =
             (knownIds.flatMap(knownMap.get) ++ memberProfiles)
+              .map(SocialNameGuard.sanitizeProfileRecord(_, masters))
               .flatMap(p => Option(p.preferredName).toList ++ SocialAliasCodec.decode(p.aliases))
               .map(_.trim)
               .filter(_.nonEmpty)
@@ -215,9 +235,14 @@ class SocialMemoryService(
           // 允许写 Bot 自我档案与关系，但仍排除其他误判 id
           allowedQQIds =
             (knownIds ++ matchedMembers.map(_.userId) ++ Option(fixedBotId).filter(_ > 0)).toSet
-          speakerFactsByQQ <- pool
+          rawSpeakerFactsByQQ <- pool
             .listActiveFacts(speakerQQIds, chat)
             .orLogDefault("说话人有效事实读取失败", Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]])
+          speakerFactsByQQ = rawSpeakerFactsByQQ.map { case (qq, facts) =>
+            qq -> facts.filterNot(f =>
+              SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source),
+            )
+          }
           prompt = SocialReflector.buildBatchPrompt(
             usable,
             knownForPrompt,
@@ -231,9 +256,10 @@ class SocialMemoryService(
                 if delta.profiles.isEmpty && delta.relations.isEmpty && delta.pendingPeople.isEmpty =>
               ZIO.unit
             case Some(delta) =>
+              val safePending = delta.pendingPeople.flatMap(SocialNameGuard.sanitizePending(_, masters))
               val (resolvedProfiles, resolvedRelations, unresolvedPending) =
                 resolvePendingAgainstKnown(
-                  delta.pendingPeople,
+                  safePending,
                   aliasProfiles,
                   members,
                   botIds,
@@ -252,6 +278,7 @@ class SocialMemoryService(
                   botName = name,
                   masterPresent = masterPresent,
                   otherKnownNames = otherKnownNames,
+                  masterIds = masters,
                 )
               for {
                 _ <-
@@ -263,10 +290,11 @@ class SocialMemoryService(
                       tNow,
                       botSelfId = fixedBotId,
                       botName = name,
+                      masterIds = masters,
                     )
                 _ <- ZIO.foreachDiscard(unresolvedPending) { p =>
                   pool
-                    .upsertPending(chat, p, tNow)
+                    .upsertPending(chat, p, tNow, masters)
                     .catchAll(err => ZIO.logDebug(s"写入待认领人物失败：${err.getMessage}"))
                 }
               } yield ()
