@@ -46,9 +46,9 @@ class DreamTopicPickService(
           val picked = DreamTopicPicker.select(perGroup.flatten, maxTopics)
           val log =
             if (picked.isEmpty)
-              ZIO.logDebug(s"推梦选题：日界 $dayStart～$sleepLocal 无喜欢/好奇话题")
+              ZIO.logInfo(s"推梦选题：日界 $dayStart～$sleepLocal 无喜欢/好奇话题")
             else
-              ZIO.logDebug(
+              ZIO.logInfo(
                 s"推梦选题：日界 $dayStart～$sleepLocal 选中 ${picked.size} 条（候选群 ${groups.size}）",
               )
           log.as(picked)
