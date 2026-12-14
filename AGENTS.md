@@ -30,3 +30,6 @@
 - LLM 单测传 `OpenAiChatClient`：❌ 直接传未覆写 `complete` 的 `new OpenAiChatClient(() => cfg)` 且配了 `http://localhost` + 假 `apiKey` → 触发反思时真实发 HTTP，`requests-scala` 会卡死在 `PipedInputStream.awaitSpace` 并拖死 forked test worker → ✅ 单测里一律覆写 `complete` 返回固定结果或快速失败
 - 云端默认只有 OpenJDK 21：❌ `sbt` 编 jam_self 报 `release version 25 not supported` → ✅ 先装 Temurin 25，`JAVA_HOME` 指过去再跑
 - sbtn 一次跑多个任务：❌ `sbtn "jam_self/Test/compile" "cool_apis/compile"` 报 `Expected whitespace` → ✅ 写成一条 `sbtn "jam_self/Test/compile; cool_apis/compile"`
+- SXDL Groovy 同脚本：❌ 后面再 `def rows = …` 覆盖前面的 `def rows`（如 `$vars.listAll()`）→ 报 `The current scope already contains a variable of the name rows` → ✅ 换名（如 `treeRows`）
+- SXDL Groovy 闭包：❌ 外层已有局部变量 `h`（如图高），内层再写 `{ h -> … }` → 报 `parameter list already contains a parameter of the name h`；`Phases.CONVERSION` 拦不住 → ✅ 闭包参数换名；语法检查用 `CLASS_GENERATION` 或直接 `evaluate`
+- Lambda 里打日志：❌ 直接 `log.error(...)`（`LambdaDSLWrapper` 不注入 `log`）→ 加载/渲染失败时被盖成 `No such property: log` → ✅ `try { log.error(...) } catch (Throwable ignored) {}`
