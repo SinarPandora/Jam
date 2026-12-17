@@ -226,6 +226,7 @@ class ReplyDecisionGateWiringSpec extends AnyFlatSpec with Matchers {
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
       topicShiftSilence = topicShiftSilence,
       nameShutMute = nameShutMute,
+      busyHours = o.lartifa.jam.llm.gate.BusyHoursTestSupport.unsetRuntime,
       effectiveFrequency = effectiveFrequency,
       nextPercent = nextPercent,
       nowMs = nowMs,

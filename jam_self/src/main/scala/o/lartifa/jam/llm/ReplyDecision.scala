@@ -20,6 +20,9 @@ object ReplyDecision {
   /** 叫名闭嘴触发：外层发固定短回应并已 arm 静音窗，不再走闲聊生成。 */
   final case class ShutMuteAck(text: String) extends ReplyDecision
 
+  /** 群忙碌短回：外层发固定「我在忙呢」类文案；不开/不续叫醒窗。 */
+  final case class BusyAck(text: String) extends ReplyDecision
+
   /**
    * 单线开口（立刻回或普通单线裁判后）。
    * @param action Short 或 Deep（Skip 已在策略里改写或滤掉）

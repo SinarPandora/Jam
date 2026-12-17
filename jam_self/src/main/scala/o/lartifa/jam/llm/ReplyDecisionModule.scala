@@ -5,6 +5,7 @@ import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.{ApprovedLine, LineAction}
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{
+  BusyHoursRuntime,
   Engage,
   GateDecision,
   NameShutMute,
@@ -52,14 +53,15 @@ final class ReplyDecisionModule(
   protected val usesDefaultReplyLinesJudge: Boolean,
   protected val topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
   protected val nameShutMute: NameShutMute = NameShutMute.shared,
+  protected val busyHours: BusyHoursRuntime = BusyHoursRuntime.shared,
   protected val effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
   protected val nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
   nowMs: () => Long = () => System.currentTimeMillis(),
 ) extends ReplyDecisionSupport {
 
   /**
-   * 立刻回：Direct∧闭嘴词 → 短回应并 arm；静音中仅 Direct 破窗后照常裁判；
-   * 否则裁判 → Skip 改写 → 破换题静默 → 是否认真思考。
+   * 立刻回：群忙碌门禁（忙短回 / Direct 叫醒）→ Direct∧闭嘴词 → 静音破窗 →
+   * 裁判 → Skip 改写 → 破换题静默 → 是否认真思考。
    */
   def decideImmediate(
     event: ChatMessage,
@@ -72,24 +74,29 @@ final class ReplyDecisionModule(
     val chatKey = chat.serialize
     val now = nowMs()
     val gate = c.replyGate
-    if (
-      kind == ChatFallbackService.ImmediateKind.Direct &&
-      NameShutMuteLogic.isEnabled(gate) &&
-      NameShutMuteLogic.matchesShutPhrase(turnText, gate)
-    ) {
-      nameShutMute
-        .arm(chatKey, now)
-        .as(ReplyDecision.ShutMuteAck(NameShutMuteLogic.ackText(gate)))
-    } else {
-      checkNameShutMute(chat, c, now).flatMap {
-        case GateSkip(reason) if kind != ChatFallbackService.ImmediateKind.Direct =>
-          ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
-        case GateSkip(_) =>
-          // Direct 破叫名闭嘴窗后走正常立刻回
-          nameShutMute.breakSilence(chatKey) *> runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
-        case Engage =>
-          runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
-      }
+    applyBusyHoursImmediate(event, chat, c, turnText, kind, now).flatMap {
+      case Some(blocked) => ZIO.succeed(blocked)
+      case None =>
+        if (
+          kind == ChatFallbackService.ImmediateKind.Direct &&
+          NameShutMuteLogic.isEnabled(gate) &&
+          NameShutMuteLogic.matchesShutPhrase(turnText, gate)
+        ) {
+          nameShutMute
+            .arm(chatKey, now)
+            .as(ReplyDecision.ShutMuteAck(NameShutMuteLogic.ackText(gate)))
+        } else {
+          checkNameShutMute(chat, c, now).flatMap {
+            case GateSkip(reason) if kind != ChatFallbackService.ImmediateKind.Direct =>
+              ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
+            case GateSkip(_) =>
+              // Direct 破叫名闭嘴窗后走正常立刻回
+              nameShutMute.breakSilence(chatKey) *>
+                runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
+            case Engage =>
+              runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
+          }
+        }
     }
   }
 
@@ -143,6 +150,9 @@ final class ReplyDecisionModule(
     skipGate: Boolean,
   ): Task[ReplyDecision] = {
     val now = nowMs()
+    applyBusyHoursPassive(event, chat, c, now).flatMap {
+      case Some(blocked) => ZIO.succeed(blocked)
+      case None =>
     checkNameShutMute(chat, c, now).flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
@@ -189,10 +199,11 @@ final class ReplyDecisionModule(
             }
         }
     }
+    }
   }
 
   /**
-   * 群多线插空：叫名闭嘴静音 → 换题硬静默 → 频率抽签 → 跟读 → 门禁 → 整理线 → 裁判 → 预算。
+   * 群多线插空：忙碌门禁 → 叫名闭嘴静音 → 换题硬静默 → 频率抽签 → 跟读 → 门禁 → 整理线 → 裁判 → 预算。
    * 调用方须已处理思考暂缓与忙状态；窗口水位见 [[ReplyDecision.InterjectionResult]]。
    */
   def decideInterjection(
@@ -204,6 +215,12 @@ final class ReplyDecisionModule(
   ): Task[ReplyDecision.InterjectionResult] = {
     val excludeIds = Set(triggerEvent.messageId)
     val now = nowMs()
+    applyBusyHoursPassive(triggerEvent, chat, c, now).flatMap {
+      case Some(blocked) =>
+        ZIO.succeed(
+          ReplyDecision.InterjectionResult(decision = blocked, markHandledUpToMsgId = None),
+        )
+      case None =>
     checkNameShutMute(chat, c, now).flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(
@@ -329,6 +346,7 @@ final class ReplyDecisionModule(
         }
     }
     }
+    }
   }
 
   /**
@@ -361,35 +379,24 @@ final class ReplyDecisionModule(
               markLullSpoken = true,
             ),
           )
-        else
-          checkNameShutMute(chat, c, nowMs()).flatMap {
-            case GateSkip(reason) =>
+        else {
+          val now = nowMs()
+          applyBusyHoursPassive(event, chat, c, now).flatMap {
+            case Some(blocked) =>
               ZIO.succeed(
-                ReplyDecision.LullResult(
-                  decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
-                  markLullSpoken = true,
-                ),
+                ReplyDecision.LullResult(decision = blocked, markLullSpoken = true),
               )
-            case Engage =>
-              checkTopicSilence(event, chat, c, nowMs()).flatMap {
-            case GateSkip(reason) =>
-              ZIO.succeed(
-                ReplyDecision.LullResult(
-                  decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
-                  markLullSpoken = true,
-                ),
-              )
-            case Engage =>
-              checkFrequency(c) match {
-                case Some(freqSkip) =>
+            case None =>
+              checkNameShutMute(chat, c, now).flatMap {
+                case GateSkip(reason) =>
                   ZIO.succeed(
                     ReplyDecision.LullResult(
-                      decision = freqSkip,
+                      decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
                       markLullSpoken = true,
                     ),
                   )
-                case None =>
-                  replyGate().decide(event, chat, nowMs()).flatMap {
+                case Engage =>
+                  checkTopicSilence(event, chat, c, now).flatMap {
                     case GateSkip(reason) =>
                       ZIO.succeed(
                         ReplyDecision.LullResult(
@@ -398,35 +405,56 @@ final class ReplyDecisionModule(
                         ),
                       )
                     case Engage =>
-                      for {
-                        snap <- captureSnapshot
-                        verdict <- judged(
-                          event,
-                          chat,
-                          lull = true,
-                          turnText,
-                          Set(event.messageId),
-                          extraHint = "",
-                          attachMemoryHint = ReplyDecision.attachMemoryHintOnLull,
-                        )
-                      } yield verdict match {
-                        case Verdict.Skip =>
-                          ReplyDecision.LullResult(
-                            decision = ReplyDecision.Skip("静音裁判：不回"),
-                            markLullSpoken = true,
-                          )
-                        case action =>
-                          val deep = useDeepThink(action, chat.serialize, immediate = false, c)
-                          ReplyDecision.LullResult(
-                            decision = ReplyDecision.Single(
-                              action = action,
-                              deepThink = deep,
-                              turnText = turnText,
-                              immediateTrigger = false,
+                      checkFrequency(c) match {
+                        case Some(freqSkip) =>
+                          ZIO.succeed(
+                            ReplyDecision.LullResult(
+                              decision = freqSkip,
+                              markLullSpoken = true,
                             ),
-                            markLullSpoken = true,
-                            lullSnapshot = Some(snap),
                           )
+                        case None =>
+                          replyGate().decide(event, chat, now).flatMap {
+                            case GateSkip(reason) =>
+                              ZIO.succeed(
+                                ReplyDecision.LullResult(
+                                  decision = ReplyDecision.Skip(s"静音补话门禁跳过：$reason"),
+                                  markLullSpoken = true,
+                                ),
+                              )
+                            case Engage =>
+                              for {
+                                snap <- captureSnapshot
+                                verdict <- judged(
+                                  event,
+                                  chat,
+                                  lull = true,
+                                  turnText,
+                                  Set(event.messageId),
+                                  extraHint = "",
+                                  attachMemoryHint = ReplyDecision.attachMemoryHintOnLull,
+                                )
+                              } yield verdict match {
+                                case Verdict.Skip =>
+                                  ReplyDecision.LullResult(
+                                    decision = ReplyDecision.Skip("静音裁判：不回"),
+                                    markLullSpoken = true,
+                                  )
+                                case action =>
+                                  val deep =
+                                    useDeepThink(action, chat.serialize, immediate = false, c)
+                                  ReplyDecision.LullResult(
+                                    decision = ReplyDecision.Single(
+                                      action = action,
+                                      deepThink = deep,
+                                      turnText = turnText,
+                                      immediateTrigger = false,
+                                    ),
+                                    markLullSpoken = true,
+                                    lullSnapshot = Some(snap),
+                                  )
+                              }
+                          }
                       }
                   }
               }

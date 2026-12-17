@@ -48,6 +48,8 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
         ZIO.logDebug(reason)
       case ReplyDecision.ShutMuteAck(text) =>
         sendShutMuteAck(event, chat, c, text)
+      case ReplyDecision.BusyAck(text) =>
+        sendBusyAck(event, chat, c, text)
       case ReplyDecision.Single(_, deep, text, _) =>
         coordinator.tryBeginImmediate(chatKey, isDeep = deep, waitForThink = c.waitForThink).flatMap {
           case Some(token) =>
@@ -70,6 +72,51 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
         }
       case other =>
         ZIO.logDebug(s"立刻回路径未预期判决：$other")
+    }
+  }
+
+  /** 群忙碌：发固定短回应；不开叫醒窗（判决里也未 arm）。 */
+  protected def sendBusyAck(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    text: String,
+  ): Task[Unit] = {
+    val chatKey = chat.serialize
+    coordinator.tryBeginImmediate(chatKey, isDeep = false, waitForThink = c.waitForThink).flatMap {
+      case None =>
+        coordinator.deferDuringThink(chatKey, event, immediate = true).unit
+      case Some(token) =>
+        ZIO.succeed(
+          interjectionWindow.markHandledUpTo(chatKey, event.messageId, System.currentTimeMillis()),
+        ) *>
+          coordinator
+            .runWithRelease(chatKey, Some(token)) { handoff =>
+              scheduleSend(chat, 0L, Some(handoff)) {
+                if (!coordinator.stillCurrent(chatKey, Some(token)))
+                  ZIO.logDebug("已有更新的回复，丢掉忙碌短回应")
+                else
+                  ZIO
+                    .attempt(event.respond(text))
+                    .flatMap { sentId =>
+                      saveBotReply(event, text, sentId)
+                        .catchAll { err =>
+                          ZIO.logDebug(s"记下忙碌短回应失败：${err.getMessage}").as(false)
+                        }
+                        .unit
+                    } *>
+                    recordReplyPlaceholder(event, "忙碌短回应")
+                      .catchAll { err =>
+                        ZIO.logDebug(s"写入忙碌短回应占位失败：${err.getMessage}").as(false)
+                      }
+                      .unit *>
+                    replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
+                    ZIO.logDebug(s"忙碌短回应已发出：${text.take(20)}")
+              }
+            }
+            .catchAllCause { cause =>
+              ZIO.logWarning(s"忙碌短回应失败：${cause.prettyPrint.take(800)}")
+            }
     }
   }
 

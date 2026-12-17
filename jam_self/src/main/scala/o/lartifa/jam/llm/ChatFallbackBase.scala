@@ -6,7 +6,13 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{NameShutMute, ReplyGate, TopicCardReplyGate, TopicShiftSilence}
+import o.lartifa.jam.llm.gate.{
+  BusyHoursRuntime,
+  NameShutMute,
+  ReplyGate,
+  TopicCardReplyGate,
+  TopicShiftSilence,
+}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
 import java.time.LocalDateTime
@@ -53,6 +59,7 @@ private[llm] trait ChatFallbackBase {
   protected def visionEnabled: () => Boolean
   protected def topicShiftSilence: TopicShiftSilence
   protected def nameShutMute: NameShutMute
+  protected def busyHours: BusyHoursRuntime
   protected def effectiveFrequency: Int => Int
   protected def nextPercent: () => Int
   protected def preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]]

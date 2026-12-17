@@ -4,7 +4,7 @@ import com.typesafe.config.Config
 import o.lartifa.jam.common.config.{BotConfig, DynamicConfigLoader, Reloadable}
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.BetterConfig.*
-import o.lartifa.jam.llm.gate.{GateSettings, NameShutMuteLogic}
+import o.lartifa.jam.llm.gate.{GateSettings, GateSettingsLoader}
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
 import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.{SocialSettings, SocialSettingsLoader}
@@ -480,7 +480,7 @@ object LLMChatConfig extends Reloadable {
         math.max(0, vision.getIntOrElse("download_max_bytes", 20 * 1024 * 1024)),
       visionMozJpegPath = vision.getStringOrElse("mozjpeg_path", "").trim,
       topicCard = readTopicCardSettings(conf),
-      replyGate = readGateSettings(sub(memory, "topic_card.gate"), GateSettings.Default),
+      replyGate = GateSettingsLoader.fromConfig(sub(memory, "topic_card.gate"), GateSettings.Default),
       autoDream = dream.getBooleanOrElse("enabled", default = true),
       dreamContextSize = math.max(2, dream.getIntOrElse("context_size", 12)),
       dreamDayBoundaryHour = math.max(0, math.min(23, dream.getIntOrElse("day_boundary_hour", 2))),
@@ -530,33 +530,6 @@ object LLMChatConfig extends Reloadable {
       else 100
     LLMReplyFrequency.clamp(raw)
   }
-
-  private def readGateSettings(g: Config, defaults: GateSettings): GateSettings =
-    GateSettings(
-      cooldownMs = math.max(0L, g.getLongOrElse("cooldown_ms", defaults.cooldownMs)),
-      maxRepliesPerMin = math.max(1, g.getIntOrElse("max_replies_per_min", defaults.maxRepliesPerMin)),
-      topicShiftQuietMessages =
-        math.max(0, g.getIntOrElse("topic_shift_quiet_messages", defaults.topicShiftQuietMessages)),
-      topicShiftQuietMs =
-        math.max(0L, g.getLongOrElse("topic_shift_quiet_ms", defaults.topicShiftQuietMs)),
-      nameShutMuteMs = math.max(0L, g.getLongOrElse("name_shut_mute_ms", defaults.nameShutMuteMs)),
-      nameShutMutePhrases = readNameShutMutePhrases(g, defaults.nameShutMutePhrases),
-      nameShutMuteAck = {
-        val raw = g.getStringOrElse("name_shut_mute_ack", defaults.nameShutMuteAck).trim
-        if (raw.nonEmpty) raw else NameShutMuteLogic.DefaultAck
-      },
-    )
-
-  private def readNameShutMutePhrases(g: Config, defaults: List[String]): List[String] =
-    if (!g.hasPath("name_shut_mute_phrases")) defaults
-    else {
-      val parsed =
-        g.getStringList("name_shut_mute_phrases").asScala.iterator
-          .map(_.trim)
-          .filter(_.nonEmpty)
-          .toList
-      if (parsed.nonEmpty) parsed else defaults
-    }
 
   /**
    * 读残留的 `memory.engine`：空 / topic_card 及别名视为无告警；
