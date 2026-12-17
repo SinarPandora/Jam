@@ -9,7 +9,7 @@ import zio.{Ref, UIO}
  */
 object WakeActiveWindowLogic {
 
-  val DefaultWakeMs: Long = 1_200_000L // 20 分钟
+  val DefaultWakeMs: Long = 600_000L // 10 分钟
 
   final case class WakeWindow(armedAtMs: Long)
 
