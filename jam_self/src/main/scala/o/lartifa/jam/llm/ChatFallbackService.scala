@@ -6,7 +6,13 @@ import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, PrivateMessage}
-import o.lartifa.jam.llm.gate.{NameShutMute, ReplyGate, TopicCardReplyGate, TopicShiftSilence}
+import o.lartifa.jam.llm.gate.{
+  BusyHoursRuntime,
+  NameShutMute,
+  ReplyGate,
+  TopicCardReplyGate,
+  TopicShiftSilence,
+}
 import o.lartifa.jam.llm.memory.MemoryEngine
 import o.lartifa.jam.llm.memory.topic_card.{NearIdleCut, TopicCardMemoryEngine}
 import java.time.LocalDateTime
@@ -64,6 +70,7 @@ class ChatFallbackService(
   protected val visionEnabled: () => Boolean = () => LLMVisionGate.isEnabled,
   protected val topicShiftSilence: TopicShiftSilence = TopicShiftSilence.shared,
   protected val nameShutMute: NameShutMute = NameShutMute.shared,
+  protected val busyHours: BusyHoursRuntime = BusyHoursRuntime.shared,
   protected val effectiveFrequency: Int => Int = c => LLMReplyFrequency.effective(c),
   protected val nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
   protected val preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
@@ -99,6 +106,7 @@ class ChatFallbackService(
     usesDefaultReplyLinesJudge = replyLinesJudge eq ChatFallbackService.DefaultReplyLinesJudge,
     topicShiftSilence = topicShiftSilence,
     nameShutMute = nameShutMute,
+    busyHours = busyHours,
     effectiveFrequency = effectiveFrequency,
     nextPercent = nextPercent,
   )

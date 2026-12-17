@@ -15,7 +15,7 @@ import org.scalatest.matchers.should.Matchers
 import zio.{Task, ZIO}
 
 import java.time.LocalDateTime
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 
 /**
  * 刀 4：直接测 ReplyDecisionModule（假门禁/假裁判），不断开发送。
@@ -24,8 +24,6 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicLong, At
 class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
 
   private val MemoryHintMarker = "【模块·记忆软信号】"
-
-
 
   private def noopOutbound: OutboundGateway = new OutboundGateway {
     def sendPrivate(userId: Long, message: String, autoEscape: Boolean): Long = 1L
@@ -227,6 +225,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
       topicShiftSilence = topicShiftSilence,
       nameShutMute = nameShutMute,
+      busyHours = o.lartifa.jam.llm.gate.BusyHoursTestSupport.unsetRuntime,
       effectiveFrequency = effectiveFrequency,
       nextPercent = nextPercent,
       nowMs = nowMs,

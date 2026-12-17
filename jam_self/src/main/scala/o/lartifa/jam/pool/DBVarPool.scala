@@ -105,6 +105,16 @@ class DBVarPool(
    */
   override def get(name: String)(implicit context: CommandExecuteContext = null): Task[Option[String]] = {
     val ChatInfo(chatType, chatId) = if (context == null) ChatInfo.None else context.chatInfo
+    getInChat(ChatInfo(chatType, chatId), name)
+  }
+
+  /**
+   * 按指定会话读变量（LLM 门禁等无 CommandExecuteContext 时用）。
+   * 与 SXDL `$vars` 同 chat_type / chat_id 作用域。
+   */
+  def getInChat(chat: ChatInfo, name: String): Task[Option[String]] = {
+    val chatType = chat.chatType
+    val chatId = chat.chatId
     transactor.connect {
       sql"""
         SELECT value FROM variables

@@ -5,6 +5,8 @@ import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{
+  BusyHoursGate,
+  BusyHoursRuntime,
   Engage,
   GateDecision,
   NameShutMute,
@@ -41,6 +43,7 @@ private[llm] trait ReplyDecisionSupport {
   protected def usesDefaultReplyLinesJudge: Boolean
   protected def topicShiftSilence: TopicShiftSilence
   protected def nameShutMute: NameShutMute
+  protected def busyHours: BusyHoursRuntime
   protected def effectiveFrequency: Int => Int
   protected def nextPercent: () => Int
 
@@ -50,6 +53,55 @@ private[llm] trait ReplyDecisionSupport {
     now: Long,
   ): Task[GateDecision] =
     nameShutMute.check(chat.serialize, c.replyGate, now)
+
+  /**
+   * 群忙碌立刻回门禁：忙短回 / Skip / Pass（Direct 时可能已 arm 叫醒窗）。
+   * 私聊与未设日历直接 Pass。夜间睡眠由 GoASleep 换监听器，不进本路径。
+   */
+  protected def applyBusyHoursImmediate(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    turnText: String,
+    kind: ChatFallbackService.ImmediateKind,
+    now: Long,
+  ): Task[Option[ReplyDecision]] = {
+    val gate = c.replyGate
+    val chatKey = chat.serialize
+    busyHours.loadMode(chat, now).flatMap { mode =>
+      busyHours.isAwake(chatKey, gate, now).flatMap { awake =>
+        val arm =
+          BusyHoursGate.shouldArmWake(event, kind, turnText, mode, gate, now)
+        val armFx =
+          if (arm) busyHours.armWake(chatKey, now) else ZIO.unit
+        armFx.as {
+          BusyHoursGate.decideImmediate(event, kind, turnText, mode, awake || arm, gate, now) match {
+            case BusyHoursGate.ImmediateOutcome.Pass        => None
+            case BusyHoursGate.ImmediateOutcome.Ack(text)   => Some(ReplyDecision.BusyAck(text))
+            case BusyHoursGate.ImmediateOutcome.Skip(reason) =>
+              Some(BusyHoursGate.toReplySkip(reason))
+          }
+        }
+      }
+    }
+  }
+
+  /** 普通 / 插话 / 冷场：忙碌且无叫醒窗则 Skip。 */
+  protected def applyBusyHoursPassive(
+    event: ChatMessage,
+    chat: ChatInfo,
+    c: LLMChatConfig,
+    now: Long,
+  ): Task[Option[ReplyDecision]] =
+    busyHours.loadMode(chat, now).flatMap { mode =>
+      busyHours.isAwake(chat.serialize, c.replyGate, now).map { awake =>
+        BusyHoursGate.decidePassive(event, mode, awake, now) match {
+          case BusyHoursGate.PassiveOutcome.Pass          => None
+          case BusyHoursGate.PassiveOutcome.Skip(reason) =>
+            Some(BusyHoursGate.toReplySkip(reason))
+        }
+      }
+    }
 
   protected def checkTopicSilence(
     event: ChatMessage,
