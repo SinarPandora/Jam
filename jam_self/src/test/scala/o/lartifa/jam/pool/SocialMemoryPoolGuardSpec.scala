@@ -167,4 +167,76 @@ class SocialMemoryPoolGuardSpec extends AnyFlatSpec with Matchers {
     claimed shouldBe 1
     TestSupport.runZio(pool.getProfile(777L)).get.preferredName shouldBe "小明"
   }
+
+  it should "drop banter/argue auto stance, bot-argue relation, and bot-criticism impression while keeping master stance and third-party complaints" in withPool { pool =>
+    val now = LocalDateTime.of(2026, 12, 17, 17, 25)
+    val settings = SocialSettings()
+    val chat = ChatInfo("group", 713201079L)
+    val xizi = 814664044L
+    val peer = 101L
+    val botId = 1615171198L
+
+    // 1) 已有普通 auto stance 时，命中互损/抬杠/接吐槽/有来有回/回嘴的 auto stance 不得覆盖
+    TestSupport.runZio(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(qqId = xizi, stance = Some("说话温和")))),
+        settings,
+        now,
+        botSelfId = botId,
+        botName = "艾尔菲斯",
+      ),
+    )
+    val polluted = SocialDelta(
+      profiles = List(
+        SocialProfileDelta(
+          qqId = xizi,
+          stance = Some("老熟人互损玩梗，照旧接他的吐槽"),
+          facts = List(
+            SocialFactDraft(xizi, SocialKinds.Impression, "吐槽艾尔菲斯逻辑奇怪"),
+            SocialFactDraft(xizi, SocialKinds.Impression, "爱挑刺机器人回复"),
+            SocialFactDraft(xizi, SocialKinds.Impression, "爱吐槽库洛策划"),
+            SocialFactDraft(xizi, SocialKinds.Preference, "喜欢喝乌龙茶"),
+            SocialFactDraft(xizi, SocialKinds.Merit, "擅长排查定位问题"),
+          ),
+        ),
+      ),
+      relations = List(
+        SocialRelationDelta(botId, xizi, "玩笑式互怼抬杠", scope = SocialKinds.ScopeChat, sourceChat = chat.serialize),
+        SocialRelationDelta(xizi, peer, "常一起吐槽游戏策划", scope = SocialKinds.ScopeChat, sourceChat = chat.serialize),
+      ),
+    )
+    TestSupport.runZio(pool.applyDelta(polluted, settings, now.plusMinutes(1), botSelfId = botId, botName = "艾尔菲斯"))
+
+    val afterAuto = TestSupport.runZio(pool.getProfile(xizi)).get
+    afterAuto.stance shouldBe "说话温和"
+    afterAuto.stanceSource shouldBe SocialKinds.SourceAuto
+
+    val facts = TestSupport.runZio(pool.listActiveFactsFor(xizi, chat))
+    facts.map(_.content) should contain theSameElementsAs List(
+      "爱吐槽库洛策划",
+      "喜欢喝乌龙茶",
+      "擅长排查定位问题",
+    )
+
+    val botRels = TestSupport.runZio(pool.listRelationsFor(botId, chat))
+    botRels shouldBe Nil
+    val peerRels = TestSupport.runZio(pool.listRelationsFor(xizi, chat))
+    peerRels.map(_.relation) shouldBe List("常一起吐槽游戏策划")
+
+    // 2) master stance 不被拦截，也不被后续 auto 覆盖
+    val masterStance = "熟人；被吐槽逻辑或嫌烦时先接情绪不顶嘴；别把自己卷进互损"
+    TestSupport.runZio(pool.setMasterStance(xizi, masterStance))
+    TestSupport.runZio(
+      pool.applyDelta(
+        SocialDelta(profiles = List(SocialProfileDelta(qqId = xizi, stance = Some("平时可以亲切接梗")))),
+        settings,
+        now.plusMinutes(2),
+        botSelfId = botId,
+        botName = "艾尔菲斯",
+      ),
+    )
+    val afterMaster = TestSupport.runZio(pool.getProfile(xizi)).get
+    afterMaster.stance shouldBe masterStance
+    afterMaster.stanceSource shouldBe SocialKinds.SourceMaster
+  }
 }

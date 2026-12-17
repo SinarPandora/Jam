@@ -418,7 +418,7 @@ class SocialMemoryPool(
     masterIds: Set[Long] = SocialNameGuard.defaultMasterIds(),
   ): Task[Unit] = {
     val safeRelations = delta.relations.filterNot(r =>
-      SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds),
+      SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds, r.source, botName),
     )
     for {
       _ <- ZIO.foreachDiscard(delta.profiles)(
@@ -438,7 +438,7 @@ class SocialMemoryPool(
   ): Task[Unit] =
     if (rawDelta.qqId <= 0) ZIO.unit
     else {
-      val d = SocialNameGuard.guardProfileDelta(rawDelta, botSelfId, masterIds)
+      val d = SocialNameGuard.guardProfileDelta(rawDelta, botSelfId, masterIds, botName)
       val isBotSelf = botSelfId > 0 && d.qqId == botSelfId
       val lockedBotName = Option(botName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       val (aliasesFromFacts, keptFacts) = SocialAliasFactRules.partitionFacts(d.facts)
@@ -789,7 +789,7 @@ class SocialMemoryPool(
     val source = SocialKinds.normalizeSource(draft.source)
     if (qqId <= 0 || content.isEmpty) ZIO.unit
     else if (draft.suppress) suppressByKeyword(qqId, content, settings.suppressTtlDays, now).unit
-    else if (SocialNameGuard.isUnsafeNamingFact(kind, content, qqId, masterIds, source)) ZIO.unit
+    else if (SocialNameGuard.isUnsafeNamingFact(kind, content, qqId, masterIds, source) || o.lartifa.jam.llm.memory.social.SocialBanterGuard.isBotCriticismFact(kind, content, source, "")) ZIO.unit
     else {
       for {
         needles <- listSuppressionsFor(qqId, now)

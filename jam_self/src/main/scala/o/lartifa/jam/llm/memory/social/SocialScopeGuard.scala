@@ -43,10 +43,11 @@ object SocialScopeGuard {
     val profiles = delta.profiles.map { p =>
       if (botSelfId > 0 && p.qqId == botSelfId)
         enforceBotSelf(p, key, botName, masterPresent, otherNamesLower)
-      else enforceProfile(p, key, presentSpeakers, masterIds)
+      else enforceProfile(p, key, presentSpeakers, masterIds, botName)
     }
     val relations = delta.relations.flatMap { r =>
-      if (SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds)) None
+      if (SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, botSelfId, masterIds, r.source, botName))
+        None
       else {
         val scoped = enforceRelation(r, key)
         val touchesBot = botSelfId > 0 && (r.userA == botSelfId || r.userB == botSelfId)
@@ -111,11 +112,13 @@ object SocialScopeGuard {
     sourceChat: String,
     presentSpeakers: Set[Long],
     masterIds: Set[Long] = Set.empty,
+    botName: String = "",
   ): SocialProfileDelta = {
     val safePreferred = SocialNameGuard.sanitizePreferredOption(d.preferredName, d.qqId, masterIds)
     val safeAliases = SocialNameGuard.filterSafeAliases(d.addAliases, d.qqId, masterIds)
     val safeFacts = d.facts.filterNot { f =>
-      SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, d.qqId, masterIds, f.source)
+      SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, d.qqId, masterIds, f.source) ||
+      SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, botName)
     }
     val droppedUnsafeName =
       d.preferredName.exists(_.trim.nonEmpty) && safePreferred.isEmpty ||

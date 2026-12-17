@@ -240,7 +240,8 @@ class SocialMemoryService(
             .orLogDefault("说话人有效事实读取失败", Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]])
           speakerFactsByQQ = rawSpeakerFactsByQQ.map { case (qq, facts) =>
             qq -> facts.filterNot(f =>
-              SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source),
+              SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source) ||
+                SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, name),
             )
           }
           prompt = SocialReflector.buildBatchPrompt(
