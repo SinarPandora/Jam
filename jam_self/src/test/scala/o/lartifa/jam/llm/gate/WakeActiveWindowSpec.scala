@@ -15,8 +15,8 @@ class WakeActiveWindowSpec extends AnyFlatSpec with Matchers {
     WakeActiveWindowLogic.decide(settings, Some(w), 61_000L) shouldBe WakeActiveWindowLogic.Expired
   }
 
-  it should "default to 20 minutes and treat 0 as disabled" in {
-    WakeActiveWindowLogic.DefaultWakeMs shouldBe 1_200_000L
+  it should "default to 10 minutes and treat 0 as disabled" in {
+    WakeActiveWindowLogic.DefaultWakeMs shouldBe 600_000L
     val off = settings.copy(wakeActiveWindowMs = 0L)
     WakeActiveWindowLogic.isEnabled(off) shouldBe false
     WakeActiveWindowLogic.decide(off, Some(WakeActiveWindowLogic.WakeWindow(1L)), 2L) shouldBe
