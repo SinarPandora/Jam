@@ -202,7 +202,7 @@ object SocialNameGuard {
       .toList
       .distinct
 
-  /** 相处口吻是否包含违禁称呼，或跟随本轮刚被拦下的玩笑称呼。 */
+  /** 相处口吻是否包含违禁称呼，或跟随本轮刚被拦下的玩笑称呼，或引导与机器人互损/抬杠。 */
   def isUnsafeStance(
     stance: String,
     qqId: Long = 0L,
@@ -212,6 +212,7 @@ object SocialNameGuard {
     val t = Option(stance).map(_.trim).getOrElse("")
     if (t.isEmpty) false
     else if (containsBlockedTerm(t, qqId, masterIds)) true
+    else if (SocialBanterGuard.isBlockedAutoStance(t)) true
     else droppedUnsafeNameInSameTurn && StanceFollowHints.exists(t.contains)
   }
 
@@ -253,11 +254,14 @@ object SocialNameGuard {
     relation: String,
     botSelfId: Long,
     masterIds: Set[Long] = Set.empty,
+    source: String = SocialKinds.SourceAuto,
+    botName: String = "",
   ): Boolean = {
     if (botSelfId <= 0L || (userA != botSelfId && userB != botSelfId)) false
     else {
       val other = if (userA == botSelfId) userB else userA
-      containsBlockedTerm(relation, other, masterIds)
+      containsBlockedTerm(relation, other, masterIds) ||
+      SocialBanterGuard.isUnsafeBotRelation(userA, userB, relation, botSelfId, source, botName)
     }
   }
 
@@ -279,11 +283,12 @@ object SocialNameGuard {
     }
   }
 
-  /** 给写库池兜底：即使绕过 SocialScopeGuard 直接调 pool，也绝不把违禁称呼/指令写入档案。 */
+  /** 给写库池兜底：即使绕过 SocialScopeGuard 直接调 pool，也绝不把违禁称呼/指令或吐槽-bot 印象/互损口吻写入档案。 */
   def guardProfileDelta(
     d: SocialProfileDelta,
     botSelfId: Long = 0L,
     masterIds: Set[Long] = defaultMasterIds(),
+    botName: String = "",
   ): SocialProfileDelta = {
     val isBotSelf = botSelfId > 0L && d.qqId == botSelfId
     val safePreferred =
@@ -297,7 +302,10 @@ object SocialNameGuard {
     val safeAliases =
       if (isBotSelf) filterSafeAliases(d.addAliases, d.qqId, Set.empty)
       else filterSafeAliases(d.addAliases, d.qqId, masterIds)
-    val safeFacts = d.facts.filterNot(f => isUnsafeNamingFact(f.kind, f.content, d.qqId, masterIds, f.source))
+    val safeFacts = d.facts.filterNot { f =>
+      isUnsafeNamingFact(f.kind, f.content, d.qqId, masterIds, f.source) ||
+      SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, botName)
+    }
     val safeStance = d.stance.filterNot(isUnsafeStance(_, d.qqId, masterIds, droppedName))
     d.copy(
       preferredName = safePreferred,

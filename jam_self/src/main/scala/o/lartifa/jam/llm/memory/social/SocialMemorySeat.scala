@@ -215,7 +215,10 @@ private[social] trait SocialMemorySeat {
               .getOrElse(Nil)
           else Nil
         cleanFactsByQQ = allFacts.map { case (qq, list) =>
-          qq -> list.filterNot(f => SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source))
+          qq -> list.filterNot(f =>
+            SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source) ||
+              SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, botName()),
+          )
         }
         seat = SocialSeatContext(
           speaker = speakerProfile.map { p =>
@@ -223,7 +226,8 @@ private[social] trait SocialMemorySeat {
             SocialPersonSeat(
               profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
               facts = facts.getOrElse(p.qqId, Nil).filterNot(f =>
-                SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, masters, f.source),
+                SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, masters, f.source) ||
+                  SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, botName()),
               ),
               isCurrentSpeaker = true,
               highlightedAliases = resolved.matchedAliasesByQQ
@@ -240,7 +244,8 @@ private[social] trait SocialMemorySeat {
               SocialPersonSeat(
                 profile = p.copy(aliases = SocialAliasCodec.filterNotSuppressed(p.aliases, blocked)),
                 facts = facts.getOrElse(id, Nil).filterNot(f =>
-                  SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, id, masters, f.source),
+                  SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, id, masters, f.source) ||
+                    SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source, botName()),
                 ),
                 isCurrentSpeaker = false,
                 highlightedAliases = resolved.matchedAliasesByQQ
@@ -252,13 +257,13 @@ private[social] trait SocialMemorySeat {
               )
             }
           },
-          relations = relations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters)),
+          relations = relations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters, r.source, botName())),
           topicFallback = fallback,
           pendingMentions = pendingMentions.filterNot(p => SocialNameGuard.isBlockedAddressName(p.name, 0L, masters)),
           extraNamesByQQ = nameMap,
           selfFacts = if (selfId > 0) cleanFactsByQQ.getOrElse(selfId, Nil) else Nil,
           selfAliases = scrubbedSelfAliases,
-          selfRelations = selfRelations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters)),
+          selfRelations = selfRelations.filterNot(r => SocialNameGuard.isUnsafeBotRelation(r.userA, r.userB, r.relation, selfId, masters, r.source, botName())),
           rosterHint = rosterHint,
           praiseMode = praiseMode,
           masterIds = masters,

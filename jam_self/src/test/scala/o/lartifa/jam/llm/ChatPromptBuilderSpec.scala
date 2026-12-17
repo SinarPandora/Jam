@@ -181,6 +181,11 @@ class ChatPromptBuilderSpec extends AnyFlatSpec with Matchers {
     ChatPromptBuilder.DefaultRules should include("动作对准引起这件事的人或对方指明的对象")
   }
 
+  it should "route bot logic/reply complaints to soothing instead of banter" in {
+    ChatPromptBuilder.DefaultRules should include("群友吐槽你的逻辑、记忆、回复或功能（哪怕带着玩笑口吻）时，先接情绪、小声认或顺台阶下，不顶嘴不辩解")
+    ChatPromptBuilder.DefaultRules should include("吐槽第三人、游戏或日常时才陪着吐槽")
+  }
+
   "ChatFallbackService.senderNameResolver" should "prefer preferred_name over history sender_name" in {
     val xizi = 814664044L
     val history = Seq(record(1, xizi, "嗨", senderName = "神父今天填坑了吗"))

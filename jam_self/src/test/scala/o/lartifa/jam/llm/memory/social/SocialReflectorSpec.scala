@@ -18,7 +18,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
         |      "add_aliases": ["葱葱"],
         |      "familiarity_delta": 99,
         |      "affinity_delta": -40,
-        |      "stance": "常互损的老熟人",
+        |      "stance": "爱开玩笑但好相处的老熟人",
         |      "facts":[{"kind":"preference","content":"喜欢猫"}]
         |    }
         |  ],
@@ -32,7 +32,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     p.addAliases shouldBe List("葱葱")
     p.familiarityDelta shouldBe 8
     p.affinityDelta shouldBe -10
-    p.stance shouldBe Some("常互损的老熟人")
+    p.stance shouldBe Some("爱开玩笑但好相处的老熟人")
     p.facts.map(_.content) shouldBe List("喜欢猫")
     delta.relations should have size 1
     delta.relations.head.relation shouldBe "常一起聊游戏"
@@ -121,6 +121,77 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     SocialReflector.DefaultSystem should include("必须保留具体名字")
     SocialReflector.DefaultSystem should include("mushroom")
     SocialReflector.DefaultSystem should include("禁止抽干成")
+  }
+
+  it should "去掉互损/玩笑口吻赌博措辞，并明确按对象分流硬规则" in {
+    SocialReflector.DefaultSystem should not include "互损还是真凶"
+    SocialReflector.DefaultSystem should not include "玩笑口吻）不要扣好感"
+    SocialReflector.DefaultSystem should include("区分吐槽对象，不赌语气是否玩笑")
+    SocialReflector.DefaultSystem should include("对第三人、游戏、工作或日常的吐槽")
+
+    val now = java.time.LocalDateTime.of(2026, 12, 17, 17, 20)
+    val card = o.lartifa.jam.database.SocialProfileRecord(
+      qqId = 814664044L,
+      preferredName = "习子",
+      stance = "熟人；先接情绪不顶嘴",
+      stanceSource = SocialKinds.SourceMaster,
+      lastSeenAt = now,
+      updatedAt = now,
+    )
+    val batch = List(
+      IncomingLine(1L, 814664044L, "习子", "哈哈艾尔菲斯你这破逻辑又抽风了吧，夸的点好奇怪", 1L),
+    )
+    val prompt = SocialReflector.buildBatchPrompt(batch, Seq(card), botSelfId = 1615171198L)
+    prompt.user should not include "互损还是真凶"
+    prompt.user should include("熟人；先接情绪不顶嘴")
+  }
+
+  "SocialReflector.parseDelta" should "拦截互损/抬杠/接吐槽类 auto stance 与吐槽机器人印象，不误杀第三人吐槽与 merit" in {
+    val samples = List(
+      "老熟人互损玩梗，照旧接他的吐槽",
+      "爱抬杠拌嘴",
+      "喜欢有来有回回嘴",
+      "照旧接吐槽",
+    )
+    samples.foreach { badStance =>
+      val raw =
+        s"""{"profiles":[{"qq_id":814664044,"stance":"$badStance"}],"relations":[]}"""
+      val parsed = SocialReflector.parseDelta(raw, settings, allowedQQIds = Set(814664044L)).get
+      withClue(s"expected filtered stance: [$badStance]") {
+        parsed.profiles.head.stance shouldBe None
+      }
+    }
+
+    val mixedRaw =
+      """{
+        |  "profiles":[
+        |    {
+        |      "qq_id": 814664044,
+        |      "stance": "平时可以亲切接梗",
+        |      "facts": [
+        |        {"kind":"impression","content":"经常吐槽机器人逻辑奇怪"},
+        |        {"kind":"impression","content":"爱挑刺bot回复"},
+        |        {"kind":"impression","content":"爱吐槽库洛策划"},
+        |        {"kind":"impression","content":"经常吐槽工作加班多"},
+        |        {"kind":"preference","content":"喜欢喝冰美式"},
+        |        {"kind":"merit","content":"帮群友写了部署脚本"}
+        |      ]
+        |    }
+        |  ],
+        |  "relations":[
+        |    {"user_a":814664044,"user_b":101,"relation":"常一起吐槽游戏策划"},
+        |    {"user_a":814664044,"user_b":102,"relation":"爱互损的好友"}
+        |  ]
+        |}""".stripMargin
+    val mixed = SocialReflector.parseDelta(mixedRaw, settings, allowedQQIds = Set(814664044L, 101L, 102L)).get
+    mixed.profiles.head.stance shouldBe Some("平时可以亲切接梗")
+    mixed.profiles.head.facts.map(_.content) shouldBe List(
+      "爱吐槽库洛策划",
+      "经常吐槽工作加班多",
+      "喜欢喝冰美式",
+      "帮群友写了部署脚本",
+    )
+    mixed.relations.map(_.relation) shouldBe List("常一起吐槽游戏策划", "爱互损的好友")
   }
 
   "SocialReflector.buildFastPrompt" should "include known preferredName and aliases when profile is provided" in {

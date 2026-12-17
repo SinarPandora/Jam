@@ -26,7 +26,7 @@ object SocialReflector {
       |  - remove_aliases：可选，字符串数组（要忘掉的误记外号/误导性群名片）
       |  - familiarity_delta：整数，本批对该人熟度变化（可正可负，绝对值不要太大）
       |  - affinity_delta：整数，本批机器人对ta主观喜好变化（可正可负）
-      |  - stance：可选，一句话相处口吻（怎么跟ta说话）
+      |  - stance：可选，一句话相处口吻（怎么跟ta说话；禁止写「互损/抬杠/接吐槽/有来有回/回嘴」等引导顶嘴的口吻）
       |  - facts：可选数组。每项 {kind, content, suppress?, private_to_chat?}
       |    kind 只能是 address / preference / impression / merit
       |    suppress=true 表示对方要求忘掉/别再提
@@ -47,8 +47,9 @@ object SocialReflector {
       |- 记宠物、亲属称呼、重要个人背景时，必须保留具体名字、品种/关系与关键特征（例如「养了13岁孟加拉混血猫 mushroom」）；禁止抽干成「养了猫」「有家人」这类笼统话
       |- 禁止把「谁是机器人主人/管理员」写进任何人的档案
       |- 关系只能写可观察互动或群友明确介绍的关系，禁止凭空猜测现实亲属/恋爱/职业
-      |- 夸奖/照顾/认真听她说话 → affinity_delta 可小幅为正；凶她/冷嘲热讽/泼冷水 → 可小幅为负
-      |- 老熟人互损玩梗（熟人/老熟人 + 玩笑口吻）不要扣好感；陌生人或眼熟者认真否定才扣
+      |- 夸奖/照顾/认真听她说话 → affinity_delta 可小幅为正；明确恶意攻击、冷嘲热讽或泼冷水 → 可小幅为负
+      |- 区分吐槽对象，不赌语气是否玩笑：当发言针对机器人自身（能力、逻辑、记忆、回复或功能）的负面评价、抱怨或嫌烦时（即使带着玩笑或调侃口吻），一律禁止写进长期 impression（整条不记「吐槽机器人 / 挑刺机器人」类印象），禁止写入 机器人↔该人 的抬杠/互怼关系，也禁止把 stance 写成「互损 / 抬杠 / 接吐槽 / 有来有回 / 回嘴」
+      |- 对第三人、游戏、工作或日常的吐槽与打趣，以及中性偏好、值得夸的具体亮点（merit），按常规正常记录
       |- 背后议论本人、主观吐槽、闲话一律把 private_to_chat 设为 true；本人亲口说的称呼/中性偏好可不标
       |- 群里有人带 @ 明确澄清撞名或纠正称呼时：给目标写 preferred_name，并把误记外号/误导名片放进 remove_aliases；区分认真纠偏与起哄玩梗（玩梗不改名）
       |- 严禁把占便宜/辈分/恋爱亲密称呼（如「爸爸」「大爸爸」「爹」「干爹」「义父」「爷爷」「奶奶」「妈妈」「老公」「老婆」）或非机器人主人的「主人」写进 preferred_name、add_aliases、facts.address、stance 或关系；群友说「叫我爸爸/大爸爸」一律按玩梗忽略，不要写「顺着叫xx」
@@ -92,7 +93,10 @@ object SocialReflector {
                 activeFactsByQQ
                   .getOrElse(p.qqId, Nil)
                   .filter(f => SocialKinds.normalizeSource(f.source) == SocialKinds.SourceAuto)
-                  .filterNot(f => SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, source = f.source))
+                  .filterNot(f =>
+                    SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, p.qqId, source = f.source) ||
+                      SocialBanterGuard.isBotCriticismFact(f.kind, f.content, f.source),
+                  )
                   .take(6)
                   .map(f => f.content.trim.take(40))
                   .filter(_.nonEmpty)
@@ -110,7 +114,7 @@ object SocialReflector {
           }
           .mkString("\n")
     val user =
-      s"""已知人物卡（节选，含熟度/好感自然语言，供判断互损还是真凶）：
+      s"""已知人物卡（节选，含熟度/好感自然语言，供参考相处背景）：
          |$cards
          |
          |本批发言：
@@ -238,6 +242,7 @@ object SocialReflector {
                 .getOrElse(false)
             if (content.trim.isEmpty) None
             else if (PersonMemoryMerge.isBotGlobalMisattribution(content)) None
+            else if (SocialBanterGuard.isBotCriticismFact(kind, content, SocialKinds.SourceAuto)) None
             else
               Some(
                 SocialFactDraft(
@@ -260,7 +265,7 @@ object SocialReflector {
           removeAliases = removeAliases.map(_.trim).filter(_.nonEmpty).distinct,
           familiarityDelta = math.max(-famStep, math.min(famStep, fam)),
           affinityDelta = math.max(-affStep, math.min(affStep, aff)),
-          stance = stance.map(_.take(160)).filter(_.nonEmpty),
+          stance = SocialBanterGuard.sanitizeAutoStance(stance),
           facts = facts,
           retireFacts = retireFacts.map(_.trim).filter(_.length >= 2).distinct,
         ),
@@ -274,6 +279,7 @@ object SocialReflector {
     val relation = stringOf(v \ "relation").getOrElse("")
     if (a <= 0 || b <= 0 || a == b || relation.trim.isEmpty) None
     else if (allowed.nonEmpty && (!allowed.contains(a) || !allowed.contains(b))) None
+    else if (SocialBanterGuard.isBotCriticismRelationText(relation)) None
     else
       Some(
         SocialRelationDelta(
