@@ -17,7 +17,8 @@ class WakeUp(name: String) extends JamCronTask(name) {
     ZIO.attempt {
       MasterUtil.notifyMaster(JamConfig.config.forMaster.goodMorning)
       wakeUp()
-    } *> ZIO.logInfo(s"${JamConfig.config.name}已苏醒")
+    } *> ZIO.logInfo(s"${JamConfig.config.name}已苏醒") *>
+      o.lartifa.jam.llm.CatchUpTicker.catchUpAfterWake().forkDaemon.unit
 }
 
 object WakeUp {

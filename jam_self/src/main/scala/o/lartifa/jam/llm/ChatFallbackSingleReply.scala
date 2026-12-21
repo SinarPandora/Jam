@@ -155,7 +155,7 @@ private[llm] trait ChatFallbackSingleReply { this: ChatFallbackBase
     for {
       currentText <- expandReplies(event, rawCurrent)
       engine = memoryEngine()
-      ctxSize = engine.dialogueContextSize
+      ctxSize = Option(catchUpContextOverride.remove(chat.serialize)).map(_.intValue).getOrElse(engine.dialogueContextSize)
       // 多取一些，滤掉占位脏行与合并连发气泡后仍尽量凑满引擎窗长
       history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).orLogDefault("单线回复读取近期消息失败", Seq.empty)
       dropIds = excludeIds + event.messageId

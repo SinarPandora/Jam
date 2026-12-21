@@ -69,4 +69,6 @@ private[llm] trait ChatFallbackBase {
   protected def sxdlFirstAt: java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]
   protected def coordinator: ReplyCoordinator
   protected def decisionModule: ReplyDecisionModule
+  protected def catchUpAway: CatchUpAwayTracker
+  protected def catchUpContextOverride: java.util.concurrent.ConcurrentHashMap[String, Integer]
 }
