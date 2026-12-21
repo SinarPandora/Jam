@@ -68,4 +68,16 @@ class TopicShiftSilenceSpec extends AnyFlatSpec with Matchers {
     TestSupport.runZio(tracker.breakSilence(chatKey))
     TestSupport.runZio(tracker.check(chatKey, settings, nowMs = 11_500L)) shouldBe Engage
   }
+
+  it should "return the removed window from breakSilenceGet only when active" in {
+    val tracker = TestSupport.runZio(TopicShiftSilence.make)
+    val chatKey = "group_9702"
+    TestSupport.runZio(tracker.breakSilenceGet(chatKey)) shouldBe None
+    TestSupport.runZio(tracker.arm(chatKey, "新话题", nowMs = 1_000L))
+    TestSupport.runZio(tracker.noteHumanMessage(chatKey))
+    val removed = TestSupport.runZio(tracker.breakSilenceGet(chatKey))
+    removed.map(_.topicTitle) shouldBe Some("新话题")
+    removed.map(_.seenHumanMessages) shouldBe Some(1)
+    TestSupport.runZio(tracker.breakSilenceGet(chatKey)) shouldBe None
+  }
 }

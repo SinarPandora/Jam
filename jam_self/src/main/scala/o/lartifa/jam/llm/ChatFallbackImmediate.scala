@@ -94,7 +94,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
             .runWithRelease(chatKey, Some(token)) { handoff =>
               scheduleSend(chat, 0L, Some(handoff)) {
                 if (!coordinator.stillCurrent(chatKey, Some(token)))
-                  ZIO.logDebug("已有更新的回复，丢掉忙碌短回应")
+                  ZIO.logInfo(s"已有更新的回复，取消发送忙碌短回应：群=$chatKey")
                 else
                   ZIO
                     .attempt(event.respond(text))
@@ -111,7 +111,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
                       }
                       .unit *>
                     replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
-                    ZIO.logDebug(s"忙碌短回应已发出：${text.take(20)}")
+                    ZIO.logInfo(s"忙碌短回应已发出：群=$chatKey，回复=${text.take(20)}")
               }
             }
             .catchAllCause { cause =>
@@ -139,7 +139,7 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
             .runWithRelease(chatKey, Some(token)) { handoff =>
               scheduleSend(chat, 0L, Some(handoff)) {
                 if (!coordinator.stillCurrent(chatKey, Some(token)))
-                  ZIO.logDebug("已有更新的回复，丢掉闭嘴短回应")
+                  ZIO.logInfo(s"已有更新的回复，取消发送闭嘴短回应：群=$chatKey")
                 else
                   ZIO
                     .attempt(event.respond(text))
@@ -158,7 +158,9 @@ private[llm] trait ChatFallbackImmediate { this: ChatFallbackBase
                     replyGate().recordSpoke(chat, System.currentTimeMillis(), event.senderId) *>
                     topicShiftSilence.breakSilence(chatKey) *>
                     ZIO.succeed(TopicStallTracker.shared.noteBotReply(chatKey, text)) *>
-                    ZIO.logDebug(s"叫名闭嘴已短回应并静音：${text.take(20)}")
+                    ZIO.logInfo(
+                      s"闭嘴静音已开启并短回应：群=$chatKey，回复=${text.take(20)}，时长=${c.replyGate.nameShutMuteMs / 1000L}s",
+                    )
               }
             }
             .catchAllCause { cause =>

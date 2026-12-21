@@ -44,6 +44,7 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
     replyToken: Option[ReplyToken],
     handoff: Option[ReplySendHandoff],
     deepThink: Boolean,
+    isCatchUp: Boolean = false,
   ): Task[Unit] = {
     val chat = ChatInfo(event)
     val placeholder = "LLM闲聊兜底"
@@ -284,9 +285,13 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
         else 0L
       _ <-
         if (!coordinator.stillCurrent(chat.serialize, replyToken))
-          ZIO.logDebug("已有更新的回复，丢掉这轮多线回复")
+          if (isCatchUp)
+            ZIO.logInfo(s"离开补看结果（实际发出=0条，已有更新回复）：群=${chat.serialize}")
+          else ZIO.logDebug("已有更新的回复，丢掉这轮多线回复")
         else if (bubbles.isEmpty)
-          ZIO.logDebug("多线生成为空或命中复读，跳过发送")
+          if (isCatchUp)
+            ZIO.logInfo(s"离开补看结果（实际发出=0条，生成为空或命中复读）：群=${chat.serialize}")
+          else ZIO.logDebug("多线生成为空或命中复读，跳过发送")
         else
           scheduleSend(chat, firstDelay, handoff) {
             deliverMultiLineBubbles(
@@ -300,6 +305,7 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
               c = c,
               replyToken = replyToken,
               deepThink = deepThink,
+              isCatchUp = isCatchUp,
             )
           }
     } yield ()

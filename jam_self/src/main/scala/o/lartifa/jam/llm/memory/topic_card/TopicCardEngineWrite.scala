@@ -96,15 +96,21 @@ private[topic_card] trait TopicCardEngineWrite {
             val hadRecentActiveCard = open.exists { c =>
               t - c.lastActiveAt.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli <= 120_000L
             }
+            val gate = cfg().replyGate
             if (
               armTopicSilence &&
               !botInvolved &&
               messageCount >= 2 &&
               !hadRecentActiveCard &&
               chat.chatType == MessageType.GROUP &&
-              TopicShiftSilenceLogic.isEnabled(cfg().replyGate)
-            ) topicShiftSilence.arm(chat.serialize, title, t)
-            else ZIO.unit
+              TopicShiftSilenceLogic.isEnabled(gate)
+            ) {
+              val shownTopic = Option(title).map(_.trim).filter(_.nonEmpty).getOrElse("新话题")
+              topicShiftSilence.arm(chat.serialize, title, t) *>
+                ZIO.logInfo(
+                  s"换题静默已开启：群=${chat.serialize}，话题=$shownTopic，上限=${gate.topicShiftQuietMessages}条/${gate.topicShiftQuietMs / 1000L}s",
+                )
+            } else ZIO.unit
           }
         } yield ()
       case TopicCardAction.UpdateCard(id, title, summary, participants, messageCountDelta) =>
