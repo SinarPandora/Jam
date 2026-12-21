@@ -2,11 +2,14 @@ package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.testing.TestSupport
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+import o.lartifa.jam.database.ChatTopicCardRecord
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
+import o.lartifa.jam.llm.memory.net_sense.{NetSenseMemoryService, NetSenseSettings}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.topic_card.{
   DreamTopicPickService,
   IncomingLine,
+  TopicCardBuffer,
   TopicCardMemoryEngine,
   TopicCardSettings,
 }
@@ -19,11 +22,13 @@ import o.lartifa.jam.llm.{
   LLMChatConfig,
   LLMDreamService,
   OpenAiChatClient,
+  TopicStallTracker,
 }
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.{GroupMemberInfo, OutboundGateway}
 import o.lartifa.jam.pool.{
+  BotPreferencePool,
   ChatTopicCardPool,
   JamContext,
   SocialMemoryPool,
@@ -40,9 +45,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
-
-
-
 
   private def baseCfg(socialEnabled: Boolean): LLMChatConfig =
     LLMChatConfig(
@@ -80,8 +82,6 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
 
 
 
-
-
       autoDream = false,
       dreamContextSize = 12,
       burstMs = 0L,
@@ -96,7 +96,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
         batchIdleMs = 60_000L,
         social = SocialSettings(enabled = socialEnabled, maxPromptChars = 400),
         preference = PreferenceSettings(enabled = false),
-        netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
+        netSense = NetSenseSettings(enabled = false),
       ),
     )
 
@@ -251,7 +251,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
           .atZone(java.time.ZoneId.systemDefault()).toInstant.toEpochMilli,
       )
-      val netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+      val netSense = new NetSenseMemoryService(
         chatClient = noHttpClient,
         cfg = () => appCfg,
         nowMs = () => LocalDateTime.of(2026, 12, 3, 15, 0)
@@ -441,7 +441,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
     ) {
       override def runNightlyMaintenance(): Task[Unit] = ZIO.unit
     }
-    val spyNetSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+    val spyNetSense = new NetSenseMemoryService(
       chatClient = new OpenAiChatClient(() => cfg),
       cfg = () => cfg,
     ) {
@@ -482,7 +482,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
           ZIO.succeed(socialNoKey.incrementAndGet()).unit
       },
       preference = spyPreference,
-      netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+      netSense = new NetSenseMemoryService(
         chatClient = new OpenAiChatClient(() => cfgNoKey),
         cfg = () => cfgNoKey,
       ) {
@@ -582,7 +582,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
       val svc = new SocialMemoryService(
         pool = socialPool,
         topicPool = new ChatTopicCardPool(null) {
-          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[ChatTopicCardRecord]] =
             ZIO.succeed(Nil)
         },
         chatClient = stubClient,
@@ -785,14 +785,14 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
           st.close()
         } finally c.close()
         val pxa = TransactorZIO.fromDataSource(pds, SqlDialect.PostgreSQL)
-        val prefPool = new o.lartifa.jam.pool.BotPreferencePool(pxa)
+        val prefPool = new BotPreferencePool(pxa)
         val appCfg = baseCfg(socialEnabled = true).copy(
           topicCard = TopicCardSettings(
             batchSize = 2,
             batchIdleMs = 60_000L,
             social = SocialSettings(enabled = true),
             preference = PreferenceSettings(enabled = true),
-            netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
+            netSense = NetSenseSettings(enabled = false),
           ),
         )
         val stubChat = new OpenAiChatClient(() => appCfg) {
@@ -822,7 +822,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
             chat: ChatInfo,
             since: LocalDateTime,
             limit: Int,
-          ): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+          ): Task[Seq[ChatTopicCardRecord]] = ZIO.succeed(Nil)
           override def insertCard(
             chat: ChatInfo,
             title: String,
@@ -839,7 +839,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
         val engine = new TopicCardMemoryEngine(
           pool = tPool,
           chatClient = stubChat,
-          buffer = TestSupport.runZio(o.lartifa.jam.llm.memory.topic_card.TopicCardBuffer.make(new ChatDebouncer())),
+          buffer = TestSupport.runZio(TopicCardBuffer.make(new ChatDebouncer())),
           social = new SocialMemoryService(
             pool = socialPool,
             topicPool = tPool,
@@ -848,7 +848,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
             groupMembersLookup = _ => ZIO.succeed(Nil),
           ),
           preference = prefSvc,
-          netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+          netSense = new NetSenseMemoryService(
             chatClient = stubChat,
             cfg = () => appCfg,
           ),
@@ -899,7 +899,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
           override def listLatest(
             chat: ChatInfo,
             limit: Int,
-          ): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+          ): Task[Seq[ChatTopicCardRecord]] = ZIO.succeed(Nil)
         }
         val svc = new SocialMemoryService(
           pool = socialPool,
@@ -944,9 +944,9 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
     "inject stall judge hint exactly once without duplication" in {
       withSocialEngine { (engine, _, chat) =>
         val chatKey = chat.serialize
-        o.lartifa.jam.llm.TopicStallTracker.shared.noteHuman(chatKey, "电脑太卡了")
-        o.lartifa.jam.llm.TopicStallTracker.shared.noteBotReply(chatKey, "你可以先清理下缓存")
-        o.lartifa.jam.llm.TopicStallTracker.shared.noteHuman(chatKey, "不用了")
+        TopicStallTracker.shared.noteHuman(chatKey, "电脑太卡了")
+        TopicStallTracker.shared.noteBotReply(chatKey, "你可以先清理下缓存")
+        TopicStallTracker.shared.noteHuman(chatKey, "不用了")
         try {
           val capturedSilence = new CopyOnWriteArrayList[String]()
           val cfg = baseCfg(socialEnabled = true).copy(burstMs = 0L)
@@ -984,7 +984,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
           occurrences shouldBe 1
         } finally {
           // 清理共享 tracker 状态，避免影响其他测试
-          o.lartifa.jam.llm.TopicStallTracker.shared.noteBotReply(chatKey, "好吧不折腾了")
+          TopicStallTracker.shared.noteBotReply(chatKey, "好吧不折腾了")
         }
       }
     }
@@ -1145,7 +1145,7 @@ class TopicCardSocialIntegrationSpec extends AnyFlatSpec with Matchers {
       val svc = new SocialMemoryService(
         pool = socialPool,
         topicPool = new ChatTopicCardPool(null) {
-          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+          override def listLatest(chat: ChatInfo, limit: Int): Task[Seq[ChatTopicCardRecord]] =
             ZIO.succeed(Nil)
         },
         chatClient = new OpenAiChatClient(() => cfg) {

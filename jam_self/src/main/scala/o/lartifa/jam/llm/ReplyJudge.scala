@@ -94,7 +94,7 @@ object ReplyJudge {
   }
 
   /** 历史里自己最近占比过高时给裁判的冷却提醒。 */
-  def burstLine(history: Seq[o.lartifa.jam.database.MessageRecord], selfId: Long): String = {
+  def burstLine(history: Seq[MessageRecord], selfId: Long): String = {
     if (selfId <= 0L) ""
     else {
       val botCount =

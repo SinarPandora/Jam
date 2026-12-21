@@ -5,9 +5,18 @@ import o.lartifa.jam.bionic.BehaviorInitializer
 import o.lartifa.jam.common.config.*
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.cool.qq.CoolQQLoader
-import o.lartifa.jam.cool.qq.command.MasterCommands
+import o.lartifa.jam.cool.qq.command.{MasterCommandShell, MasterCommands}
 import o.lartifa.jam.cool.qq.listener.{BanList, EvtMatchers, MsgMatchers, QMessageListener}
-import o.lartifa.jam.onebot.JamBot
+import o.lartifa.jam.llm.{
+  BotScheduleTicker,
+  LLMChatConfig,
+  LLMChatSessionGate,
+  LLMThinkGate,
+  LLMVisionGate,
+  LLMWebSearchGate,
+  PersonaFactsSync,
+}
+import o.lartifa.jam.onebot.{JamBot, OneBotInbound}
 import o.lartifa.jam.database.Memory
 import o.lartifa.jam.engine.SXDLParseEngine.{SSDLParseSuccessResult, STDLParseSuccessResult, SXDLParseFailResult, SXDLParseSuccessResult}
 import o.lartifa.jam.engine.stdl.ast.DTExpInterpreter.InterpreterResult
@@ -65,21 +74,21 @@ object JamLoader {
       _ <- initSXDL()
       _ <- BehaviorInitializer.init()
       _ <- BanList.loadBanList()
-      _ <- o.lartifa.jam.llm.LLMChatSessionGate.load()
-      _ <- o.lartifa.jam.llm.LLMWebSearchGate.load()
-      _ <- o.lartifa.jam.llm.LLMVisionGate.load()
-      _ <- o.lartifa.jam.llm.LLMThinkGate.load()
-      _ <- o.lartifa.jam.llm.PersonaFactsSync
-        .sync(o.lartifa.jam.llm.LLMChatConfig.config)
+      _ <- LLMChatSessionGate.load()
+      _ <- LLMWebSearchGate.load()
+      _ <- LLMVisionGate.load()
+      _ <- LLMThinkGate.load()
+      _ <- PersonaFactsSync
+        .sync(LLMChatConfig.config)
         .catchAll { err =>
           ZIO.logDebug(s"启动时同步详细设定失败：${err.getMessage}")
         }
     } yield {
       ScriptRunner.init()
-      o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
+      BotScheduleTicker.ensureStarted()
       runBootTasks()
-      o.lartifa.jam.onebot.OneBotInbound.resetMessageHandler()
-      o.lartifa.jam.cool.qq.command.MasterCommandShell.register(
+      OneBotInbound.resetMessageHandler()
+      MasterCommandShell.register(
         MasterCommands.commands,
         publicCommands = MasterCommands.publicCommands,
       )
@@ -106,7 +115,7 @@ object JamLoader {
         _ <- BehaviorInitializer.init()
         _ <- initSXDL()
       } yield {
-        o.lartifa.jam.llm.BotScheduleTicker.ensureStarted()
+        BotScheduleTicker.ensureStarted()
         runBootTasks()
         JamContext.initLock.getAndSet(false)
         MasterUtil.notifyAndLog("加载完毕！")

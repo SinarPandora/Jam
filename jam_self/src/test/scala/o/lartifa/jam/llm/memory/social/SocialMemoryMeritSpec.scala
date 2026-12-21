@@ -2,6 +2,7 @@ package o.lartifa.jam.llm.memory.social
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import o.lartifa.jam.database.{ChatTopicCardRecord, SocialProfileFactRecord, SocialProfileRecord}
+import o.lartifa.jam.llm.memory.topic_card.TopicCardSettings
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
@@ -203,7 +204,7 @@ class SocialMemoryMeritSpec extends AnyFlatSpec with Matchers {
         visionDetail = "low",
         autoDream = false,
         dreamContextSize = 12,
-        topicCard = o.lartifa.jam.llm.memory.topic_card.TopicCardSettings(social = settings),
+        topicCard = TopicCardSettings(social = settings),
       )
       val chatClient = new OpenAiChatClient(() => cfg) {
         override def complete(

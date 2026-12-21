@@ -5,7 +5,7 @@ import o.lartifa.jam.testing.TestSupport
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip}
+import o.lartifa.jam.llm.gate.{BusyHoursTestSupport, Engage, GateDecision, NameShutMute, ReplyGate, Skip, TopicShiftSilence}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
@@ -201,10 +201,10 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
     candidates: List[TopicLineGrouper.CandidateLine] = Nil,
     usesDefaultReplyJudge: Boolean = false,
     usesDefaultReplyLinesJudge: Boolean = false,
-    topicShiftSilence: o.lartifa.jam.llm.gate.TopicShiftSilence =
-      TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
-    nameShutMute: o.lartifa.jam.llm.gate.NameShutMute =
-      TestSupport.runZio(o.lartifa.jam.llm.gate.NameShutMute.make),
+    topicShiftSilence: TopicShiftSilence =
+      TestSupport.runZio(TopicShiftSilence.make),
+    nameShutMute: NameShutMute =
+      TestSupport.runZio(NameShutMute.make),
     effectiveFrequency: Int => Int = identity,
     nextPercent: () => Int = () => 0,
     nowMs: () => Long = () => System.currentTimeMillis(),
@@ -225,7 +225,7 @@ class ReplyDecisionModuleSpec extends AnyFlatSpec with Matchers {
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
       topicShiftSilence = topicShiftSilence,
       nameShutMute = nameShutMute,
-      busyHours = o.lartifa.jam.llm.gate.BusyHoursTestSupport.unsetRuntime,
+      busyHours = BusyHoursTestSupport.unsetRuntime,
       effectiveFrequency = effectiveFrequency,
       nextPercent = nextPercent,
       nowMs = nowMs,

@@ -1,5 +1,7 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.onebot.domain.PrivateMessage
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -272,7 +274,7 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
 
   it should "mark quote-bot messages as Direct and leave quote-other or free questions as None" in {
     val cfg = stubCfg(immediateOnAt = true, immediateOnPrivate = false)
-    val botQuote = o.lartifa.jam.database.MessageRecord(
+    val botQuote = MessageRecord(
       id = 1L,
       message = "昨晚没睡好",
       messageId = 777L,
@@ -313,9 +315,9 @@ class ChatFallbackNameMentionSpec extends AnyFlatSpec with Matchers {
     ) shouldBe ChatFallbackService.ImmediateKind.None
   }
 
-  private def stubPrivate(text: String, selfId: Long): o.lartifa.jam.onebot.domain.PrivateMessage = {
+  private def stubPrivate(text: String, selfId: Long): PrivateMessage = {
     import o.lartifa.jam.common.util.GlobalConstant.MessageType
-    import o.lartifa.jam.onebot.domain.{PrivateMessage, SenderInfo}
+    import o.lartifa.jam.onebot.domain.SenderInfo
     import o.lartifa.jam.onebot.protocol.api.OutboundGateway
     val noop = new OutboundGateway {
       def sendPrivate(userId: Long, message: String, autoEscape: Boolean = false): Long = -1L

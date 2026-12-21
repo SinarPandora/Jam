@@ -5,6 +5,7 @@ import o.lartifa.jam.common.config.JamConfig.Biochronometer
 import o.lartifa.jam.common.exception.ParseFailException
 import o.lartifa.jam.common.util.MasterUtil
 import o.lartifa.jam.engine.proto.Parser
+import o.lartifa.jam.llm.LLMChatConfig
 import o.lartifa.jam.llm.memory.NoonMemorySettings
 import o.lartifa.jam.model.tasks.{ChangeRespFrequency, GoASleep}
 import o.lartifa.jam.pool.JamContext
@@ -127,7 +128,7 @@ object BiochronometerParser extends Parser {
     need(end >= 0 && end <= 23, "结束时间范围应为 0 - 23")
     need(end > start, "结束时间必须大于起始时间")
     ChangeRespFrequency(100).setUp(s"0 0 $start * * ? ")
-    val baseFreq = Try(o.lartifa.jam.llm.LLMChatConfig.config.replyFrequency).getOrElse(100)
+    val baseFreq = Try(LLMChatConfig.config.replyFrequency).getOrElse(100)
     ChangeRespFrequency(baseFreq).setUp(s"0 0 $end * * ? ")
     pair
   } recoverWith { err =>

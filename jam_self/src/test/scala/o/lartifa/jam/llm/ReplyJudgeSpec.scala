@@ -1,5 +1,6 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -125,7 +126,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
   "ReplyJudge.burstLine" should "warn when recent window already has 3+ collapsed bot turns" in {
     val now = java.time.LocalDateTime.now()
     def botRow(id: Long, secAgo: Long, msg: String) =
-      o.lartifa.jam.database.MessageRecord(
+      MessageRecord(
         id = id,
         message = msg,
         messageId = id,
@@ -217,7 +218,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
 
     val now = java.time.LocalDateTime.now()
     val hist = Seq(
-      o.lartifa.jam.database.MessageRecord(
+      MessageRecord(
         id = 2L,
         message = "或者直接屏蔽那个群",
         messageId = 202L,
@@ -228,7 +229,7 @@ class ReplyJudgeSpec extends AnyFlatSpec with Matchers {
         selfId = 9L,
         timestamp = now.minusSeconds(5),
       ),
-      o.lartifa.jam.database.MessageRecord(
+      MessageRecord(
         id = 1L,
         message = "我都没了还赖什么呀",
         messageId = 201L,

@@ -5,7 +5,16 @@ import o.lartifa.jam.testing.TestSupport
 import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
-import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate, Skip}
+import o.lartifa.jam.llm.gate.{
+  BusyHoursTestSupport,
+  Engage,
+  GateDecision,
+  GateSettings,
+  NameShutMute,
+  ReplyGate,
+  Skip,
+  TopicShiftSilence,
+}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
@@ -202,10 +211,10 @@ class ReplyDecisionGateWiringSpec extends AnyFlatSpec with Matchers {
     candidates: List[TopicLineGrouper.CandidateLine] = Nil,
     usesDefaultReplyJudge: Boolean = false,
     usesDefaultReplyLinesJudge: Boolean = false,
-    topicShiftSilence: o.lartifa.jam.llm.gate.TopicShiftSilence =
-      TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make),
-    nameShutMute: o.lartifa.jam.llm.gate.NameShutMute =
-      TestSupport.runZio(o.lartifa.jam.llm.gate.NameShutMute.make),
+    topicShiftSilence: TopicShiftSilence =
+      TestSupport.runZio(TopicShiftSilence.make),
+    nameShutMute: NameShutMute =
+      TestSupport.runZio(NameShutMute.make),
     effectiveFrequency: Int => Int = identity,
     nextPercent: () => Int = () => 0,
     nowMs: () => Long = () => System.currentTimeMillis(),
@@ -226,7 +235,7 @@ class ReplyDecisionGateWiringSpec extends AnyFlatSpec with Matchers {
       usesDefaultReplyLinesJudge = usesDefaultReplyLinesJudge,
       topicShiftSilence = topicShiftSilence,
       nameShutMute = nameShutMute,
-      busyHours = o.lartifa.jam.llm.gate.BusyHoursTestSupport.unsetRuntime,
+      busyHours = BusyHoursTestSupport.unsetRuntime,
       effectiveFrequency = effectiveFrequency,
       nextPercent = nextPercent,
       nowMs = nowMs,
@@ -234,13 +243,13 @@ class ReplyDecisionGateWiringSpec extends AnyFlatSpec with Matchers {
 
   "topicShiftSilence & replyFrequency" should "block normal/interjection without judging, release by time or count, and never block Direct" in {
     val memory = new RecordingMemory
-    val silence = TestSupport.runZio(o.lartifa.jam.llm.gate.TopicShiftSilence.make)
+    val silence = TestSupport.runZio(TopicShiftSilence.make)
     val clock = new AtomicLong(1_000L)
     val judgeCalls = new AtomicInteger(0)
     val cfg = baseConfig.copy(
       echoFollowEnabled = false,
       replyFrequency = 40,
-      replyGate = o.lartifa.jam.llm.gate.GateSettings(
+      replyGate = GateSettings(
         cooldownMs = 0L,
         maxRepliesPerMin = 10,
         topicShiftQuietMessages = 3,
@@ -329,11 +338,11 @@ class ReplyDecisionGateWiringSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "arm shut-mute on Direct+phrase, skip normal chat, break only on Direct, ignore NameOnly" in {
-    val mute = TestSupport.runZio(o.lartifa.jam.llm.gate.NameShutMute.make)
+    val mute = TestSupport.runZio(NameShutMute.make)
     val clock = new AtomicLong(1_000L)
     val judgeCalls = new AtomicInteger(0)
     val cfg = baseConfig.copy(
-      replyGate = o.lartifa.jam.llm.gate.GateSettings(
+      replyGate = GateSettings(
         cooldownMs = 0L,
         maxRepliesPerMin = 99,
         topicShiftQuietMessages = 0,

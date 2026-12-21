@@ -2,6 +2,7 @@ package o.lartifa.jam.llm
 
 import o.lartifa.jam.testing.TestSupport
 
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, ReplyGate}
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
@@ -107,7 +108,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
     val cfg = baseConfig
     val groupId = 9288L
     val now = java.time.LocalDateTime.now()
-    val botPrev = o.lartifa.jam.database.MessageRecord(
+    val botPrev = MessageRecord(
       id = 10L,
       message = "断两个月了那还能补上吗",
       messageId = 1679429553L,
@@ -186,7 +187,7 @@ class ChatFallbackTriggerJudgeSpec extends AnyFlatSpec with Matchers {
     val cfg = baseConfig
     val groupId = 9289L
     val now = java.time.LocalDateTime.now()
-    val botPrev = o.lartifa.jam.database.MessageRecord(
+    val botPrev = MessageRecord(
       id = 20L,
       message = "喵君喵君，达芬奇亲叫我来打你啦",
       messageId = 1681396377L,

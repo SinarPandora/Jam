@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.common.config.JamConfig
+import o.lartifa.jam.database.SocialProfileRecord
 
 import scala.util.matching.Regex
 
@@ -316,9 +317,9 @@ object SocialNameGuard {
   }
 
   def sanitizeProfileRecord(
-    p: o.lartifa.jam.database.SocialProfileRecord,
+    p: SocialProfileRecord,
     masterIds: Set[Long] = defaultMasterIds(),
-  ): o.lartifa.jam.database.SocialProfileRecord = {
+  ): SocialProfileRecord = {
     val safePref = sanitizeDisplayName(p.preferredName, p.qqId, masterIds).getOrElse("")
     val safeAliases = SocialAliasCodec.encode(filterSafeAliases(SocialAliasCodec.decode(p.aliases), p.qqId, masterIds))
     val safeStance =

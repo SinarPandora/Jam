@@ -1,6 +1,6 @@
 package o.lartifa.jam.pool
 
-import o.lartifa.jam.database.SocialProfileFactRecord
+import o.lartifa.jam.database.{SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.social.{SocialFactConsolidator, SocialKinds, SocialSettings}
 import zio.blocks.sql.zio.TransactorZIO
 import _root_.zio.{Task, ZIO}
@@ -18,7 +18,7 @@ private[pool] trait SocialMemoryColdOps {
 
   protected def listActiveFactsRaw(qqId: Long): Task[List[SocialProfileFactRecord]]
 
-  protected def listRecentProfilesForAliasMatch(limit: Int): Task[List[o.lartifa.jam.database.SocialProfileRecord]]
+  protected def listRecentProfilesForAliasMatch(limit: Int): Task[List[SocialProfileRecord]]
 
   /**
    * 闲置处理：impression 真删；preference / merit / address 的 hot 条目降入 cold（不删）。

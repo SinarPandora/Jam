@@ -2,6 +2,7 @@ package o.lartifa.jam.llm.gate
 
 import o.lartifa.jam.llm.ChatFallbackService.ImmediateKind
 import o.lartifa.jam.llm.ReplyDecision
+import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
 import zio.{Task, UIO, ZIO}
 
@@ -102,7 +103,7 @@ final class BusyHoursRuntime(
   wake: WakeActiveWindow,
 ) {
 
-  def loadMode(chat: o.lartifa.jam.model.ChatInfo, nowMs: Long): Task[ActivityCalendarLogic.CalendarMode] =
+  def loadMode(chat: ChatInfo, nowMs: Long): Task[ActivityCalendarLogic.CalendarMode] =
     calendar.modeFor(chat, nowMs)
 
   def isAwake(chatKey: String, settings: GateSettings, nowMs: Long): UIO[Boolean] =

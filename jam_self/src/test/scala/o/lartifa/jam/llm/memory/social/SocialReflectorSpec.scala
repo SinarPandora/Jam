@@ -1,5 +1,6 @@
 package o.lartifa.jam.llm.memory.social
 
+import o.lartifa.jam.database.{SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.topic_card.IncomingLine
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
@@ -92,13 +93,13 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     delta.profiles.head.facts.map(_.content) shouldBe List("找到新工作")
 
     val now = java.time.LocalDateTime.of(2026, 12, 5, 12, 0)
-    val rec = o.lartifa.jam.database.SocialProfileRecord(
+    val rec = SocialProfileRecord(
       qqId = 101L,
       preferredName = "花匠",
       lastSeenAt = now,
       updatedAt = now,
     )
-    val fact = o.lartifa.jam.database.SocialProfileFactRecord(
+    val fact = SocialProfileFactRecord(
       id = 1L,
       qqId = 101L,
       kind = SocialKinds.Impression,
@@ -130,7 +131,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
     SocialReflector.DefaultSystem should include("对第三人、游戏、工作或日常的吐槽")
 
     val now = java.time.LocalDateTime.of(2026, 12, 17, 17, 20)
-    val card = o.lartifa.jam.database.SocialProfileRecord(
+    val card = SocialProfileRecord(
       qqId = 814664044L,
       preferredName = "习子",
       stance = "熟人；先接情绪不顶嘴",
@@ -196,7 +197,7 @@ class SocialReflectorSpec extends AnyFlatSpec with Matchers {
 
   "SocialReflector.buildFastPrompt" should "include known preferredName and aliases when profile is provided" in {
     val now = java.time.LocalDateTime.of(2026, 12, 5, 12, 0)
-    val profile = o.lartifa.jam.database.SocialProfileRecord(
+    val profile = SocialProfileRecord(
       qqId = 101L,
       preferredName = "习子",
       aliases = SocialAliasCodec.encode(List("神父今天填坑了吗", "阿习")),

@@ -8,7 +8,7 @@ import o.lartifa.jam.database.{
 }
 import o.lartifa.jam.llm.memory.social.{
   SocialAliasCodec,
-  SocialAliasFactRules,
+  SocialAliasFactRules, SocialBanterGuard,
   SocialDelta,
   SocialFactConsolidator,
   SocialFactDraft,
@@ -789,7 +789,7 @@ class SocialMemoryPool(
     val source = SocialKinds.normalizeSource(draft.source)
     if (qqId <= 0 || content.isEmpty) ZIO.unit
     else if (draft.suppress) suppressByKeyword(qqId, content, settings.suppressTtlDays, now).unit
-    else if (SocialNameGuard.isUnsafeNamingFact(kind, content, qqId, masterIds, source) || o.lartifa.jam.llm.memory.social.SocialBanterGuard.isBotCriticismFact(kind, content, source, "")) ZIO.unit
+    else if (SocialNameGuard.isUnsafeNamingFact(kind, content, qqId, masterIds, source) || SocialBanterGuard.isBotCriticismFact(kind, content, source, "")) ZIO.unit
     else {
       for {
         needles <- listSuppressionsFor(qqId, now)

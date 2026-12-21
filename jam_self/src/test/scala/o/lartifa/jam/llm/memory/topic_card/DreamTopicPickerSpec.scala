@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.llm.memory.preference.PreferenceStance
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Bored, Curious, Dislike, Love}
 import o.lartifa.jam.model.ChatInfo
 import org.scalatest.flatspec.AnyFlatSpec
@@ -10,7 +11,7 @@ class DreamTopicPickerSpec extends AnyFlatSpec with Matchers {
 
   private def topic(
     id: Long,
-    stance: o.lartifa.jam.llm.memory.preference.PreferenceStance,
+    stance: PreferenceStance,
     score: Double,
     heat: Int,
     byKeyword: Boolean = false,

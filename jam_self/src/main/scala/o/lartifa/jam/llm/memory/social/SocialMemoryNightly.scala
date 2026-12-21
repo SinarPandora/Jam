@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.common.util.LoggedFallback.*
+import o.lartifa.jam.database.SocialProfileFactRecord
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.pool.SocialMemoryPool
 import _root_.zio.{Task, ZIO}
@@ -79,7 +80,7 @@ private[social] trait SocialMemoryNightly {
             SocialFactConsolidator.BucketPartition(Nil, Nil),
           )
 
-        val stepGlobal: Task[(Int, List[o.lartifa.jam.database.SocialProfileFactRecord])] =
+        val stepGlobal: Task[(Int, List[SocialProfileFactRecord])] =
           if (!SocialFactConsolidator.shouldConsolidateGlobal(globalPart.autoFacts, minFacts)) {
             ZIO.succeed((0, globalPart.masterFacts ++ globalPart.autoFacts))
           } else {

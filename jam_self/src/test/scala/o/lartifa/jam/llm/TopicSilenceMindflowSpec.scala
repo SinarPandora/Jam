@@ -3,10 +3,11 @@ package o.lartifa.jam.llm
 import o.lartifa.jam.testing.TestSupport
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.database.{MessageRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{Engage, GateDecision, GateSettings, ReplyGate, TopicShiftSilence}
+import o.lartifa.jam.llm.memory.net_sense.{NetSenseMemoryService, NetSenseSettings}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.social.{SocialMemoryService, SocialSettings}
 import o.lartifa.jam.llm.memory.topic_card.{TopicCardBuffer, TopicCardMemoryEngine, TopicCardSettings}
@@ -304,7 +305,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers {
       val tPool = new ChatTopicCardPool(xa)
       val prefPool = new BotPreferencePool(xa)
       val socialPool = new SocialMemoryPool(xa) {
-        override def getProfile(qqId: Long): Task[Option[o.lartifa.jam.database.SocialProfileRecord]] =
+        override def getProfile(qqId: Long): Task[Option[SocialProfileRecord]] =
           ZIO.succeed(None)
       }
       val silence = TestSupport.runZio(TopicShiftSilence.make)
@@ -317,7 +318,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers {
           batchIdleMs = 60_000L,
           social = SocialSettings(enabled = false),
           preference = PreferenceSettings(enabled = true),
-          netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
+          netSense = NetSenseSettings(enabled = false),
         ),
       )
       val reflectResponse = new java.util.concurrent.atomic.AtomicReference(
@@ -357,7 +358,7 @@ class TopicSilenceMindflowSpec extends AnyFlatSpec with Matchers {
           groupMembersLookup = _ => ZIO.succeed(Nil),
         ),
         preference = prefSvc,
-        netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+        netSense = new NetSenseMemoryService(
           chatClient = stubChat,
           cfg = () => appCfg,
         ),

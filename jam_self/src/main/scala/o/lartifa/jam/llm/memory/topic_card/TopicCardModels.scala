@@ -1,6 +1,7 @@
 package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.llm.memory.net_sense.NetSenseSettings
+import o.lartifa.jam.llm.memory.preference.PreferenceSettings
 import o.lartifa.jam.llm.memory.social.SocialSettings
 
 import java.time.LocalDateTime
@@ -41,8 +42,8 @@ final case class TopicCardSettings(
   recapMaxChars: Int = 450,
   drainTimeoutMs: Long = 4_000L,
   social: SocialSettings = SocialSettings(),
-  preference: o.lartifa.jam.llm.memory.preference.PreferenceSettings =
-    o.lartifa.jam.llm.memory.preference.PreferenceSettings(),
+  preference: PreferenceSettings =
+    PreferenceSettings(),
   netSense: NetSenseSettings = NetSenseSettings(),
 )
 
