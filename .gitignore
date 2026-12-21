@@ -61,6 +61,7 @@ bin/
 **/target/
 .bsp/
 tmp/
+image-cache/
 test-result
 server.pid
 *.eml

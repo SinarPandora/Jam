@@ -58,6 +58,7 @@ object JamLoader {
       _ <- ZIO.attempt {
         makeSureDirsExist()
         Memory.init(args.contains("--flyway_repair"))
+        o.lartifa.jam.llm.VisionImageCache.cleanup()
       }
       _ <- JamPluginLoader.initJamPluginSystems()
       _ <- ZIO.succeed(JamContext.cronTaskPool.getAndSet(CronTaskPool().autoRefreshTaskDefinition()))

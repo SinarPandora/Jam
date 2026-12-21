@@ -34,6 +34,7 @@ object ChatCurrentImages {
     isCurrent: Boolean = false,
     isQuoted: Boolean = false,
     isCurrentQuote: Boolean = false,
+    fileKey: Option[String] = None,
   )
 
   /** 一条待下载的图。fileSize 来自 CQ 的 file_size，没有就是 None；speaker 为空表示无归属。 */
@@ -53,6 +54,7 @@ object ChatCurrentImages {
     start: Int,
     end: Int,
     sticker: Boolean,
+    fileKey: Option[String] = None,
   )
 
   /**
@@ -136,25 +138,26 @@ object ChatCurrentImages {
     downloadMaxBytes: Int = DefaultDownloadMaxBytes,
     mozJpegPath: String = "",
     requireSpeaker: Boolean = true,
-  ): List[VisionImage] = {
-    if (maxCount <= 0 || slots.isEmpty) Nil
-    else {
-      val cjpeg = VisionMozJpeg.resolveCjpeg(mozJpegPath)
-      val seen = mutable.LinkedHashSet.empty[String]
-      slots.iterator
-        .filter(slot => !requireSpeaker || slot.speaker.trim.nonEmpty)
-        .filter(slot => acceptsDownloadSize(slot.fileSize, downloadMaxBytes))
-        .flatMap { slot =>
-          slot.url.map(_.trim).filter(u => u.nonEmpty && seen.add(u)).flatMap { url =>
-            ChatCurrentImagesDownload
-              .downloadAsVision(url, maxBytes, maxSide, downloadMaxBytes, cjpeg)
-              .map(_.copy(speaker = slot.speaker.trim, slotIndex = slot.index))
-          }
+  ): List[VisionImage] =
+    VisionImageCache.extractSlots(
+      slots,
+      maxBytes,
+      maxSide,
+      maxCount,
+      downloadMaxBytes,
+      mozJpegPath,
+      requireSpeaker,
+    )
+
+  /** 普通图的缓存钥匙、链接和体积；动画表情不出现。 */
+  private[llm] def normalPhotoRefs(message: String): List[(String, String, Option[Long])] =
+    tags(message).flatMap { tag =>
+      if (tag.sticker) None
+      else
+        tag.url.map { url =>
+          (VisionImageCache.cacheKey(tag.fileKey, url), url, tag.fileSize)
         }
-        .take(maxCount)
-        .toList
     }
-  }
 
   /** 多条消息里的图链，前面的优先，重复链接只留第一次 */
   private[llm] def orderedImageUrls(messages: Seq[String]): List[String] =
@@ -347,6 +350,7 @@ object ChatCurrentImages {
                 isCurrent = isCurrent,
                 isQuoted = isQuoted,
                 isCurrentQuote = isCurrentQuote,
+                fileKey = tag.fileKey,
               )
             }
             cursor = tag.end
@@ -420,6 +424,7 @@ object ChatCurrentImages {
             start,
             closed + 1,
             sticker = isStickerParams(params),
+            fileKey = pickFileKey(params),
           ),
         )
     }
@@ -442,6 +447,11 @@ object ChatCurrentImages {
 
   private def fileSizeOf(params: mutable.Map[String, String]): Option[Long] =
     params.get("file_size").map(_.trim).filter(_.nonEmpty).flatMap(_.toLongOption)
+
+  private def pickFileKey(params: mutable.Map[String, String]): Option[String] =
+    params.get("file").map(_.trim).filter { file =>
+      file.nonEmpty && !file.startsWith("http://") && !file.startsWith("https://")
+    }
 
   private def pickUrl(params: mutable.Map[String, String]): Option[String] =
     params.get("url").map(_.trim).filter(_.nonEmpty).orElse {

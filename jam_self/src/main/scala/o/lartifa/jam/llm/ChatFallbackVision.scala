@@ -171,7 +171,18 @@ object ChatFallbackVision {
       val currentSlots = slots.filter(_.isCurrent).toList
       val currentQuotedSlots = slots.filter(_.isCurrentQuote).toList
       if (replyScoped) {
-        currentSlots ++ currentQuotedSlots
+        val scoped = currentSlots ++ currentQuotedSlots
+        // 引用触发但当前句和引用里都没有普通图时，只补同一人最近 4 条里刚发的图
+        if (scoped.nonEmpty) scoped
+        else {
+          val slotsByMsgId =
+            slots.filter(s => !s.isCurrent && !s.isQuoted && s.messageId > 0L).groupBy(_.messageId)
+          historyNewestFirst
+            .take(4)
+            .filter(_.senderId == currentSenderId)
+            .flatMap(r => slotsByMsgId.getOrElse(r.messageId, Nil))
+            .toList
+        }
       } else {
         val slotsByMsgId =
           slots.filter(s => !s.isCurrent && !s.isQuoted && s.messageId > 0L).groupBy(_.messageId)

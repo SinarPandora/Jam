@@ -329,7 +329,8 @@ final class ReplyDecisionModule(
                             }
                         ReplyDecision.Multi(
                           approved = effectiveApproved,
-                          turnText = latestTurnText,
+                          // 开口和选图用展开后的原文；90 字摘要只留给上面的裁判
+                          turnText = legacyTurnText,
                           deepThink = deep,
                           anchorEvent = anchorEvent,
                         )
