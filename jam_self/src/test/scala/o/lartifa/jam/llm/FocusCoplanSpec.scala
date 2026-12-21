@@ -1,7 +1,9 @@
 package o.lartifa.jam.llm
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
+import o.lartifa.jam.database.MessageRecord
 import o.lartifa.jam.model.ChatInfo
+import o.lartifa.jam.testing.TestSupport
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -62,7 +64,7 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
 
   "FocusCoplan.gatherMemberContext" should "resolve preferred names and expand bot quotes and mentions" in {
     val now = java.time.LocalDateTime.of(2026, 12, 8, 17, 0)
-    val botPrev = o.lartifa.jam.database.MessageRecord(
+    val botPrev = MessageRecord(
       id = 1L,
       message = "别熬夜啦",
       messageId = 10L,
@@ -72,7 +74,7 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
       timestamp = now,
     )
     val groupRows = Seq(
-      o.lartifa.jam.database.MessageRecord(
+      MessageRecord(
         id = 2L,
         message = "[CQ:reply,id=10]马上睡了 [CQ:at,qq=22]",
         messageId = 11L,
@@ -83,7 +85,7 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
       ),
     )
     val privRows = Seq(
-      o.lartifa.jam.database.MessageRecord(
+      MessageRecord(
         id = 3L,
         message = "晚安",
         messageId = 12L,
@@ -93,7 +95,7 @@ class FocusCoplanSpec extends AnyFlatSpec with Matchers {
         timestamp = now.plusSeconds(20),
       ),
     )
-    val ctx = o.lartifa.jam.testing.TestSupport.runZio {
+    val ctx = TestSupport.runZio {
       FocusCoplan.gatherMemberContext(
         members = members,
         perChatLimit = 4,

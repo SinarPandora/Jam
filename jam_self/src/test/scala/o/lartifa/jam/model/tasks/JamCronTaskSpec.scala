@@ -1,5 +1,6 @@
 package o.lartifa.jam.model.tasks
 
+import o.lartifa.jam.common.exception.ExecutionException
 import o.lartifa.jam.pool.{CronTaskPool, JamContext}
 import org.junit.runner.RunWith
 import org.scalatest.BeforeAndAfterEach
@@ -43,7 +44,7 @@ class JamCronTaskSpec extends AnyFlatSpec with Matchers with BeforeAndAfterEach 
       override def run(): Task[Unit] = ZIO.unit
     }
     task.setUp("0 0 0 1 1 ?")
-    intercept[o.lartifa.jam.common.exception.ExecutionException] {
+    intercept[ExecutionException] {
       task.setUp("0 0 0 1 1 ?")
     }
     task.cancel()

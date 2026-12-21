@@ -1,6 +1,6 @@
 package o.lartifa.jam.llm.memory.topic_card
 
-import o.lartifa.jam.llm.ChatDebouncer
+import o.lartifa.jam.llm.{ChatCurrentImages, ChatDebouncer}
 import _root_.zio.{Ref, Task, UIO, ZIO}
 
 /**
@@ -91,7 +91,7 @@ object TopicCardBuffer {
     val src = Option(raw).getOrElse("")
     if (src.isEmpty) ""
     else {
-      val withImages = o.lartifa.jam.llm.ChatCurrentImages.redactCqImages(src)
+      val withImages = ChatCurrentImages.redactCqImages(src)
       val withFaces = FaceOrMface.replaceAllIn(withImages, "[表情]")
       val stripped = OtherCqStrip.replaceAllIn(withFaces, " ")
       stripped.replace('\n', ' ').replaceAll("\\s+", " ").trim

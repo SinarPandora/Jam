@@ -3,15 +3,16 @@ package o.lartifa.jam.llm.memory.topic_card
 import o.lartifa.jam.testing.TestSupport
 
 import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
-import o.lartifa.jam.database.ChatTopicCardHit
+import o.lartifa.jam.database.{ChatTopicCardHit, ChatTopicCardRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.MemoryPromptBits
+import o.lartifa.jam.llm.memory.net_sense.{NetSenseMemoryService, NetSenseSettings}
 import o.lartifa.jam.llm.memory.preference.{PreferenceMemoryService, PreferenceSettings}
 import o.lartifa.jam.llm.memory.social.{SocialMemoryService, SocialSettings}
 import o.lartifa.jam.llm.{ChatDebouncer, ChatPromptBuilder, LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient}
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.onebot.domain.{GroupMessage, SenderInfo}
+import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage, SenderInfo}
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
-import o.lartifa.jam.pool.ChatTopicCardPool
+import o.lartifa.jam.pool.{ChatTopicCardPool, SocialMemoryPool}
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import zio.blocks.sql.zio.TransactorZIO
@@ -37,7 +38,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
       batchIdleMs = batchIdleMs,
       social = SocialSettings(enabled = false),
       preference = PreferenceSettings(enabled = false),
-      netSense = o.lartifa.jam.llm.memory.net_sense.NetSenseSettings(enabled = false),
+      netSense = NetSenseSettings(enabled = false),
     )
 
   private def baseCfg(
@@ -145,7 +146,7 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
         cfg = () => appCfg,
         nowMs = () => clock.get(),
       )
-      val netSenseSvc = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(
+      val netSenseSvc = new NetSenseMemoryService(
         chatClient = stubChat,
         cfg = () => appCfg,
         nowMs = () => clock.get(),
@@ -457,11 +458,11 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
   it should "resolve preferredName from socialPool in observeIncoming when social is enabled" in {
     val now = LocalDateTime.of(2026, 12, 8, 17, 0)
     val captured = new AtomicReference[String]("")
-    val stubSocialPool = new o.lartifa.jam.pool.SocialMemoryPool(null) {
-      override def getProfile(qqId: Long): Task[Option[o.lartifa.jam.database.SocialProfileRecord]] =
+    val stubSocialPool = new SocialMemoryPool(null) {
+      override def getProfile(qqId: Long): Task[Option[SocialProfileRecord]] =
         ZIO.succeed(
           if (qqId == 42L)
-            Some(o.lartifa.jam.database.SocialProfileRecord(qqId = 42L, preferredName = "习子", lastSeenAt = now, updatedAt = now))
+            Some(SocialProfileRecord(qqId = 42L, preferredName = "习子", lastSeenAt = now, updatedAt = now))
           else None,
         )
     }
@@ -474,18 +475,18 @@ class TopicCardMemoryEngineSpec extends AnyFlatSpec with Matchers {
     val buffer = TestSupport.runZio(TopicCardBuffer.make(new ChatDebouncer()))
     val engine = new TopicCardMemoryEngine(
       pool = new ChatTopicCardPool(null) {
-        override def listRecentForMerge(chat: ChatInfo, since: LocalDateTime, limit: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] =
+        override def listRecentForMerge(chat: ChatInfo, since: LocalDateTime, limit: Int): Task[Seq[ChatTopicCardRecord]] =
           ZIO.succeed(Nil)
-        override def listLatest(c: ChatInfo, l: Int): Task[Seq[o.lartifa.jam.database.ChatTopicCardRecord]] = ZIO.succeed(Nil)
+        override def listLatest(c: ChatInfo, l: Int): Task[Seq[ChatTopicCardRecord]] = ZIO.succeed(Nil)
       },
       chatClient = stubClient,
       buffer = buffer,
       social = new SocialMemoryService(pool = stubSocialPool, chatClient = stubClient, cfg = () => cfg) {
-        override def touchIncoming(event: o.lartifa.jam.onebot.domain.ChatMessage): Task[Unit] = ZIO.unit
+        override def touchIncoming(event: ChatMessage): Task[Unit] = ZIO.unit
         override def observeBatch(chat: ChatInfo, lines: List[IncomingLine]): Task[Unit] = ZIO.unit
       },
       preference = new PreferenceMemoryService(chatClient = stubClient, cfg = () => cfg),
-      netSense = new o.lartifa.jam.llm.memory.net_sense.NetSenseMemoryService(chatClient = stubClient, cfg = () => cfg),
+      netSense = new NetSenseMemoryService(chatClient = stubClient, cfg = () => cfg),
       socialPool = stubSocialPool,
       cfg = () => cfg,
     )

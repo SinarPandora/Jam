@@ -2,6 +2,7 @@ package o.lartifa.jam.llm
 
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.ApprovedLine
 import o.lartifa.jam.llm.ReplyJudge.Verdict
+import o.lartifa.jam.onebot.domain.ChatMessage
 
 /**
  * 「说不说」判决结果（候选 B）。
@@ -46,7 +47,7 @@ object ReplyDecision {
     approved: List[ApprovedLine],
     turnText: String,
     deepThink: Boolean,
-    anchorEvent: o.lartifa.jam.onebot.domain.ChatMessage,
+    anchorEvent: ChatMessage,
   ) extends ReplyDecision
 
   /**

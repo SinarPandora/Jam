@@ -1,5 +1,6 @@
 package o.lartifa.jam.llm
 
+import o.lartifa.jam.onebot.cq.ReplyExpand
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -223,9 +224,9 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
 
   it should "attribute image kept on quote line after separateQuoteBody to quoted speaker as current quote" in {
     val img = "[CQ:image,file=a.jpg,sub_type=0,url=https://x/a.jpg]"
-    val expanded = o.lartifa.jam.onebot.cq.ReplyExpand.expandForChat(
+    val expanded = ReplyExpand.expandForChat(
       "[CQ:reply,id=9][CQ:at,qq=2104971390] mayaru 的学校厕所.jpg",
-      id => if (id == 9L) Some(o.lartifa.jam.onebot.cq.ReplyExpand.formatQuote("对", img)) else None,
+      id => if (id == 9L) Some(ReplyExpand.formatQuote("对", img)) else None,
       id => if (id == 2104971390L) Some("对") else None,
     )
     expanded shouldBe s"[引用]对：$img\n@对 mayaru 的学校厕所.jpg"

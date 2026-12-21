@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.common.config.{BotConfig, JamConfig}
-import o.lartifa.jam.database.SocialProfileRecord
+import o.lartifa.jam.database.{SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardBuffer}
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient}
 import o.lartifa.jam.model.ChatInfo
@@ -237,7 +237,7 @@ class SocialMemoryService(
             (knownIds ++ matchedMembers.map(_.userId) ++ Option(fixedBotId).filter(_ > 0)).toSet
           rawSpeakerFactsByQQ <- pool
             .listActiveFacts(speakerQQIds, chat)
-            .orLogDefault("说话人有效事实读取失败", Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]])
+            .orLogDefault("说话人有效事实读取失败", Map.empty[Long, List[SocialProfileFactRecord]])
           speakerFactsByQQ = rawSpeakerFactsByQQ.map { case (qq, facts) =>
             qq -> facts.filterNot(f =>
               SocialNameGuard.isUnsafeNamingFact(f.kind, f.content, qq, masters, f.source) ||

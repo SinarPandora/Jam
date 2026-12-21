@@ -1,6 +1,12 @@
 package o.lartifa.jam.llm.memory.social
 
-import o.lartifa.jam.database.{ChatTopicCardRecord, SocialProfileFactRecord, SocialRelationRecord}
+import o.lartifa.jam.database.{
+  ChatTopicCardRecord,
+  SocialPendingProfileRecord,
+  SocialProfileFactRecord,
+  SocialProfileRecord,
+  SocialRelationRecord,
+}
 
 /**
  * 把「小饭桌座位图」拼成静默背景文本；熟度/喜好翻成自然语言，不输出分值。
@@ -95,7 +101,7 @@ object SocialPromptFormatter {
 
   def formatPerson(
     qqId: Long,
-    profile: o.lartifa.jam.database.SocialProfileRecord,
+    profile: SocialProfileRecord,
     facts: List[SocialProfileFactRecord],
     highlightedAliases: List[String] = Nil,
     suppressedAliases: List[String] = Nil,
@@ -209,7 +215,7 @@ object SocialPromptFormatter {
   }
 
   private def formatPending(
-    p: o.lartifa.jam.database.SocialPendingProfileRecord,
+    p: SocialPendingProfileRecord,
     namesByQQ: Map[Long, String],
   ): String = {
     val factBits = SocialAliasCodec.decode(p.facts).take(2)

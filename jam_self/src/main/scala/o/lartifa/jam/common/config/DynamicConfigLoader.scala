@@ -3,6 +3,7 @@ package o.lartifa.jam.common.config
 
 import com.typesafe.config.{Config, ConfigFactory}
 import o.lartifa.jam.common.exception.ParseFailException
+import o.lartifa.jam.llm.LLMChatConfig
 
 import java.io.File
 
@@ -29,6 +30,6 @@ object DynamicConfigLoader extends Reloadable {
     this._configFile = Some(ConfigFactory.parseFile(configFile))
     JamConfig.reload()
     PluginConfig.reload()
-    o.lartifa.jam.llm.LLMChatConfig.reload()
+    LLMChatConfig.reload()
   }
 }

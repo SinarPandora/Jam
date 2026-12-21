@@ -1,7 +1,7 @@
 package o.lartifa.jam.llm.memory.social
 
 import o.lartifa.jam.common.util.LoggedFallback.*
-import o.lartifa.jam.database.MessageRecord
+import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord, SocialProfileFactRecord, SocialProfileRecord}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.onebot.protocol.api.GroupMemberInfo
@@ -83,7 +83,7 @@ private[social] trait SocialMemorySeat {
           else if (selfPraise || resolved.relatedIds.isEmpty) Set(resolved.speakerId) ++ resolved.relatedIds
           else resolved.relatedIds.toSet
         meritsByQQ =
-          if (!praiseMode) Map.empty[Long, List[o.lartifa.jam.database.SocialProfileFactRecord]]
+          if (!praiseMode) Map.empty[Long, List[SocialProfileFactRecord]]
           else
             allFacts.collect {
               case (qq, list) if praiseTargetIds.contains(qq) =>
@@ -297,10 +297,10 @@ private[social] trait SocialMemorySeat {
 
   protected def loadTopicFallback(
     chat: ChatInfo,
-    profile: Option[o.lartifa.jam.database.SocialProfileRecord],
+    profile: Option[SocialProfileRecord],
     speakerId: Long,
     limit: Int,
-  ): Task[List[o.lartifa.jam.database.ChatTopicCardRecord]] = {
+  ): Task[List[ChatTopicCardRecord]] = {
     val n = math.max(0, limit)
     if (n == 0) ZIO.succeed(Nil)
     else {

@@ -15,7 +15,7 @@ import o.lartifa.jam.llm.memory.social.{
   SocialSeatPrompt,
 }
 import o.lartifa.jam.llm.memory.{MemoryEngine, MemoryPromptBits}
-import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
+import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral, TopicStallTracker}
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
 import o.lartifa.jam.pool.{ChatTopicCardPool, JamContext, SocialMemoryPool}
@@ -180,7 +180,7 @@ final class TopicCardMemoryEngine(
             s"当前说话的人是$name（$tone）。"
           }
         }
-    val stall = Option(o.lartifa.jam.llm.TopicStallTracker.shared.judgeHint(chat.serialize))
+    val stall = Option(TopicStallTracker.shared.judgeHint(chat.serialize))
       .map(_.trim)
       .filter(_.nonEmpty)
     bEffect
