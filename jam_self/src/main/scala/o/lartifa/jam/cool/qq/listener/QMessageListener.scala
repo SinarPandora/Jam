@@ -85,6 +85,11 @@ object QMessageListener {
         // 记不住历史就不能正确回复。这里已经打过日志并通知主人，停进程是故意的，不要改成只记一条日志继续跑。
         sys.exit(1)
       }
+      // 入库成功后后台下载普通图；失败不影响收消息
+      o.lartifa.jam.llm.VisionImageCache.prefetchLater(
+        Option(eventMessage.message).getOrElse(""),
+        eventMessage.messageId,
+      )
       true
     }
 

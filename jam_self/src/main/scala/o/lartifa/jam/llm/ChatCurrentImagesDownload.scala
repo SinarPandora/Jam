@@ -13,13 +13,7 @@ import scala.util.{Failure, Try}
  */
 private[llm] object ChatCurrentImagesDownload {
 
-  def downloadAsVision(
-    url: String,
-    maxBytes: Int,
-    maxSide: Int,
-    downloadMaxBytes: Int,
-    cjpeg: Option[String],
-  ): Option[ChatCurrentImages.VisionImage] = {
+  def downloadBytes(url: String, downloadMaxBytes: Int): Option[Array[Byte]] = {
     val resp = Try(requests.get(url, readTimeout = 15000, connectTimeout = 8000)).recoverWith { err =>
       JamContext.runZIO(ZIO.logWarning(s"看图下载失败：$url — ${err.getMessage}"))
       Failure(err)
@@ -36,7 +30,38 @@ private[llm] object ChatCurrentImagesDownload {
       )
       return None
     }
-    val mime = detectMime(resp.contentType, bytes)
+    Some(bytes)
+  }
+
+  def bytesToVision(
+    bytes: Array[Byte],
+    label: String,
+    maxBytes: Int,
+    maxSide: Int,
+    cjpeg: Option[String],
+  ): Option[ChatCurrentImages.VisionImage] = {
+    if (bytes == null || bytes.isEmpty) return None
+    val mime = detectMime(None, bytes)
+    if (mime.isEmpty) {
+      JamContext.runZIO(ZIO.logDebug(s"看图跳过（格式不支持）：$label"))
+      return None
+    }
+    val img = Try(ImmutableImage.loader().fromBytes(bytes)).getOrElse {
+      JamContext.runZIO(ZIO.logDebug(s"看图跳过（无法解码）：$label"))
+      return None
+    }
+    visionFromImage(img, bytes, mime, label, maxBytes, maxSide, cjpeg)
+  }
+
+  def downloadAsVision(
+    url: String,
+    maxBytes: Int,
+    maxSide: Int,
+    downloadMaxBytes: Int,
+    cjpeg: Option[String],
+  ): Option[ChatCurrentImages.VisionImage] = {
+    val bytes = downloadBytes(url, downloadMaxBytes).getOrElse(return None)
+    val mime = detectMime(None, bytes)
     if (mime.isEmpty) {
       JamContext.runZIO(ZIO.logDebug(s"看图跳过（格式不支持）：$url"))
       return None
@@ -45,6 +70,18 @@ private[llm] object ChatCurrentImagesDownload {
       JamContext.runZIO(ZIO.logDebug(s"看图跳过（无法解码）：$url"))
       return None
     }
+    visionFromImage(img, bytes, mime, url, maxBytes, maxSide, cjpeg)
+  }
+
+  private def visionFromImage(
+    img: ImmutableImage,
+    bytes: Array[Byte],
+    mime: String,
+    label: String,
+    maxBytes: Int,
+    maxSide: Int,
+    cjpeg: Option[String],
+  ): Option[ChatCurrentImages.VisionImage] = {
     val side = math.max(img.width, img.height)
     val withinBytes = maxBytes <= 0 || bytes.length <= maxBytes
     val withinSide = maxSide <= 0 || side <= maxSide
@@ -55,7 +92,7 @@ private[llm] object ChatCurrentImagesDownload {
     val encoder = cjpeg.getOrElse {
       JamContext.runZIO(
         ZIO.logWarning(
-          s"看图需压缩但未找到 MozJPEG cjpeg（体积=${bytes.length}, 边长=$side），已跳过：$url",
+          s"看图需压缩但未找到 MozJPEG cjpeg（体积=${bytes.length}, 边长=$side），已跳过：$label",
         ),
       )
       return None
@@ -63,7 +100,7 @@ private[llm] object ChatCurrentImagesDownload {
     VisionMozJpeg.compressToBudget(img, maxBytes, maxSide, encoder) match {
       case None =>
         JamContext.runZIO(
-          ZIO.logDebug(s"看图跳过（MozJPEG 仍压不进预算 maxBytes=$maxBytes maxSide=$maxSide）：$url"),
+          ZIO.logDebug(s"看图跳过（MozJPEG 仍压不进预算 maxBytes=$maxBytes maxSide=$maxSide）：$label"),
         )
         None
       case Some(compressed) =>
@@ -73,7 +110,7 @@ private[llm] object ChatCurrentImagesDownload {
         }.getOrElse(side)
         JamContext.runZIO(
           ZIO.logDebug(
-            s"看图已压：${bytes.length}→${compressed.length} bytes，边长 $side→$outSide：$url",
+            s"看图已压：${bytes.length}→${compressed.length} bytes，边长 $side→$outSide：$label",
           ),
         )
         val b64 = Base64.getEncoder.encodeToString(compressed)

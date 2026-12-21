@@ -37,6 +37,7 @@ class GoASleep(name: String) extends JamCronTask(name) {
         }
       }.orLogDefault("缓存文件夹清理失败，某些文件可能被占用，清理任务将在下次睡眠后进行", ()) *>
       ZIO.logInfo("缓存文件夹清理完成...") *>
+      ZIO.attempt(o.lartifa.jam.llm.VisionImageCache.cleanup()).orLogDefault("看图缓存过期清理失败", ()) *>
       ZIO.foreachParDiscard(JamPluginLoader.loadedComponents.afterSleepTasks) { task =>
         ZIO.attempt(task.apply())
       } *>

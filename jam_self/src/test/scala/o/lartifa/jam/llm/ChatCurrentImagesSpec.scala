@@ -182,8 +182,19 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
         isCurrent = false,
         isQuoted = true,
         isCurrentQuote = true,
+        fileKey = Some("a.jpg"),
       ),
-      ChatCurrentImages.PhotoSlot(2, "葱葱", Some("https://x/c.jpg"), None, 88L, 2002L, isCurrent = true, isQuoted = false),
+      ChatCurrentImages.PhotoSlot(
+        2,
+        "葱葱",
+        Some("https://x/c.jpg"),
+        None,
+        88L,
+        2002L,
+        isCurrent = true,
+        isQuoted = false,
+        fileKey = Some("c.jpg"),
+      ),
     )
 
     val (_, histSlots) = ChatCurrentImages.redactExpandedAttributed(
@@ -205,6 +216,7 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
         isCurrent = false,
         isQuoted = true,
         isCurrentQuote = false,
+        fileKey = Some("h.jpg"),
       ),
     )
   }
@@ -249,6 +261,7 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
         isCurrent = false,
         isQuoted = true,
         isCurrentQuote = true,
+        fileKey = Some("a.jpg"),
       ),
     )
     ChatFallbackService.selectVisionSlots(
