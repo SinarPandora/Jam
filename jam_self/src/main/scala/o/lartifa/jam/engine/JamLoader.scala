@@ -9,6 +9,7 @@ import o.lartifa.jam.cool.qq.command.{MasterCommandShell, MasterCommands}
 import o.lartifa.jam.cool.qq.listener.{BanList, EvtMatchers, MsgMatchers, QMessageListener}
 import o.lartifa.jam.llm.{
   BotScheduleTicker,
+  CatchUpTicker,
   LLMChatConfig,
   LLMChatSessionGate,
   LLMThinkGate,
@@ -86,6 +87,7 @@ object JamLoader {
     } yield {
       ScriptRunner.init()
       BotScheduleTicker.ensureStarted()
+      CatchUpTicker.ensureStarted()
       runBootTasks()
       OneBotInbound.resetMessageHandler()
       MasterCommandShell.register(
@@ -116,6 +118,7 @@ object JamLoader {
         _ <- initSXDL()
       } yield {
         BotScheduleTicker.ensureStarted()
+        CatchUpTicker.ensureStarted()
         runBootTasks()
         JamContext.initLock.getAndSet(false)
         MasterUtil.notifyAndLog("加载完毕！")

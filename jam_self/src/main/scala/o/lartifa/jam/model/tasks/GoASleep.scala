@@ -57,6 +57,7 @@ object GoASleep {
    * 就寝
    */
   def goASleep(): Unit = {
+    o.lartifa.jam.llm.CatchUpTicker.markSleepStart()
     BotMode.switchToSleepMode()
   }
 }

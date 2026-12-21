@@ -75,6 +75,7 @@ class ChatFallbackService(
   protected val nextPercent: () => Int = () => java.util.concurrent.ThreadLocalRandom.current().nextInt(100),
   protected val preferredNamesLookup: Iterable[Long] => Task[Map[Long, String]] =
     ids => ChatFallbackService.preferredNamesByQQ(ids),
+  catchUpAwayTracker: CatchUpAwayTracker = CatchUpAwayTracker.shared,
 ) extends ChatFallbackBase
   with ChatFallbackOrchestration
   with ChatFallbackExpand
@@ -82,9 +83,13 @@ class ChatFallbackService(
   with ChatFallbackInterjection
   with ChatFallbackSingleReply
   with ChatFallbackMultiReply
-  with ChatFallbackDelivery {
+  with ChatFallbackDelivery
+  with ChatFallbackCatchUp {
   protected val bursts = new SenderBurst(debouncer)
   protected val interjectionWindow = new InterjectionWindow()
+  protected val catchUpAway: CatchUpAwayTracker = catchUpAwayTracker
+  protected val catchUpContextOverride =
+    new java.util.concurrent.ConcurrentHashMap[String, Integer]()
   protected val sxdlFirstAt = new java.util.concurrent.ConcurrentHashMap[String, java.lang.Long]()
   protected val coordinator: ReplyCoordinator = new ReplyCoordinator(
     debouncer,

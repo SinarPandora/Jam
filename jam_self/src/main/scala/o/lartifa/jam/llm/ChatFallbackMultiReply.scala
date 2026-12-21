@@ -51,7 +51,7 @@ private[llm] trait ChatFallbackMultiReply { this: ChatFallbackBase
     for {
       currentText <- expandReplies(event, turnText)
       engine = memoryEngine()
-      ctxSize = engine.dialogueContextSize
+      ctxSize = Option(catchUpContextOverride.remove(chat.serialize)).map(_.intValue).getOrElse(engine.dialogueContextSize)
       history <- recentHistory(event, math.min(200, ctxSize * 3 + 8)).orLogDefault("多线回复读取近期消息失败", Seq.empty)
       dropIds = excludeIds + event.messageId
       cleanHistory = ChatPromptBuilder.forPrompt(history.filterNot(record => dropIds.contains(record.messageId)))
