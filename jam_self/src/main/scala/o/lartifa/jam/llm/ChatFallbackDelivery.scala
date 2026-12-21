@@ -45,6 +45,7 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
     c: LLMChatConfig,
     replyToken: Option[ReplyToken],
     deepThink: Boolean,
+    isCatchUp: Boolean = false,
   ): Task[Unit] = {
     val primarySender = bubbles.lastOption.map(_.targetSenderId).filter(_ > 0L).getOrElse(event.senderId)
     def loop(
@@ -55,9 +56,14 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
       remaining match {
         case Nil =>
           val joined = sent.mkString("\n")
-          if (sent.isEmpty) ZIO.unit
+          val doneLog =
+            if (isCatchUp)
+              ZIO.logInfo(s"离开补看结果（实际发出=${sent.size}条）：群=${chat.serialize}")
+            else ZIO.unit
+          if (sent.isEmpty) doneLog
           else
-            ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
+            doneLog *>
+              ZIO.succeed(TopicStallTracker.shared.noteBotReply(chat.serialize, joined)) *>
               (if (deepThink) ZIO.succeed(ReplyThinkStats.recordSent(chat.serialize)) else ZIO.unit) *>
               replyGate().recordSpoke(chat, System.currentTimeMillis(), primarySender) *>
               topicShiftSilence.breakSilence(chat.serialize) *>
@@ -68,7 +74,9 @@ private[llm] trait ChatFallbackDelivery { this: ChatFallbackBase
                 }
         case head :: tail =>
           if (!coordinator.stillCurrent(chat.serialize, replyToken))
-            ZIO.logDebug("已有更新的回复，丢掉这句")
+            if (isCatchUp)
+              ZIO.logInfo(s"离开补看中断（已有更新回复，已发出=${sent.size}条）：群=${chat.serialize}")
+            else ZIO.logDebug("已有更新的回复，丢掉这句")
           else {
             val outbound =
               if (tail.isEmpty) emoji.map(e => s"${head.outboundText}\n$e").getOrElse(head.outboundText)

@@ -86,12 +86,19 @@ final class ReplyDecisionModule(
             .arm(chatKey, now)
             .as(ReplyDecision.ShutMuteAck(NameShutMuteLogic.ackText(gate)))
         } else {
-          checkNameShutMute(chat, c, now).flatMap {
+          checkNameShutMute(
+            chat,
+            c,
+            now,
+            scene = "立刻回",
+            logSkip = kind != ChatFallbackService.ImmediateKind.Direct,
+          ).flatMap {
             case GateSkip(reason) if kind != ChatFallbackService.ImmediateKind.Direct =>
               ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
-            case GateSkip(_) =>
+            case GateSkip(reason) =>
               // Direct 破叫名闭嘴窗后走正常立刻回
               nameShutMute.breakSilence(chatKey) *>
+                ZIO.logInfo(s"点名解除闭嘴静音：群=$chatKey，原因=$reason") *>
                 runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
             case Engage =>
               runImmediateJudged(event, chat, c, turnText, excludeIds, kind)
@@ -124,7 +131,14 @@ final class ReplyDecisionModule(
             ZIO.succeed(ReplyDecision.Skip("仅提名字，裁判判定不回"))
           case Some(effective) =>
             val deep = useDeepThink(effective, chatKey, immediate = true, c)
-            topicShiftSilence.breakSilence(chatKey).as(
+            topicShiftSilence.breakSilenceGet(chatKey).flatMap {
+              case Some(w) =>
+                val topic = Option(w.topicTitle).map(_.trim).filter(_.nonEmpty).getOrElse("新话题")
+                ZIO.logInfo(
+                  s"点名解除换题静默：群=$chatKey，话题=$topic，已旁听=${w.seenHumanMessages}条，方式=${immediateKindLabel(kind)}",
+                )
+              case None => ZIO.unit
+            }.as(
               ReplyDecision.Single(
                 action = effective,
                 deepThink = deep,
@@ -150,14 +164,14 @@ final class ReplyDecisionModule(
     skipGate: Boolean,
   ): Task[ReplyDecision] = {
     val now = nowMs()
-    applyBusyHoursPassive(event, chat, c, now).flatMap {
+    applyBusyHoursPassive(event, chat, c, now, scene = "普通").flatMap {
       case Some(blocked) => ZIO.succeed(blocked)
       case None =>
-    checkNameShutMute(chat, c, now).flatMap {
+    checkNameShutMute(chat, c, now, scene = "普通").flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
       case Engage =>
-        checkTopicSilence(event, chat, c, now).flatMap {
+        checkTopicSilence(event, chat, c, now, scene = "普通").flatMap {
           case GateSkip(reason) =>
             ZIO.succeed(ReplyDecision.Skip(s"LLM 闲聊门禁跳过：$reason"))
           case Engage =>
@@ -215,13 +229,13 @@ final class ReplyDecisionModule(
   ): Task[ReplyDecision.InterjectionResult] = {
     val excludeIds = Set(triggerEvent.messageId)
     val now = nowMs()
-    applyBusyHoursPassive(triggerEvent, chat, c, now).flatMap {
+    applyBusyHoursPassive(triggerEvent, chat, c, now, scene = "插话").flatMap {
       case Some(blocked) =>
         ZIO.succeed(
           ReplyDecision.InterjectionResult(decision = blocked, markHandledUpToMsgId = None),
         )
       case None =>
-    checkNameShutMute(chat, c, now).flatMap {
+    checkNameShutMute(chat, c, now, scene = "插话").flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(
           ReplyDecision.InterjectionResult(
@@ -230,7 +244,7 @@ final class ReplyDecisionModule(
           ),
         )
       case Engage =>
-        checkTopicSilence(triggerEvent, chat, c, now).flatMap {
+        checkTopicSilence(triggerEvent, chat, c, now, scene = "插话").flatMap {
       case GateSkip(reason) =>
         ZIO.succeed(
           ReplyDecision.InterjectionResult(
@@ -382,13 +396,13 @@ final class ReplyDecisionModule(
           )
         else {
           val now = nowMs()
-          applyBusyHoursPassive(event, chat, c, now).flatMap {
+          applyBusyHoursPassive(event, chat, c, now, scene = "冷场").flatMap {
             case Some(blocked) =>
               ZIO.succeed(
                 ReplyDecision.LullResult(decision = blocked, markLullSpoken = true),
               )
             case None =>
-              checkNameShutMute(chat, c, now).flatMap {
+              checkNameShutMute(chat, c, now, scene = "冷场").flatMap {
                 case GateSkip(reason) =>
                   ZIO.succeed(
                     ReplyDecision.LullResult(
@@ -397,7 +411,7 @@ final class ReplyDecisionModule(
                     ),
                   )
                 case Engage =>
-                  checkTopicSilence(event, chat, c, now).flatMap {
+                  checkTopicSilence(event, chat, c, now, scene = "冷场").flatMap {
                     case GateSkip(reason) =>
                       ZIO.succeed(
                         ReplyDecision.LullResult(

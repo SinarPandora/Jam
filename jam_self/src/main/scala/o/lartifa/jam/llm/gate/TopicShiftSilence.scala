@@ -71,7 +71,11 @@ final class TopicShiftSilence(ref: Ref[Map[String, TopicShiftSilenceLogic.Silenc
     }
 
   def breakSilence(chatKey: String): UIO[Unit] =
-    ref.update(_ - chatKey)
+    breakSilenceGet(chatKey).unit
+
+  /** 解除并返回原本存在的静默窗（若本就无窗则返回 None）。 */
+  def breakSilenceGet(chatKey: String): UIO[Option[TopicShiftSilenceLogic.SilenceWindow]] =
+    ref.modify(m => (m.get(chatKey), m - chatKey))
 
   def current(chatKey: String): UIO[Option[SilenceWindow]] =
     ref.get.map(_.get(chatKey))

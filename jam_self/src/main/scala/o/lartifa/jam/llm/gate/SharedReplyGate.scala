@@ -2,7 +2,7 @@ package o.lartifa.jam.llm.gate
 
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.ChatMessage
-import zio.Task
+import zio.{Task, ZIO}
 
 /**
  * 冷却与每分钟上限。是否接话由 ReplyJudge 决定，弱相关 / 神经元不再放行。
@@ -33,12 +33,18 @@ abstract class SharedReplyGate(
   def decide(event: ChatMessage, chat: ChatInfo, nowMs: Long): Task[GateDecision] = {
     val key = chat.serialize
     val cfg = settings()
-    state.get(key).map { slot =>
-      GateDecisionLogic.decide(
+    state.get(key).flatMap { slot =>
+      val decision = GateDecisionLogic.decide(
         settings = cfg,
         slot = GateDecisionLogic.SlotView(slot.lastSpokeMs, slot.spokeTimesMs, slot.humanSinceSpoke),
         nowMs = nowMs,
       )
+      decision match {
+        case Skip(reason) =>
+          ZIO.logInfo(s"发言门禁拦截：群=$key，原因=$reason").as(decision)
+        case Engage =>
+          ZIO.succeed(decision)
+      }
     }
   }
 }

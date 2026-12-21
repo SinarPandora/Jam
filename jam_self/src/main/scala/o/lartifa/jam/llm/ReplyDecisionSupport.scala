@@ -5,6 +5,7 @@ import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.llm.ReplyBudgetEnforcer.LineAction
 import o.lartifa.jam.llm.ReplyJudge.Verdict
 import o.lartifa.jam.llm.gate.{
+  ActivityCalendarLogic,
   BusyHoursGate,
   BusyHoursRuntime,
   Engage,
@@ -47,12 +48,30 @@ private[llm] trait ReplyDecisionSupport {
   protected def effectiveFrequency: Int => Int
   protected def nextPercent: () => Int
 
+  protected def immediateKindLabel(kind: ChatFallbackService.ImmediateKind): String =
+    kind match {
+      case ChatFallbackService.ImmediateKind.Direct   => "直接点名或引用"
+      case ChatFallbackService.ImmediateKind.NameOnly => "仅提名字"
+      case ChatFallbackService.ImmediateKind.None     => "普通"
+    }
+
+  private def isBusySlot(mode: ActivityCalendarLogic.CalendarMode, now: Long): Boolean =
+    ActivityCalendarLogic.isCalendarConfigured(mode) &&
+      ActivityCalendarLogic.periodAt(mode, now) == ActivityCalendarLogic.Period.Busy
+
   protected def checkNameShutMute(
     chat: ChatInfo,
     c: LLMChatConfig,
     now: Long,
+    scene: String = "被动",
+    logSkip: Boolean = true,
   ): Task[GateDecision] =
-    nameShutMute.check(chat.serialize, c.replyGate, now)
+    nameShutMute.check(chat.serialize, c.replyGate, now).flatMap {
+      case d @ GateSkip(reason) if logSkip =>
+        ZIO.logInfo(s"闭嘴静音拦截（$scene）：群=${chat.serialize}，原因=$reason").as(d)
+      case d =>
+        ZIO.succeed(d)
+    }
 
   /**
    * 群忙碌立刻回门禁：忙短回 / Skip / Pass（Direct 时可能已 arm 叫醒窗）。
@@ -73,13 +92,28 @@ private[llm] trait ReplyDecisionSupport {
         val arm =
           BusyHoursGate.shouldArmWake(event, kind, turnText, mode, gate, now)
         val armFx =
-          if (arm) busyHours.armWake(chatKey, now) else ZIO.unit
-        armFx.as {
+          if (arm)
+            busyHours.armWake(chatKey, now) *>
+              ZIO.logInfo(
+                s"忙碌时段叫醒窗${if (awake) "续期" else "开启"}：群=$chatKey，方式=${immediateKindLabel(kind)}，窗口=${gate.wakeActiveWindowMs / 1000L}s",
+              )
+          else ZIO.unit
+        armFx *> {
           BusyHoursGate.decideImmediate(event, kind, turnText, mode, awake || arm, gate, now) match {
-            case BusyHoursGate.ImmediateOutcome.Pass        => None
-            case BusyHoursGate.ImmediateOutcome.Ack(text)   => Some(ReplyDecision.BusyAck(text))
+            case BusyHoursGate.ImmediateOutcome.Pass =>
+              if (!arm && event.isInstanceOf[GroupMessage] && isBusySlot(mode, now) && awake)
+                ZIO
+                  .logInfo(s"忙碌时段命中叫醒窗（立刻回）：群=$chatKey，方式=${immediateKindLabel(kind)}")
+                  .as(None)
+              else ZIO.succeed(None)
+            case BusyHoursGate.ImmediateOutcome.Ack(text) =>
+              ZIO
+                .logInfo(s"忙碌时段触发忙短回：群=$chatKey，回复=${text.take(20)}")
+                .as(Some(ReplyDecision.BusyAck(text)))
             case BusyHoursGate.ImmediateOutcome.Skip(reason) =>
-              Some(BusyHoursGate.toReplySkip(reason))
+              ZIO
+                .logInfo(s"忙碌时段拦截（立刻回）：群=$chatKey，原因=$reason")
+                .as(Some(BusyHoursGate.toReplySkip(reason)))
           }
         }
       }
@@ -92,25 +126,40 @@ private[llm] trait ReplyDecisionSupport {
     chat: ChatInfo,
     c: LLMChatConfig,
     now: Long,
-  ): Task[Option[ReplyDecision]] =
+    scene: String = "被动",
+  ): Task[Option[ReplyDecision]] = {
+    val chatKey = chat.serialize
     busyHours.loadMode(chat, now).flatMap { mode =>
-      busyHours.isAwake(chat.serialize, c.replyGate, now).map { awake =>
+      busyHours.isAwake(chatKey, c.replyGate, now).flatMap { awake =>
         BusyHoursGate.decidePassive(event, mode, awake, now) match {
-          case BusyHoursGate.PassiveOutcome.Pass          => None
+          case BusyHoursGate.PassiveOutcome.Pass =>
+            if (event.isInstanceOf[GroupMessage] && isBusySlot(mode, now) && awake)
+              ZIO.logInfo(s"忙碌时段命中叫醒窗（$scene）：群=$chatKey").as(None)
+            else ZIO.succeed(None)
           case BusyHoursGate.PassiveOutcome.Skip(reason) =>
-            Some(BusyHoursGate.toReplySkip(reason))
+            ZIO
+              .logInfo(s"忙碌时段拦截（$scene）：群=$chatKey，原因=$reason")
+              .as(Some(BusyHoursGate.toReplySkip(reason)))
         }
       }
     }
+  }
 
   protected def checkTopicSilence(
     event: ChatMessage,
     chat: ChatInfo,
     c: LLMChatConfig,
     now: Long,
+    scene: String = "被动",
   ): Task[GateDecision] =
     if (!event.isInstanceOf[GroupMessage]) ZIO.succeed(Engage)
-    else topicShiftSilence.check(chat.serialize, c.replyGate, now)
+    else
+      topicShiftSilence.check(chat.serialize, c.replyGate, now).flatMap {
+        case d @ GateSkip(reason) =>
+          ZIO.logInfo(s"换题静默拦截（$scene）：群=${chat.serialize}，原因=$reason").as(d)
+        case d =>
+          ZIO.succeed(d)
+      }
 
   protected def checkFrequency(c: LLMChatConfig): Option[ReplyDecision.Skip] = {
     val freq = LLMReplyFrequency.clamp(effectiveFrequency(c.replyFrequency))

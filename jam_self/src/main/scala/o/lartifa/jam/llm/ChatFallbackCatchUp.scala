@@ -74,11 +74,11 @@ private[llm] trait ChatFallbackCatchUp { this: ChatFallbackBase
       val chatKey = chat.serialize
       coordinator.isBusy(chatKey).flatMap {
         case true =>
-          ZIO.logDebug(s"补看时会话正忙，稍后再说 ${chatKey}")
+          ZIO.logInfo(s"离开补看延后（会话正忙）：群=$chatKey")
         case false =>
           loadCatchUpHistory(chat, triggerOpt).flatMap {
             case None =>
-              ZIO.logDebug(s"补看时没有可用的群消息 ${chatKey}")
+              ZIO.logInfo(s"离开补看跳过（无可用群消息）：群=$chatKey")
             case Some((trigger, history)) =>
               runCatchUpJudge(trigger, chat, c, history, awayStartedAtMs, nowMs)
           }
@@ -131,6 +131,15 @@ private[llm] trait ChatFallbackCatchUp { this: ChatFallbackBase
           .orLogDefault("补看还原触发消息失败", None)
     }
 
+  private def formatAwayDuration(ms: Long): String = {
+    val totalSec = math.max(0L, ms / 1000L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    if (mins == 0L) s"${secs}秒"
+    else if (secs == 0L) s"${mins}分钟"
+    else s"${mins}分${secs}秒"
+  }
+
   private def runCatchUpJudge(
     trigger: ChatMessage,
     chat: ChatInfo,
@@ -139,18 +148,25 @@ private[llm] trait ChatFallbackCatchUp { this: ChatFallbackBase
     awayStartedAtMs: Long,
     nowMs: Long,
   ): Task[Unit] = {
+    val chatKey = chat.serialize
+    val awayDesc = formatAwayDuration(nowMs - awayStartedAtMs)
     val unread = history.filter { r =>
       r.messageId > 0L &&
         r.timestamp.atZone(ZoneId.systemDefault()).toInstant.toEpochMilli >= awayStartedAtMs
     }
     val window = history.take(CatchUpUnreadLogic.ContextSize)
-    if (unread.isEmpty) ZIO.logDebug(s"补看没有离开期间的消息 ${chat.serialize}")
+    if (unread.isEmpty)
+      ZIO.logInfo(s"离开补看结果（无未读消息）：群=$chatKey，离开=$awayDesc")
     else
       buildCatchUpCandidates(trigger, unread, nowMs).flatMap { candidates =>
         val limited = CatchUpUnreadLogic.takeCandidates(candidates)
-        if (limited.isEmpty) ZIO.logDebug(s"补看没有候选话头 ${chat.serialize}")
+        if (limited.isEmpty)
+          ZIO.logInfo(s"离开补看结果（无候选话题线）：群=$chatKey，离开=$awayDesc，未读=${unread.size}条")
         else
           for {
+            _ <- ZIO.logInfo(
+              s"开始离开补看：群=$chatKey，离开=$awayDesc，未读=${unread.size}条，候选线=${limited.size}条",
+            )
             hint <- asideHint(trigger, chat, c)
             latest = limited.last.summaryLine
             judgments <- replyLinesJudge(
@@ -167,7 +183,8 @@ private[llm] trait ChatFallbackCatchUp { this: ChatFallbackBase
               maxLight = CatchUpUnreadLogic.MaxLightLines,
             )
             _ <-
-              if (approved.isEmpty) ZIO.logDebug(s"补看裁判：全部不回 ${chat.serialize}")
+              if (approved.isEmpty)
+                ZIO.logInfo(s"离开补看结果（决定不回）：群=$chatKey，离开=$awayDesc，候选线=${limited.size}条")
               else sendCatchUp(trigger, chat, c, approved, latest)
           } yield ()
       }
@@ -241,21 +258,23 @@ private[llm] trait ChatFallbackCatchUp { this: ChatFallbackBase
       )
       .flatMap {
         case None =>
-          ZIO.logDebug(s"补看时已有回复在生成，跳过 ${chatKey}")
+          ZIO.logInfo(s"离开补看结果（跳过，已有回复在生成）：群=$chatKey，放行=${approved.size}条")
         case Some(token) =>
           // fork 只是排队，真正取近窗要等 runMultiLineReply；这里不能马上清掉 60
           catchUpContextOverride.put(chatKey, Int.box(CatchUpUnreadLogic.ContextSize))
-          forkMultiLineReply(
-            trigger,
-            chat,
-            c,
-            approved,
-            turnText,
-            excludeIds = Set.empty,
-            pace = true,
-            token = token,
-            deepThink = false,
-          )
+          ZIO.logInfo(s"离开补看已进入生成：群=$chatKey，放行=${approved.size}条") *>
+            forkMultiLineReply(
+              trigger,
+              chat,
+              c,
+              approved,
+              turnText,
+              excludeIds = Set.empty,
+              pace = true,
+              token = token,
+              deepThink = false,
+              isCatchUp = true,
+            )
       }
   }
 

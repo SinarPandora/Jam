@@ -204,6 +204,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     pace: Boolean,
     token: ReplyToken,
     deepThink: Boolean,
+    isCatchUp: Boolean = false,
   ): Task[Unit] = {
     val chatKey = chat.serialize
     val members = if (c.focusCoplan) FocusGroups.membersOf(chat, c.focusGroups) else Nil
@@ -235,6 +236,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
               replyToken = Some(token),
               handoff = Some(handoff),
               deepThink = deepThink,
+              isCatchUp = isCatchUp,
             )
         }
         .catchAllCause { cause =>
