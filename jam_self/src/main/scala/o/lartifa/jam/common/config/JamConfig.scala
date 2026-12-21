@@ -20,6 +20,7 @@ case class JamConfig
   forMaster: ForMaster,
   randomAIReply: RandomAIReply,
   biochronometer: Biochronometer,
+  busyPeriods: BusyPeriodSettings,
   autoAcceptFriendRequest: Boolean,
   autoAcceptGroupRequest: Boolean,
   matchOutOfOrder: Boolean
@@ -86,6 +87,7 @@ object JamConfig extends Reloadable {
         activeTimes = config.getStringListOrElse("biochronometer.active_times", List("None")),
         allTimeAtYourService = config.getBooleanOrElse("biochronometer.all_time_at_your_service", default = false)
       ),
+      busyPeriods = BusyPeriodSettings.fromRoot(config),
       autoAcceptFriendRequest = config.getBooleanOrElse("character.auto_accept_friend_request", default = true),
       autoAcceptGroupRequest = config.getBooleanOrElse("character.auto_accept_group_request", default = true),
       matchOutOfOrder = config.getBooleanOrElse("match_out_of_order", default = false)

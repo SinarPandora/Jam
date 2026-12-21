@@ -1,15 +1,17 @@
 package o.lartifa.jam.llm.gate
 
+import o.lartifa.jam.common.config.BusyPeriodSettings
 import o.lartifa.jam.llm.ChatFallbackService.ImmediateKind
 import o.lartifa.jam.llm.ReplyDecision
 import o.lartifa.jam.model.ChatInfo
 import o.lartifa.jam.onebot.domain.{ChatMessage, GroupMessage}
-import zio.{Task, UIO, ZIO}
+import zio.{Task, UIO}
 
 /**
  * 群聊忙碌门禁决策（挂在 ReplyDecisionModule 入口）：
- * 私聊跳过；未设日历 / 活跃时段 / 叫醒窗内 → 放行；
+ * 私聊跳过；未设忙碌 / 活跃时段 / 叫醒窗内 → 放行；
  * 忙碌且无窗：忙短回 / Direct 叫醒 / 其余 Skip。
+ * 未设群日历时，忙碌看全局 `busy_periods` 当前格。
  *
  * 夜间 GoASleep 换整机监听器，本门禁只作用清醒时段群聊 LLM（SXDL 不经此）。
  */
@@ -96,15 +98,19 @@ object BusyHoursGate {
 }
 
 /**
- * 门禁运行时：日历 + 叫醒窗。
+ * 门禁运行时：群日历优先；未设日历时看全局钟点段排程；再加叫醒窗。
  */
 final class BusyHoursRuntime(
   calendar: ActivityCalendar,
   wake: WakeActiveWindow,
+  schedule: () => BusyPeriodSettings = () => BusyPeriodSettings.Disabled,
 ) {
 
   def loadMode(chat: ChatInfo, nowMs: Long): Task[ActivityCalendarLogic.CalendarMode] =
-    calendar.modeFor(chat, nowMs)
+    calendar.modeFor(chat, nowMs).map { mode =>
+      if (ActivityCalendarLogic.isCalendarConfigured(mode)) mode
+      else BusyPeriodLogic.modeAt(schedule(), nowMs)
+    }
 
   def isAwake(chatKey: String, settings: GateSettings, nowMs: Long): UIO[Boolean] =
     wake.checkAwake(chatKey, settings, nowMs)
@@ -117,8 +123,10 @@ object BusyHoursRuntime {
   def make(
     calendar: ActivityCalendar = ActivityCalendar.shared,
     wake: WakeActiveWindow = WakeActiveWindow.shared,
+    schedule: () => BusyPeriodSettings = () => BusyPeriodSettings.Disabled,
   ): BusyHoursRuntime =
-    new BusyHoursRuntime(calendar, wake)
+    new BusyHoursRuntime(calendar, wake, schedule)
 
-  lazy val shared: BusyHoursRuntime = make()
+  lazy val shared: BusyHoursRuntime =
+    make(schedule = () => BusyPeriodSettings.live)
 }
