@@ -78,5 +78,6 @@ class TopicCardReflectorSpec extends AnyFlatSpec with Matchers {
     prompt.system should include("不要写「你」")
     prompt.user should include("习子：我今天早点睡")
     prompt.user should include("你(机器人)：好呀，晚安")
+    prompt.system should include("具体食物名、作品名要留在标题或摘要里")
   }
 }

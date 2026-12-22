@@ -34,7 +34,8 @@ object TopicCardReflector {
       |- 新话题用 create
       |- 纯无意义水话返回 []
       |- 发言行里的「你(机器人)」是机器人本人，participants 只填实际参与聊天的群友称呼，不要写「你」
-      |- 只记客观发生了什么、谁表达了什么观点；严禁把群友调侃改写成机器人自身设定""".stripMargin.trim
+      |- 只记客观发生了什么、谁表达了什么观点；严禁把群友调侃改写成机器人自身设定
+      |- 发言原文里的具体食物名、作品名要留在标题或摘要里，不要改写成别的话题""".stripMargin.trim
 
   def buildPrompt(
     batch: List[IncomingLine],

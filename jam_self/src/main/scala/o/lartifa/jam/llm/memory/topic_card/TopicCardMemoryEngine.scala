@@ -302,7 +302,13 @@ final class TopicCardMemoryEngine(
                 ZIO.logDebug(s"topic_card 读近期卡片失败：${err.getMessage}").as(Seq.empty)
               }
             actions <- reflectActions(usable, open, t)
-            _ <- ZIO.foreachDiscard(actions)(applyAction(chat, usable, open, _, t, armTopicSilence))
+            kept = {
+              val loveWords =
+                if (s.preference.enabled) preference.loveKeywords()
+                else Nil
+              TopicCardLoveKeep.keepActions(actions, usable, open, loveWords)
+            }
+            _ <- ZIO.foreachDiscard(kept)(applyAction(chat, usable, open, _, t, armTopicSilence))
           } yield ()
         }
       val socialAsync =

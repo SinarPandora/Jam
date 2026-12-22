@@ -3,7 +3,7 @@ package o.lartifa.jam.llm.memory.preference
 import o.lartifa.jam.common.util.LoggedFallback.*
 import o.lartifa.jam.database.BotPreferenceRecord
 import o.lartifa.jam.llm.memory.social.{SocialKinds, SocialNameGuard, SocialPromptFormatter}
-import o.lartifa.jam.llm.memory.topic_card.IncomingLine
+import o.lartifa.jam.llm.memory.topic_card.{IncomingLine, TopicCardLoveKeep}
 import o.lartifa.jam.llm.{LLMChatConfig, OpenAiChatClient, OpenAiEmbeddingClient, PgVectorLiteral}
 import o.lartifa.jam.pool.{BotPreferencePool, SocialMemoryPool}
 import _root_.zio.{Task, ZIO}
@@ -187,6 +187,10 @@ class PreferenceMemoryService(
         }
         .orLogDefault("喜好主题向量计算失败", (None, None))
   }
+
+  /** 当前缓存里「喜欢」条目的主题名和关键词，供写卡留词。 */
+  def loveKeywords(): List[String] =
+    TopicCardLoveKeep.loveWordsFrom(snapshotCache())
 
   def matchForText(
     text: String,

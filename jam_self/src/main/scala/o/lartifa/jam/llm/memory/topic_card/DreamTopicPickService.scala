@@ -2,8 +2,9 @@ package o.lartifa.jam.llm.memory.topic_card
 
 import o.lartifa.jam.common.util.GlobalConstant.MessageType
 import o.lartifa.jam.common.util.LoggedFallback.*
-import o.lartifa.jam.database.ChatTopicCardRecord
+import o.lartifa.jam.database.{ChatTopicCardRecord, MessageRecord}
 import o.lartifa.jam.llm.LLMChatConfig
+import o.lartifa.jam.llm.memory.preference.PreferenceMatch
 import o.lartifa.jam.llm.memory.preference.PreferenceMemoryService
 import o.lartifa.jam.llm.memory.preference.PreferenceStance.{Curious, Love}
 import o.lartifa.jam.model.ChatInfo
@@ -67,14 +68,22 @@ class DreamTopicPickService(
     dayStart: LocalDateTime,
     sleepAt: LocalDateTime,
   ): Task[List[DreamTopicPicker.ScoredTopic]] = {
-    val limit = 40
     topicPool
-      .listRecentForMerge(chat, since = dayStart, limit = limit)
+      .listRecentForMerge(chat, since = dayStart, limit = DreamTopicPickService.DayScanLimit)
       .flatMap { cards =>
         val active = cards.filter { card =>
           !card.lastActiveAt.isBefore(dayStart) && !card.lastActiveAt.isAfter(sleepAt)
         }
-        ZIO.foreach(active.toList)(scoreCard(chat, _, dayStart, sleepAt)).map(_.flatten)
+        val needChat = active.exists(card => loveOrCuriousOnFace(card).forall(_.stance != Love))
+        val chatRowsTask =
+          if (!needChat) ZIO.succeed(Seq.empty[MessageRecord])
+          else
+            messages
+              .listGroupInWindow(chat.chatId, dayStart, sleepAt)
+              .orLogDefault("推梦选题读群消息失败", Seq.empty[MessageRecord])
+        chatRowsTask.flatMap { chatRows =>
+          ZIO.foreach(active.toList)(scoreCard(chat, _, dayStart, sleepAt, chatRows)).map(_.flatten)
+        }
       }
       .catchAll { err =>
         ZIO.logDebug(s"推梦选题读卡失败 ${chat.serialize}：${err.getMessage}").as(Nil)
@@ -86,31 +95,64 @@ class DreamTopicPickService(
     card: ChatTopicCardRecord,
     dayStart: LocalDateTime,
     sleepAt: LocalDateTime,
+    chatRows: Seq[MessageRecord],
   ): Task[Option[DreamTopicPicker.ScoredTopic]] = {
-    val text = List(card.title, card.summary).map(_.trim).filter(_.nonEmpty).mkString(" ")
-    if (text.isEmpty) ZIO.succeed(None)
-    else {
-      val matches = preference.matchForText(text, topicEmbedding = None, limit = 1)
-      val hit = matches.headOption.filter(m => m.stance == Love || m.stance == Curious)
-      hit match {
-        case None => ZIO.succeed(None)
-        case Some(m) =>
-          dayHeat(chat, card, dayStart, sleepAt).map { heat =>
-            Some(
-              DreamTopicPicker.ScoredTopic(
-                chat = chat,
-                cardId = card.id,
-                title = card.title,
-                summary = card.summary,
-                stance = m.stance,
-                preferenceScore = m.score,
-                byKeyword = m.byKeyword,
-                dayHeat = heat,
-              ),
-            )
-          }
-      }
+    val faceHit = loveOrCuriousOnFace(card)
+    val loveWords = preference.loveKeywords()
+    val chatText = chatTextFor(card, chatRows)
+    val chatLove = loveFromChat(chatText)
+    val chosen = faceHit.filter(_.stance == Love).orElse(chatLove).orElse(faceHit)
+    chosen match {
+      case None => ZIO.succeed(None)
+      case Some(m) =>
+        val sources = Seq(card.title, card.summary, chatText)
+        val (title, summary) =
+          TopicCardLoveKeep.keepOnFace(card.title, card.summary, sources, loveWords)
+        dayHeat(chat, card, dayStart, sleepAt).map { heat =>
+          Some(
+            DreamTopicPicker.ScoredTopic(
+              chat = chat,
+              cardId = card.id,
+              title = title,
+              summary = summary,
+              stance = m.stance,
+              preferenceScore = m.score,
+              byKeyword = m.byKeyword,
+              dayHeat = heat,
+            ),
+          )
+        }
     }
+  }
+
+  private def loveOrCuriousOnFace(card: ChatTopicCardRecord): Option[PreferenceMatch] = {
+    val text = List(card.title, card.summary).map(_.trim).filter(_.nonEmpty).mkString(" ")
+    if (text.isEmpty) None
+    else
+      preference
+        .matchForText(text, topicEmbedding = None, limit = 8)
+        .find(m => m.stance == Love || m.stance == Curious)
+  }
+
+  private def loveFromChat(chatText: String): Option[PreferenceMatch] = {
+    val text = Option(chatText).map(_.trim).getOrElse("")
+    if (text.isEmpty) None
+    else
+      preference
+        .matchForText(text, topicEmbedding = None, limit = 8)
+        .find(m => m.stance == Love && m.byKeyword)
+  }
+
+  private def chatTextFor(card: ChatTopicCardRecord, rows: Seq[MessageRecord]): String = {
+    val lo = math.min(card.firstMsgId, card.lastMsgId)
+    val hi = math.max(card.firstMsgId, card.lastMsgId)
+    if (hi <= 0L) ""
+    else
+      rows.iterator
+        .filter(r => r.messageId >= lo && r.messageId <= hi)
+        .map(r => Option(r.message).getOrElse("").trim)
+        .filter(_.nonEmpty)
+        .mkString("\n")
   }
 
   /**
@@ -140,5 +182,8 @@ class DreamTopicPickService(
 }
 
 object DreamTopicPickService {
+  /** 当日扫描上限：旧的每群 40 张会把白天的喜欢话题挤掉。 */
+  val DayScanLimit: Int = 500
+
   val shared: DreamTopicPickService = new DreamTopicPickService()
 }

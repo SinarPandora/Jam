@@ -151,6 +151,33 @@ class MessagePool(transactor: TransactorZIO = BlocksSql.sharedTransactor) {
   }
 
   /**
+   * 群聊在时间窗内的消息（推梦选题对照原文用）。
+   * 忽略 message_id ≤ 0 的占位行。
+   */
+  def listGroupInWindow(
+    groupId: Long,
+    since: LocalDateTime,
+    until: LocalDateTime,
+  ): Task[Seq[MessageRecord]] =
+    if (groupId <= 0L) ZIO.succeed(Nil)
+    else {
+      val groupType = MessageType.GROUP
+      transactor
+        .connect {
+          sql"""
+            SELECT * FROM message_records
+            WHERE message_type = $groupType
+              AND group_id = $groupId
+              AND message_id > 0
+              AND timestamp >= $since
+              AND timestamp <= $until
+            ORDER BY message_id ASC, id ASC
+          """.query[MessageRecord]
+        }
+        .map(_.toSeq)
+    }
+
+  /**
    * 群聊在 `since` 之后（含）发过真人消息的发送者 QQ 集合。
    * 排除占位行（post_type = placeholder / message_id <= 0）与机器人自身发言（sender_id = self_id）。
    */
