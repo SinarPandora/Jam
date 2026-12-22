@@ -221,4 +221,62 @@ class MessagePoolSpec extends AnyFlatSpec with Matchers {
       ds.close()
     }
   }
+
+  it should "list group messages inside a time window and skip other chats and placeholders" in {
+    Class.forName("org.h2.Driver")
+    val cfg = new HikariConfig()
+    cfg.setJdbcUrl(
+      s"jdbc:h2:mem:jam-msg-window-${UUID.randomUUID()};MODE=PostgreSQL;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1",
+    )
+    cfg.setDriverClassName("org.h2.Driver")
+    cfg.setMaximumPoolSize(2)
+    val ds = new HikariDataSource(cfg)
+    try {
+      val xa = TransactorZIO.fromDataSource(ds, SqlDialect.PostgreSQL)
+      TestSupport.runZio(xa.connect {
+        sql"""
+          CREATE TABLE message_records (
+            id BIGSERIAL PRIMARY KEY,
+            message VARCHAR NOT NULL DEFAULT '',
+            message_id BIGINT NOT NULL DEFAULT 0,
+            message_type VARCHAR NOT NULL DEFAULT '',
+            message_sub_type VARCHAR NOT NULL DEFAULT '',
+            post_type VARCHAR NOT NULL DEFAULT '',
+            raw_message VARCHAR NOT NULL DEFAULT '',
+            self_id BIGINT NOT NULL DEFAULT 0,
+            sender_id BIGINT NOT NULL DEFAULT 0,
+            group_id BIGINT NOT NULL DEFAULT -1,
+            font BIGINT NOT NULL DEFAULT 0,
+            sender_name VARCHAR NOT NULL DEFAULT '',
+            timestamp TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+          )
+        """.update
+      })
+
+      val pool = new MessagePool(xa)
+      val targetGroup = 8001L
+      val now = LocalDateTime.now()
+      TestSupport.runZio(pool.recordMessage(groupMsg(targetGroup, 201L, "五月回来记得带酱香饼给我呀", msgId = 2001L)))
+        .`shouldBe`(true)
+      TestSupport.runZio(pool.recordMessage(groupMsg(targetGroup, 202L, "机票改签", msgId = 2002L))).`shouldBe`(true)
+      TestSupport.runZio(pool.recordAPlaceholder(groupMsg(targetGroup, 203L, "触发规则"), "已捕获并执行一次SSDL"))
+        .`shouldBe`(true)
+      TestSupport.runZio(pool.recordMessage(groupMsg(8002L, 204L, "隔壁群酱香饼", msgId = 2003L))).`shouldBe`(true)
+      TestSupport.runZio(xa.connect {
+        sql"""
+          INSERT INTO message_records
+            (message, message_id, message_type, message_sub_type, post_type,
+             raw_message, self_id, sender_id, group_id, font, sender_name, timestamp)
+          VALUES
+            (${"昨天的酱香饼"}, ${2004L}, ${MessageType.GROUP}, ${MessageType.SUB_TYPE_NORMAL}, ${"message"},
+             ${"昨天的酱香饼"}, ${90001L}, ${205L}, $targetGroup, ${0L}, ${"旧人"}, ${now.minusHours(25)})
+        """.update
+      })
+
+      val rows = TestSupport.runZio(pool.listGroupInWindow(targetGroup, now.minusHours(1), now.plusMinutes(1)))
+      rows.map(_.message) shouldBe Seq("五月回来记得带酱香饼给我呀", "机票改签")
+    } finally {
+      ds.close()
+    }
+  }
 }
