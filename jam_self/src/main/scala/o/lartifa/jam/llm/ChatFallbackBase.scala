@@ -71,4 +71,16 @@ private[llm] trait ChatFallbackBase {
   protected def decisionModule: ReplyDecisionModule
   protected def catchUpAway: CatchUpAwayTracker
   protected def catchUpContextOverride: java.util.concurrent.ConcurrentHashMap[String, Integer]
+
+  protected def logThinkSkip(chatKey: String, detail: String): Task[Unit] =
+    ZIO.logInfo(s"$detail：群=$chatKey")
+
+  protected def logBusySkip(chatKey: String, detail: String): Task[Unit] =
+    coordinator.busyElapsedMs(chatKey).flatMap { elapsed =>
+      ZIO.logInfo(s"$detail：群=$chatKey，已占=${elapsed}毫秒")
+    }
+
+  protected def logSkipReason(chatKey: String, reason: String): Task[Unit] =
+    if (reason == "无有效候选线，跳过裁判") ZIO.logInfo(s"$reason：群=$chatKey")
+    else ZIO.logDebug(reason)
 }

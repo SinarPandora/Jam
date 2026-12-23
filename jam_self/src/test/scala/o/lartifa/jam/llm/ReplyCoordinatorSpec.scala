@@ -276,4 +276,47 @@ class ReplyCoordinatorSpec extends AnyFlatSpec with Matchers {
     deferredAfter shouldBe false
     reruns.asScala.toList.map(p => (p.event.messageId, p.hasImmediate)) shouldBe List((2L, true))
   }
+
+  "ReplyCoordinator busyElapsedMs" should "report how long the current slot has been held and reset after release" in {
+    val coord = new ReplyCoordinator(new ChatDebouncer())
+    val chat = "group_210"
+
+    val (idle, held, afterWait, afterRelease) = TestSupport.runZio {
+      for {
+        idle0 <- coord.busyElapsedMs(chat)
+        token <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
+        _ = token shouldBe defined
+        held0 <- coord.busyElapsedMs(chat)
+        _ <- ZIO.sleep(Duration.fromMillis(40))
+        held1 <- coord.busyElapsedMs(chat)
+        _ <- coord.releaseActive(chat, token)
+        idle1 <- coord.busyElapsedMs(chat)
+      } yield (idle0, held0, held1, idle1)
+    }
+
+    idle shouldBe 0L
+    held should be >= 0L
+    afterWait should be >= 30L
+    afterRelease shouldBe 0L
+  }
+
+  it should "restart the held timer when an immediate reply takes the slot" in {
+    val coord = new ReplyCoordinator(new ChatDebouncer())
+    val chat = "group_211"
+
+    val (beforeTake, afterTake) = TestSupport.runZio {
+      for {
+        first <- coord.tryBeginNormal(chat, LLMChatConfig.ReplyInterruptImmediateOnly)
+        _ = first shouldBe defined
+        _ <- ZIO.sleep(Duration.fromMillis(40))
+        held <- coord.busyElapsedMs(chat)
+        taken <- coord.tryBeginImmediate(chat)
+        restarted <- coord.busyElapsedMs(chat)
+        _ <- coord.releaseActive(chat, taken)
+      } yield (held, restarted)
+    }
+
+    beforeTake should be >= 30L
+    afterTake should be < beforeTake
+  }
 }

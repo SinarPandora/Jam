@@ -27,8 +27,23 @@ private[llm] final class ReplyCoordinator(
     var activeGen: Option[Long] = None
     var activeIsLull: Boolean = false
     var activeIsDeep: Boolean = false
+    var activeSinceMs: Long = 0L
     var pendingAfterThink: Option[PendingAfterThink] = None
     var humanSeq: Long = 0L
+  }
+
+  private def occupy(s: ChatReplyState, g: Long, lull: Boolean, deep: Boolean): Unit = {
+    s.activeGen = Some(g)
+    s.activeIsLull = lull
+    s.activeIsDeep = deep
+    s.activeSinceMs = System.currentTimeMillis()
+  }
+
+  private def clearActive(s: ChatReplyState): Unit = {
+    s.activeGen = None
+    s.activeIsLull = false
+    s.activeIsDeep = false
+    s.activeSinceMs = 0L
   }
 
   private val states = new ConcurrentHashMap[String, ChatReplyState]()
@@ -45,11 +60,7 @@ private[llm] final class ReplyCoordinator(
       s.synchronized {
         s.humanSeq += 1
         val lull = s.activeIsLull
-        if (lull) {
-          s.activeGen = None
-          s.activeIsLull = false
-          s.activeIsDeep = false
-        }
+        if (lull) clearActive(s)
         lull
       }
     }
@@ -64,6 +75,17 @@ private[llm] final class ReplyCoordinator(
       val s = stateFor(chatKey)
       s.synchronized {
         s.activeGen.isDefined
+      }
+    }
+
+  /** 当前占坑已持续多久；没占坑时为 0。只给跳过日志用，不参与判决。 */
+  def busyElapsedMs(chatKey: String): UIO[Long] =
+    ZIO.succeed {
+      val s = stateFor(chatKey)
+      s.synchronized {
+        if (s.activeGen.isDefined && s.activeSinceMs > 0L)
+          math.max(0L, System.currentTimeMillis() - s.activeSinceMs)
+        else 0L
       }
     }
 
@@ -118,9 +140,7 @@ private[llm] final class ReplyCoordinator(
           else {
             s.gen += 1
             val g = s.gen
-            s.activeGen = Some(g)
-            s.activeIsLull = false
-            s.activeIsDeep = isDeep
+            occupy(s, g, lull = false, deep = isDeep)
             s.pendingAfterThink = None
             Some(ReplyToken(g))
           }
@@ -154,9 +174,7 @@ private[llm] final class ReplyCoordinator(
             else {
               s.gen += 1
               val g = s.gen
-              s.activeGen = Some(g)
-              s.activeIsLull = false
-              s.activeIsDeep = isDeep
+              occupy(s, g, lull = false, deep = isDeep)
               Some(ReplyToken(g))
             }
           }
@@ -185,9 +203,7 @@ private[llm] final class ReplyCoordinator(
         else {
           s.gen += 1
           val g = s.gen
-          s.activeGen = Some(g)
-          s.activeIsLull = true
-          s.activeIsDeep = isDeep
+          occupy(s, g, lull = true, deep = isDeep)
           Some(ReplyToken(g, Some(seenHumanSeq)))
         }
       }
@@ -211,9 +227,7 @@ private[llm] final class ReplyCoordinator(
             s.synchronized {
               if (s.activeGen.contains(t.gen)) {
                 val wasDeep = s.activeIsDeep
-                s.activeGen = None
-                s.activeIsLull = false
-                s.activeIsDeep = false
+                clearActive(s)
                 if (wasDeep) {
                   val pending = s.pendingAfterThink
                   s.pendingAfterThink = None

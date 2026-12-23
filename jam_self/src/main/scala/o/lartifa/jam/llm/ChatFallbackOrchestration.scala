@@ -119,7 +119,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
                  else ZIO.succeed(false)).flatMap {
                   case true =>
                     (if (immediate && !shortHail) bursts.cancel(burstKey) else ZIO.unit) *>
-                      ZIO.logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
+                      logThinkSkip(chat.serialize, "思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
                   case false =>
                     if (immediate && !shortHail)
                       bursts.cancel(burstKey) *>
@@ -236,7 +236,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
           (if (c.waitForThink) coordinator.deferDuringThink(chat.serialize, event, immediate)
            else ZIO.succeed(false)).flatMap {
             case true =>
-              ZIO.logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
+              logThinkSkip(chat.serialize, "思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
             case false =>
               val now = System.currentTimeMillis()
               val delay =
@@ -255,7 +255,7 @@ private[llm] trait ChatFallbackOrchestration { this: ChatFallbackBase
                    else ZIO.succeed(false))
                     .flatMap {
                       case true =>
-                        ZIO.logDebug("思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
+                        logThinkSkip(chat.serialize, "思考进行中，暂缓 SXDL 软命中改写，待思考结束后重跑何时回复")
                       case false =>
                         runReply(event, c, sxdlReference = ref, immediateTrigger = immediate)
                     }

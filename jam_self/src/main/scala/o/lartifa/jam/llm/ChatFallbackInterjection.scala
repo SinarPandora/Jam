@@ -44,14 +44,14 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     (if (c.waitForThink) coordinator.deferDuringThink(chatKey, triggerEvent, immediate = false)
      else ZIO.succeed(false)).flatMap {
       case true =>
-        ZIO.logDebug("思考进行中，暂缓后续群级插空，待思考结束后重跑")
+        logThinkSkip(chatKey, "思考进行中，暂缓后续群级插空，待思考结束后重跑")
       case false =>
         val skipIfBusy =
           if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
-            ZIO.logDebug("当前已有回复在生成或待发，保留窗口等待下轮")
+            logBusySkip(chatKey, "当前已有回复在生成或待发，保留窗口等待下轮")
           case false =>
             val windowSnap = interjectionWindow.snapshot(chatKey)
             decisionModule
@@ -67,7 +67,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                   }
                 mark *> (outcome.decision match {
                   case ReplyDecision.Skip(reason) =>
-                    ZIO.logDebug(reason)
+                    logSkipReason(chatKey, reason)
                   case ReplyDecision.EchoFollow(text) =>
                     sendEchoFollow(triggerEvent, chat, c, text)
                   case ReplyDecision.Multi(approved, turnText, deep, anchorEvent) =>
@@ -84,9 +84,9 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                              coordinator.deferDuringThink(chatKey, anchorEvent, immediate = false)
                            else ZIO.succeed(false)).flatMap {
                             case true =>
-                              ZIO.logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑")
+                              logThinkSkip(chatKey, "思考刚刚启动，暂缓后续回复，待结束后重跑")
                             case false =>
-                              ZIO.logDebug("已有回复在生成或待发，跳过本轮多线开口")
+                              logBusySkip(chatKey, "已有回复在生成或待发，跳过本轮多线开口")
                           }
                         case Some(token) =>
                           forkMultiLineReply(
@@ -258,14 +258,14 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     (if (c.waitForThink) coordinator.deferDuringThink(chatKey, event, immediate = false)
      else ZIO.succeed(false)).flatMap {
       case true =>
-        ZIO.logDebug("思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
+        logThinkSkip(chatKey, "思考进行中，暂缓后续回复，待思考结束后重跑何时回复")
       case false =>
         val skipIfBusy =
           if (c.replyInterruptMode == LLMChatConfig.ReplyInterruptImmediateOnly) coordinator.isBusy(chatKey)
           else ZIO.succeed(false)
         skipIfBusy.flatMap {
           case true =>
-            ZIO.logDebug("当前已有回复在生成或待发，跳过这句")
+            logBusySkip(chatKey, "当前已有回复在生成或待发，跳过这句")
           case false =>
             decisionModule.decideNormal(event, chat, c, turnText, excludeIds, skipGate).flatMap {
               case ReplyDecision.Skip(reason) =>
@@ -286,9 +286,9 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
                          coordinator.deferDuringThink(chatKey, event, immediate = false)
                        else ZIO.succeed(false)).flatMap {
                         case true =>
-                          ZIO.logDebug("思考刚刚启动，暂缓后续回复，待结束后重跑何时回复")
+                          logThinkSkip(chatKey, "思考刚刚启动，暂缓后续回复，待结束后重跑何时回复")
                         case false =>
-                          ZIO.logDebug("已有回复在生成或待发，跳过这句")
+                          logBusySkip(chatKey, "已有回复在生成或待发，跳过这句")
                       }
                     case Some(token) =>
                       forkReply(
@@ -442,7 +442,7 @@ private[llm] trait ChatFallbackInterjection { this: ChatFallbackBase
     else
       coordinator.isBusy(chatKey).flatMap {
         case true =>
-          ZIO.logDebug("当前已有回复处理中，跳过静音补话")
+          logBusySkip(chatKey, "当前已有回复处理中，跳过静音补话")
         case false =>
           recentHistory(event, math.max(1, c.contextSize)).flatMap { hist =>
             expandReplies(event, Option(event.message).getOrElse("")).flatMap { text =>
