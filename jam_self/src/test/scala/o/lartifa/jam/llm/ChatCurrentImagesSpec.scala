@@ -79,6 +79,18 @@ class ChatCurrentImagesSpec extends AnyFlatSpec with Matchers {
     )
   }
 
+  "ChatCurrentImages" should "read both sub_type and subType" in {
+    Seq("sub_type", "subType").foreach { key =>
+      val sticker = s"[CQ:image,file=a.png,$key=1,url=https://x/a.png,file_size=9]"
+      val photo = s"[CQ:image,file=b.png,$key=0,url=https://x/b.png,file_size=9]"
+      ChatCurrentImages.containsNormalPhoto(sticker) shouldBe false
+      ChatCurrentImages.containsNormalPhoto(photo) shouldBe true
+      ChatCurrentImages.redactCqImages(sticker + photo) shouldBe "[表情][图片]"
+      ChatCurrentImages.normalPhotoRefs(photo) shouldBe
+        ChatCurrentImages.normalPhotoRefs("[CQ:image,file=b.png,url=https://x/b.png,file_size=9]")
+    }
+  }
+
   "ChatCurrentImages.isStickerParams" should "treat sub_type!=0 or 动画表情 summary as sticker" in {
     val sticker = scala.collection.mutable.LinkedHashMap(
       "sub_type" -> "1",

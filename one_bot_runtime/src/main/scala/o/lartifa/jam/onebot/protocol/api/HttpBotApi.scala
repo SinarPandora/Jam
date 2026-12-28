@@ -1,7 +1,7 @@
 package o.lartifa.jam.onebot.protocol.api
 
 import o.lartifa.jam.onebot.OneBotHttpClient
-import o.lartifa.jam.onebot.cq.ForwardExpand
+import o.lartifa.jam.onebot.cq.{CqNormalize, ForwardExpand}
 import o.lartifa.jam.onebot.model.*
 import zio.blocks.schema.toJsonString
 
@@ -169,7 +169,7 @@ private[api] object BotApiJson {
       realId = longOf(m, "real_id"),
       userId = longOf(m, "user_id", longOf(sender, "user_id")),
       groupId = longOf(m, "group_id"),
-      rawMessage = rawMessageOf(m),
+      rawMessage = CqNormalize.normalize(rawMessageOf(m)),
       nickname = strOf(sender, "nickname"),
     )
   }

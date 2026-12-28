@@ -46,7 +46,7 @@ object ChatCurrentImages {
   private val Tag = "[CQ:image"
   // 下一个参数从逗号后的已知键开始，值里的 ] 或逗号不会被当成结束
   private val NextKey: Regex =
-    """,\s*(file|url|sub_type|subtype|summary|file_size|type|id|cache)\s*=""".r
+    """,\s*(file|url|sub_type|subtype|subType|summary|file_size|type|id|cache)\s*=""".r
 
   private final case class CqImageTag(
     url: Option[String],
@@ -188,12 +188,12 @@ object ChatCurrentImages {
   }
 
   /**
-   * NapCat / OneBot：sub_type=0 普通图；非 0（常见 1）表情包。
+   * NapCat 写 sub_type，LLBot 写 subType：0 普通图；非 0（常见 1）表情包。
    * summary 含「动画表情」也当表情，避免漏标 sub_type 时仍送看图。
    */
   private[llm] def isStickerParams(params: mutable.Map[String, String]): Boolean = {
     val sub =
-      params.get("sub_type").orElse(params.get("subtype")).map(_.trim).filter(_.nonEmpty)
+      List("sub_type", "subType", "subtype").flatMap(params.get).map(_.trim).find(_.nonEmpty)
     val summary = params.get("summary").map(_.trim).getOrElse("")
     sub.flatMap(_.toIntOption).exists(_ != 0) || summary.contains("动画表情")
   }

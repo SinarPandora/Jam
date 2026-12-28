@@ -204,5 +204,7 @@ class SenderBurstSpec extends AnyFlatSpec with Matchers {
     SenderBurst.isShortImmediateHail("@艾尔菲斯", 9L, "艾尔菲斯") shouldBe true
     SenderBurst.isShortImmediateHail("@艾尔菲斯 在吗", 9L, "艾尔菲斯") shouldBe true
     SenderBurst.isShortImmediateHail("@艾尔菲斯 群里有几个杯子", 9L, "艾尔菲斯") shouldBe false
+    SenderBurst.isShortImmediateHail("[CQ:at,qq=9,name=艾尔菲斯] 在吗", 9L, "艾尔菲斯") shouldBe true
+    SenderBurst.isShortImmediateHail("[CQ:at,qq=95] 在吗", 9L, "艾尔菲斯") shouldBe false
   }
 }

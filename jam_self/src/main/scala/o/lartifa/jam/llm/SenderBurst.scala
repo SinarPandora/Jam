@@ -155,7 +155,7 @@ object SenderBurst {
     if (t.isEmpty) true
     else {
       if (selfId > 0) {
-        t = t.replaceAll(s"""\\[CQ:at,(?:[^\\[\\]]*?,)?qq=$selfId[^\\]]*\\]""", " ")
+        t = t.replaceAll(s"""\\[CQ:at,(?:[^\\[\\]]*?,)?qq=$selfId(?:,[^\\]]*)?\\]""", " ")
       }
       val name = Option(characterName).map(_.trim).filter(_.nonEmpty).getOrElse("")
       if (name.nonEmpty) {

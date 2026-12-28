@@ -66,6 +66,53 @@ class MessageEventCodecSpec extends AnyFlatSpec with Matchers {
     msg.rawMessage.`shouldBe`("a[b]")
   }
 
+  private def decodeGroup(message: String, rawMessage: Option[String]): GroupMessage = {
+    val rawField = rawMessage.fold("")(raw => s""""raw_message":"$raw",""")
+    MessageEventCodec.tryDecode(
+      s"""{"post_type":"message","message_type":"group","message_id":1,"group_id":7,"user_id":2,"self_id":3,"time":4,$rawField"message":"$message"}""",
+      noopOutbound,
+    ).get.asInstanceOf[GroupMessage]
+  }
+
+  it should "drop the name LLBot adds to at, in both message and raw_message" in {
+    val wire = "[CQ:reply,id=5][CQ:at,qq=123,name=真葱] 在吗 [CQ:at,qq=1234,name=杯子]"
+    val clean = "[CQ:reply,id=5][CQ:at,qq=123] 在吗 [CQ:at,qq=1234]"
+    val both = decodeGroup(wire, Some(wire))
+    both.message shouldBe clean
+    both.rawMessage shouldBe clean
+
+    val messageOnly = decodeGroup(wire, None)
+    messageOnly.message shouldBe clean
+    messageOnly.rawMessage shouldBe clean
+  }
+
+  it should "drop at names holding escaped commas, brackets and a fake at" in {
+    val wire =
+      "[CQ:at,qq=123,name=a&#44;qq=9&#93;&#91;CQ:at&#44;qq=9&#93;&amp;$1=\\n] 在吗"
+    val msg = decodeGroup(wire, Some(wire))
+    msg.message shouldBe "[CQ:at,qq=123] 在吗"
+    msg.rawMessage shouldBe "[CQ:at,qq=123] 在吗"
+    decodeGroup("[CQ:at,name=真葱,qq=123]", None).message shouldBe "[CQ:at,qq=123]"
+    decodeGroup("[CQ:at,qq=123,name=]", None).message shouldBe "[CQ:at,qq=123]"
+  }
+
+  it should "keep at-all, plain at and typed text unchanged" in {
+    decodeGroup("[CQ:at,qq=all] 开会", None).message shouldBe "[CQ:at,qq=all] 开会"
+    decodeGroup("[CQ:at,qq=123] 在吗", None).message shouldBe "[CQ:at,qq=123] 在吗"
+    decodeGroup("&#91;CQ:at,qq=1,name=x&#93; subType=1", None).message shouldBe "[CQ:at,qq=1,name=x] subType=1"
+    decodeGroup("[CQ:contact,type=qq,id=1,name=x]", None).message shouldBe "[CQ:contact,type=qq,id=1,name=x]"
+  }
+
+  it should "rename LLBot image subType to sub_type and leave NapCat images alone" in {
+    val wire = "[CQ:image,file=a.png,subType=1,url=https://x/a?p=1&amp;subType=2,file_size=9]"
+    val msg = decodeGroup(wire, Some(wire))
+    msg.message shouldBe "[CQ:image,file=a.png,sub_type=1,url=https://x/a?p=1&subType=2,file_size=9]"
+    msg.rawMessage shouldBe "[CQ:image,file=a.png,sub_type=1,url=https://x/a?p=1&amp;subType=2,file_size=9]"
+
+    decodeGroup("[CQ:image,summary=&#91;动画表情&#93;,file=a.png,sub_type=1,url=https://x/a]", None).message shouldBe
+      "[CQ:image,summary=[动画表情],file=a.png,sub_type=1,url=https://x/a]"
+  }
+
   it should "drop discuss messages NapCat does not send" in {
     MessageEventCodec.tryDecode(
       """{"post_type":"message","message_type":"discuss","message_id":1,"user_id":2,"self_id":3,"time":4,"message":"hi","discuss_id":9}""",
