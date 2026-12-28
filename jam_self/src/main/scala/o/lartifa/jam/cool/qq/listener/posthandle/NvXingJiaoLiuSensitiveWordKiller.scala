@@ -20,7 +20,7 @@ import scala.util.matching.Regex
  */
 object NvXingJiaoLiuSensitiveWordKiller extends PostHandleTask("女性♂交流", TriBoolValue.Both) {
   private val Day_29_Seconds = 2_505_600
-  private val QQAt: Regex = "\\[CQ:at,qq=(?<qq>[0-9]+)]".r
+  private val QQAt: Regex = """\[CQ:at,qq=(?<qq>[0-9]+)(?:,[^\]]*)?]""".r
 
   override def execute(event: ChatMessage, contextOpt: Option[CommandExecuteContext]): Task[Unit] =
     event match {

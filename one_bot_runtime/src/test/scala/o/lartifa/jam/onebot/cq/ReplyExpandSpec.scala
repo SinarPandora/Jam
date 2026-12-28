@@ -54,6 +54,16 @@ class ReplyExpandSpec extends AnyFlatSpec with Matchers {
     ReplyExpand.atsOthersNotBot("[CQ:at,qq=596] 你说艾尔菲斯", 9L) shouldBe true
   }
 
+  it should "recognize the bot by whole qq number, with or without name" in {
+    ReplyExpand.containsAtBot("[CQ:at,qq=123,name=果酱] 在吗", 123L) shouldBe true
+    ReplyExpand.containsAtBot("[CQ:at,name=果酱,qq=123] 在吗", 123L) shouldBe true
+    ReplyExpand.containsAtBot("[CQ:at,qq=1234,name=杯子] 在吗", 123L) shouldBe false
+    ReplyExpand.containsAtBot("[CQ:at,qq=1234] 在吗", 123L) shouldBe false
+    ReplyExpand.containsAtBot("[CQ:at,qq=5123] 在吗", 123L) shouldBe false
+    ReplyExpand.containsAtBot("[CQ:at,qq=all] 开会", 123L) shouldBe false
+    ReplyExpand.containsAtBot("[CQ:at,qq=0]", 0L) shouldBe false
+  }
+
   "ReplyExpand.expandMentions" should "prefer resolver over CQ name, then qq" in {
     ReplyExpand.expandMentions(
       "[CQ:at,qq=1,name=神父今天填坑了吗] 你好",

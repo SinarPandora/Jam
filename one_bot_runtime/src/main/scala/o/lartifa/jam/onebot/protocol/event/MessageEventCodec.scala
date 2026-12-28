@@ -1,6 +1,6 @@
 package o.lartifa.jam.onebot.protocol.event
 
-import o.lartifa.jam.onebot.cq.Cq
+import o.lartifa.jam.onebot.cq.{Cq, CqNormalize}
 import o.lartifa.jam.onebot.domain.*
 import o.lartifa.jam.onebot.protocol.api.OutboundGateway
 import zio.blocks.schema.*
@@ -25,8 +25,8 @@ object MessageEventCodec {
     }
 
   def toDomain(wire: WireMessageEvent, outbound: OutboundGateway): Option[ChatMessage] = {
-    val raw = wire.raw_message.getOrElse(wire.message)
-    val decoded = Cq.decodeMessage(wire.message)
+    val raw = CqNormalize.normalize(wire.raw_message.getOrElse(wire.message))
+    val decoded = Cq.decodeMessage(CqNormalize.normalize(wire.message))
     val sender = toSender(wire)
     val font = wire.font.getOrElse(0L)
     wire.message_type match {

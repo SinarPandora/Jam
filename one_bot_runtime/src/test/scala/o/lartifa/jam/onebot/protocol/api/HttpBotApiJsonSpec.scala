@@ -56,6 +56,13 @@ class HttpBotApiJsonSpec extends AnyFlatSpec with Matchers {
     msg.getRawMessage shouldBe "hi"
   }
 
+  it should "normalize LLBot at and image params from get_msg" in {
+    val body =
+      """{"data":{"message_id":1,"raw_message":"[CQ:at,qq=9,name=果酱][CQ:image,file=a.png,subType=1,url=https://x/a]","sender":{}}}"""
+    BotApiJson.parseObj(body).map(BotApiJson.storedMessageFrom).get.rawMessage shouldBe
+      "[CQ:at,qq=9][CQ:image,file=a.png,sub_type=1,url=https://x/a]"
+  }
+
   it should "fall back to CQ array text when raw_message is empty" in {
     val body =
       """{"data":{"message_id":1,"message":[{"type":"text","data":{"text":"甲"}},{"type":"text","data":{"text":"乙"}}],"sender":{}}}"""

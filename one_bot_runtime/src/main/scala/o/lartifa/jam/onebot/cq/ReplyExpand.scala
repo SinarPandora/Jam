@@ -47,7 +47,7 @@ object ReplyExpand {
   }
 
   def containsAtBot(message: String, selfId: Long): Boolean =
-    selfId > 0 && Option(message).exists(_.contains(Cq.At(selfId).toCq))
+    selfId > 0 && extractAtQQIds(message).contains(selfId)
 
   /** 是否 @ 了别人（排除机器人自己）。 */
   def atsOthersNotBot(message: String, selfId: Long): Boolean =

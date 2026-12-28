@@ -4,7 +4,7 @@ import o.lartifa.jam.common.config.{BotConfig, JamConfig}
 import o.lartifa.jam.llm.{LLMChatConfig, LLMChatSessionGate}
 import o.lartifa.jam.llm.memory.topic_card.TopicCardMemoryEngine
 import o.lartifa.jam.model.ChatInfo
-import o.lartifa.jam.onebot.cq.Cq
+import o.lartifa.jam.onebot.cq.ReplyExpand
 import o.lartifa.jam.onebot.domain.{ChatMessage, PrivateMessage}
 import zio.{Task, ZIO}
 
@@ -15,7 +15,6 @@ import scala.util.Random
  */
 object SleepingStateListener {
   private def balderdash: List[String] = JamConfig.config.balderdash
-  private lazy val atMyself: String = Cq.At(BotConfig.qID).toCq
 
   def listen(eventMessage: ChatMessage): Task[Unit] =
     listen(
@@ -58,7 +57,7 @@ object SleepingStateListener {
     ZIO.attempt {
       val lines = balderdash
       if (lines.nonEmpty &&
-          (eventMessage.isInstanceOf[PrivateMessage] || eventMessage.message.contains(atMyself))) {
+          (eventMessage.isInstanceOf[PrivateMessage] || ReplyExpand.containsAtBot(eventMessage.message, BotConfig.qID))) {
         eventMessage.reply(lines(Random.nextInt(lines.size)))
       }
     }.unit
