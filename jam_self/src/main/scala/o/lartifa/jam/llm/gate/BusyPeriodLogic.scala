@@ -23,9 +23,12 @@ object BusyPeriodLogic {
     else {
       val zdt = Instant.ofEpochMilli(nowMs).atZone(zone)
       val minute = zdt.getHour * 60 + zdt.getMinute
-      val hits = settings.windows.filter(_.contains(minute))
+      val localDate = zdt.toLocalDate
+      val hits = settings.windows.filter { range =>
+        range.contains(minute) && settings.days.contains(occurrenceDate(range, localDate, minute).getDayOfWeek)
+      }
       if (hits.isEmpty) Period.Active
-      else if (hits.exists(windowBusy(_, settings, zdt.toLocalDate, minute))) Period.Busy
+      else if (hits.exists(windowBusy(_, settings, localDate, minute))) Period.Busy
       else Period.Active
     }
   }
